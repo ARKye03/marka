@@ -1,0 +1,9 @@
+[package]
+name = "marka-runner"
+version = "0.1.0"
+edition.workspace = true
+
+[dependencies]
+marka-math = { path = "../marka-math" }
+marka-apps = { path = "../marka-apps" }
+marka-search = { path = "../marka-search" }

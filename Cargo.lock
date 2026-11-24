@@ -2903,6 +2903,15 @@ name = "marka-math"
 version = "0.1.0"
 
 [[package]]
+name = "marka-runner"
+version = "0.1.0"
+dependencies = [
+ "marka-apps",
+ "marka-math",
+ "marka-search",
+]
+
+[[package]]
 name = "marka-search"
 version = "0.1.0"
 dependencies = [
