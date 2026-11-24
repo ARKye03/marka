@@ -2770,7 +2770,10 @@ version = "0.1.0"
 dependencies = [
  "chrono",
  "gpui",
+ "log",
+ "marka-hyprland",
  "marka-ui",
+ "smol",
 ]
 
 [[package]]

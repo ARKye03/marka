@@ -6,4 +6,7 @@ edition.workspace = true
 [dependencies]
 gpui.workspace = true
 chrono.workspace = true
+smol.workspace = true
+log.workspace = true
 marka-ui = { path = "../marka-ui" }
+marka-hyprland = { path = "../marka-hyprland" }
