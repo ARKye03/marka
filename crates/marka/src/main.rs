@@ -54,6 +54,7 @@ fn run_shell() {
         .with_assets(Assets)
         .run(move |cx| {
             open_bar(cx).expect("open bar");
+            marka_runner::init(cx);
 
             let (tx, rx) = smol::channel::unbounded();
             cx.background_spawn(async move {
@@ -72,8 +73,14 @@ fn run_shell() {
         });
 }
 
-fn handle(cmd: Command, _cx: &mut App) {
+fn handle(cmd: Command, cx: &mut App) {
     match cmd {
-        Command::Toggle(window) => log::error!("unknown window {window}"),
+        Command::Toggle(window) => {
+            log::debug!(target: "marka_runner::perf", "toggle {window} received");
+            match window.as_str() {
+                "runner" => marka_runner::toggle(cx),
+                _ => log::error!("unknown window {window}"),
+            }
+        }
     }
 }

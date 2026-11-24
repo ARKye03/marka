@@ -7,3 +7,9 @@ edition.workspace = true
 marka-math = { path = "../marka-math" }
 marka-apps = { path = "../marka-apps" }
 marka-search = { path = "../marka-search" }
+gpui.workspace = true
+smol.workspace = true
+log.workspace = true
+marka-ui = { path = "../marka-ui" }
+image = { version = "0.25", default-features = false }
+unicode-segmentation = "1.13.3"

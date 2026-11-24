@@ -1,0 +1,131 @@
+use std::path::PathBuf;
+use std::sync::Arc;
+use std::time::Instant;
+
+use gpui::{App, AsyncApp, Global, WindowHandle};
+use marka_apps::{
+    AppEntry, AppsWatcher, LaunchCounts, Launcher, ScanOptions, app_dirs, scan, watch,
+};
+use marka_search::{SearchProvider, find_provider};
+
+use crate::view::{Runner, open_runner};
+
+const PROVIDER_INI: &str = "org.gnome.Nautilus.search-provider.ini";
+
+#[derive(Default)]
+pub(crate) struct Services {
+    pub apps: Vec<Arc<AppEntry>>,
+    pub counts: LaunchCounts,
+    pub launcher: Option<Arc<Launcher>>,
+    pub provider: Option<Arc<SearchProvider>>,
+    pub window: Option<WindowHandle<Runner>>,
+    _watcher: Option<AppsWatcher>,
+}
+
+impl Global for Services {}
+
+pub fn init(cx: &mut App) {
+    crate::input::bind_keys(cx);
+    crate::view::bind_keys(cx);
+
+    let dirs = app_dirs();
+    let (tx, rx) = smol::channel::unbounded::<()>();
+    let watcher = match watch(dirs.clone(), move || {
+        let _ = tx.try_send(());
+    }) {
+        Ok(w) => Some(w),
+        Err(e) => {
+            log::warn!("desktop entries will not reload: {e}");
+            None
+        }
+    };
+    cx.set_global(Services {
+        _watcher: watcher,
+        ..Default::default()
+    });
+
+    // Waits on the watcher channel only; idle costs no wakeups.
+    cx.spawn(async move |cx| {
+        loop {
+            let d = dirs.clone();
+            let apps = cx
+                .background_executor()
+                .spawn(async move { load_apps(&d) })
+                .await;
+            cx.update(|cx| cx.global_mut::<Services>().apps = apps);
+            if rx.recv().await.is_err() {
+                return;
+            }
+            while rx.try_recv().is_ok() {}
+        }
+    })
+    .detach();
+
+    cx.spawn(async move |cx| {
+        let (counts, provider) = cx
+            .background_executor()
+            .spawn(async {
+                let counts = LaunchCounts::load(&LaunchCounts::default_path());
+                let provider = find_provider(PROVIDER_INI, &data_roots());
+                if provider.is_none() {
+                    log::warn!("{PROVIDER_INI} not found; file search disabled");
+                }
+                (counts, provider.map(|p| Arc::new(SearchProvider::new(p))))
+            })
+            .await;
+        cx.update(|cx| {
+            let s = cx.global_mut::<Services>();
+            s.counts = counts;
+            s.provider = provider;
+        });
+    })
+    .detach();
+
+    cx.spawn(async move |cx: &mut AsyncApp| {
+        let launcher = cx.background_executor().spawn(Launcher::detect()).await;
+        cx.update(|cx| cx.global_mut::<Services>().launcher = Some(Arc::new(launcher)));
+    })
+    .detach();
+}
+
+pub fn toggle(cx: &mut App) {
+    let received = Instant::now();
+    if let Some(handle) = cx.global_mut::<Services>().window.take()
+        && handle
+            .update(cx, |_, window, _| window.remove_window())
+            .is_ok()
+    {
+        return;
+    }
+    match open_runner(received, cx) {
+        Ok(handle) => cx.global_mut::<Services>().window = Some(handle),
+        Err(e) => log::error!("open runner: {e}"),
+    }
+}
+
+fn load_apps(dirs: &[PathBuf]) -> Vec<Arc<AppEntry>> {
+    let start = Instant::now();
+    let apps: Vec<_> = scan(dirs, &ScanOptions::detect())
+        .into_iter()
+        .map(Arc::new)
+        .collect();
+    log::debug!("indexed {} apps in {:?}", apps.len(), start.elapsed());
+    apps
+}
+
+/// `$XDG_DATA_HOME` then `$XDG_DATA_DIRS`, as the search-provider lookup expects.
+fn data_roots() -> Vec<PathBuf> {
+    let env = |k: &str| std::env::var(k).ok().filter(|v| !v.is_empty());
+    let home = env("XDG_DATA_HOME")
+        .map(PathBuf::from)
+        .or_else(|| env("HOME").map(|h| PathBuf::from(h).join(".local/share")));
+    let system = env("XDG_DATA_DIRS").unwrap_or_else(|| "/usr/local/share:/usr/share".into());
+    home.into_iter()
+        .chain(
+            system
+                .split(':')
+                .filter(|s| !s.is_empty())
+                .map(PathBuf::from),
+        )
+        .collect()
+}
