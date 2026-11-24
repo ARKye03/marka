@@ -2772,8 +2772,10 @@ version = "0.1.0"
 name = "marka-hyprland"
 version = "0.1.0"
 dependencies = [
+ "log",
  "serde",
  "serde_json",
+ "smol",
 ]
 
 [[package]]
