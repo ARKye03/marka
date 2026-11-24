@@ -2788,6 +2788,10 @@ dependencies = [
 ]
 
 [[package]]
+name = "marka-math"
+version = "0.1.0"
+
+[[package]]
 name = "marka-ui"
 version = "0.1.0"
 dependencies = [
