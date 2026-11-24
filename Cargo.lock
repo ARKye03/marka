@@ -2781,6 +2781,9 @@ dependencies = [
 [[package]]
 name = "marka-ui"
 version = "0.1.0"
+dependencies = [
+ "gpui",
+]
 
 [[package]]
 name = "maybe-rayon"
