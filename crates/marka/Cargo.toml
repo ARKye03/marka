@@ -10,5 +10,9 @@ path = "src/main.rs"
 [dependencies]
 gpui_platform.workspace = true
 env_logger.workspace = true
+gpui.workspace = true
+smol.workspace = true
+log.workspace = true
 marka-bar = { path = "../marka-bar" }
 marka-ui = { path = "../marka-ui" }
+marka-ipc = { path = "../marka-ipc" }

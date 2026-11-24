@@ -2760,9 +2760,13 @@ name = "marka"
 version = "0.1.0"
 dependencies = [
  "env_logger",
+ "gpui",
  "gpui_platform",
+ "log",
  "marka-bar",
+ "marka-ipc",
  "marka-ui",
+ "smol",
 ]
 
 [[package]]
@@ -2784,6 +2788,14 @@ dependencies = [
  "log",
  "serde",
  "serde_json",
+ "smol",
+]
+
+[[package]]
+name = "marka-ipc"
+version = "0.1.0"
+dependencies = [
+ "log",
  "smol",
 ]
 

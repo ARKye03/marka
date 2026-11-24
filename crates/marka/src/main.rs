@@ -1,9 +1,79 @@
+use gpui::{App, AppContext as _};
 use marka_bar::open_bar;
+use marka_ipc::{BindError, Command, bind, send, serve, socket_path};
 use marka_ui::assets::Assets;
+
+const USAGE: &str = "usage: marka [-t <window>]";
 
 fn main() {
     env_logger::init();
-    gpui_platform::application().with_assets(Assets).run(|cx| {
-        open_bar(cx).expect("open bar");
-    });
+    let args: Vec<String> = std::env::args().skip(1).collect();
+    match args.as_slice() {
+        [] => run_shell(),
+        [flag, window]
+            if flag == "-t" && !window.is_empty() && !window.contains(char::is_whitespace) =>
+        {
+            run_client(window)
+        }
+        _ => {
+            eprintln!("{USAGE}");
+            std::process::exit(2);
+        }
+    }
+}
+
+fn run_client(window: &str) {
+    let sent = socket_path().and_then(|path| send(&path, &Command::Toggle(window.to_owned())));
+    if sent.is_err() {
+        eprintln!("marka is not running");
+        std::process::exit(1);
+    }
+}
+
+fn run_shell() {
+    let path = match socket_path() {
+        Ok(p) => p,
+        Err(e) => {
+            log::error!("control socket: {e}");
+            std::process::exit(1);
+        }
+    };
+    let listener = match bind(&path) {
+        Ok(l) => l,
+        Err(BindError::AlreadyRunning) => {
+            log::error!("marka is already running");
+            std::process::exit(1);
+        }
+        Err(BindError::Io(e)) => {
+            log::error!("cannot bind {}: {e}", path.display());
+            std::process::exit(1);
+        }
+    };
+
+    gpui_platform::application()
+        .with_assets(Assets)
+        .run(move |cx| {
+            open_bar(cx).expect("open bar");
+
+            let (tx, rx) = smol::channel::unbounded();
+            cx.background_spawn(async move {
+                serve(listener, move |cmd| {
+                    let _ = tx.send_blocking(cmd);
+                })
+                .await
+            })
+            .detach();
+            cx.spawn(async move |cx| {
+                while let Ok(cmd) = rx.recv().await {
+                    cx.update(|cx| handle(cmd, cx));
+                }
+            })
+            .detach();
+        });
+}
+
+fn handle(cmd: Command, _cx: &mut App) {
+    match cmd {
+        Command::Toggle(window) => log::error!("unknown window {window}"),
+    }
 }
