@@ -1,6 +1,16 @@
-[package]
-name = "marka"
-version = "0.1.0"
+[workspace]
+resolver = "3"
+members = ["crates/*"]
+
+[workspace.package]
 edition = "2024"
 
-[dependencies]
+[workspace.dependencies]
+gpui = { git = "https://github.com/zed-industries/zed", rev = "4aa53044fd5c2e98058a8e5b893b58d34b069c70" }
+gpui_platform = { git = "https://github.com/zed-industries/zed", rev = "4aa53044fd5c2e98058a8e5b893b58d34b069c70", features = ["wayland"] }
+smol = "2"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+chrono = "0.4"
+log = "0.4"
+env_logger = "0.11"

@@ -1,0 +1,13 @@
+[package]
+name = "marka"
+version = "0.1.0"
+edition.workspace = true
+
+[[bin]]
+name = "marka"
+path = "src/main.rs"
+
+[dependencies]
+gpui.workspace = true
+gpui_platform.workspace = true
+env_logger.workspace = true
