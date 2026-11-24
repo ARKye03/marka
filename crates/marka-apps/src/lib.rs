@@ -1,12 +1,18 @@
+mod counts;
 mod entry;
 mod exec;
 pub mod icons;
 mod index;
+mod launch;
+mod rank;
 mod watch;
 
+pub use counts::LaunchCounts;
 pub use entry::{AppEntry, parse_entry};
 pub use exec::split_exec;
 pub use index::{ScanOptions, app_dirs, scan};
+pub use launch::{Launcher, argv, scope_name};
+pub use rank::{Ranker, boosted};
 pub use watch::{AppsWatcher, watch};
 
 #[cfg(test)]
