@@ -1,0 +1,87 @@
+use std::{sync::Arc, time::Duration};
+
+use chrono::{DateTime, Local, Timelike};
+use gpui::{Context, FontFeatures, IntoElement, Render, SharedString, Task, Window, prelude::*};
+use marka_ui::{theme, widgets::pill};
+
+pub const CLOCK_FORMAT: &str = "%H:%M %b %d";
+
+pub fn format_clock(t: &DateTime<Local>) -> String {
+    t.format(CLOCK_FORMAT).to_string()
+}
+
+/// Exactly on a minute boundary this returns 60s, never 0.
+pub fn until_next_minute(t: &DateTime<Local>) -> Duration {
+    let elapsed = Duration::new(
+        u64::from(t.second().min(59)),
+        t.nanosecond().min(999_999_999),
+    );
+    Duration::from_secs(60) - elapsed
+}
+
+pub struct Clock {
+    text: SharedString,
+    _tick: Task<()>,
+}
+
+impl Clock {
+    pub fn new(cx: &mut Context<Self>) -> Self {
+        let text = format_clock(&Local::now()).into();
+        let tick = cx.spawn(async move |this, cx| {
+            loop {
+                let wait = until_next_minute(&Local::now());
+                cx.background_executor().timer(wait).await;
+                let updated = this.update(cx, |clock, cx| {
+                    clock.text = format_clock(&Local::now()).into();
+                    cx.notify();
+                });
+                if updated.is_err() {
+                    break;
+                }
+            }
+        });
+        Self { text, _tick: tick }
+    }
+}
+
+impl Render for Clock {
+    fn render(&mut self, _window: &mut Window, _cx: &mut Context<Self>) -> impl IntoElement {
+        pill()
+            .px_2()
+            .font_features(FontFeatures(Arc::new(vec![("tnum".into(), 1)])))
+            .text_color(theme::fg())
+            .child(self.text.clone())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use chrono::TimeZone;
+
+    use super::*;
+
+    fn at(h: u32, m: u32, s: u32, ms: i64) -> DateTime<Local> {
+        Local.with_ymd_and_hms(2026, 11, 23, h, m, s).unwrap() + chrono::Duration::milliseconds(ms)
+    }
+
+    #[test]
+    fn formats_time_and_date() {
+        assert_eq!(format_clock(&at(12, 34, 56, 500)), "12:34 Nov 23");
+    }
+
+    #[test]
+    fn sleeps_until_next_minute() {
+        assert_eq!(
+            until_next_minute(&at(12, 34, 56, 500)),
+            Duration::from_millis(3500)
+        );
+    }
+
+    #[test]
+    fn exact_boundary_waits_full_minute() {
+        assert_eq!(
+            until_next_minute(&at(12, 34, 0, 0)),
+            Duration::from_secs(60)
+        );
+    }
+}

@@ -2767,6 +2767,11 @@ dependencies = [
 [[package]]
 name = "marka-bar"
 version = "0.1.0"
+dependencies = [
+ "chrono",
+ "gpui",
+ "marka-ui",
+]
 
 [[package]]
 name = "marka-hyprland"
