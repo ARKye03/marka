@@ -1,0 +1,9 @@
+[package]
+name = "marka-search"
+version = "0.1.0"
+edition.workspace = true
+
+[dependencies]
+log.workspace = true
+smol.workspace = true
+zbus.workspace = true
