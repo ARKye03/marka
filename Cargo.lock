@@ -2760,8 +2760,9 @@ name = "marka"
 version = "0.1.0"
 dependencies = [
  "env_logger",
- "gpui",
  "gpui_platform",
+ "marka-bar",
+ "marka-ui",
 ]
 
 [[package]]

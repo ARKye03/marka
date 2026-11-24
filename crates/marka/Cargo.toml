@@ -8,6 +8,7 @@ name = "marka"
 path = "src/main.rs"
 
 [dependencies]
-gpui.workspace = true
 gpui_platform.workspace = true
 env_logger.workspace = true
+marka-bar = { path = "../marka-bar" }
+marka-ui = { path = "../marka-ui" }
