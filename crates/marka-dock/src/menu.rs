@@ -1,8 +1,8 @@
-use std::sync::Arc;
+use std::{sync::Arc, time::Duration};
 
 use gpui::{
     AnyElement, App, AppContext as _, Bounds, Context, Entity, FocusHandle, IntoElement,
-    KeyBinding, Pixels, Render, SharedString, Size, Subscription, Window,
+    KeyBinding, Pixels, Render, SharedString, Size, Subscription, Task, Window,
     WindowBackgroundAppearance, WindowBounds, WindowHandle, WindowKind, WindowOptions, actions,
     div,
     layer_shell::{Anchor, KeyboardInteractivity, Layer, LayerShellOptions},
@@ -19,6 +19,9 @@ use crate::geometry::{divider_width, thickness};
 use crate::model::{AppKey, DockItem};
 use crate::store::DockStore;
 use crate::view::Dock;
+
+/// How long a deactivated menu may stay open while the pointer is away from it.
+const DISMISS_GRACE: Duration = Duration::from_millis(400);
 
 actions!(dock_menu, [Close]);
 
@@ -187,6 +190,8 @@ pub(crate) struct DockMenu {
     /// Deactivation closes only after the first activation: a deactivation
     /// can arrive on map before the compositor grants focus.
     was_active: bool,
+    window_hovered: bool,
+    dismiss_task: Option<Task<()>>,
     closed: bool,
     _subscriptions: [Subscription; 2],
 }
@@ -209,8 +214,9 @@ impl DockMenu {
             cx.observe_window_activation(window, |this, window, cx| {
                 if window.is_window_active() {
                     this.was_active = true;
+                    this.dismiss_task = None;
                 } else if this.was_active {
-                    this.close(window, cx);
+                    this.dismiss_unless_hovered(window, cx);
                 }
             }),
             cx.observe_in(&store, window, |this, store, window, cx| {
@@ -228,9 +234,25 @@ impl DockMenu {
             entries,
             focus,
             was_active: false,
+            window_hovered: false,
+            dismiss_task: None,
             closed: false,
             _subscriptions: subscriptions,
         }
+    }
+
+    /// Focus follows the mouse, so crossing a tiled window on the way to the
+    /// menu deactivates it. Closing only once the pointer is neither on the menu
+    /// nor has the menu regained focus keeps the menu usable.
+    fn dismiss_unless_hovered(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.dismiss_task = Some(cx.spawn_in(window, async move |this, cx| {
+            cx.background_executor().timer(DISMISS_GRACE).await;
+            let _ = this.update_in(cx, |this, window, cx| {
+                if !window.is_window_active() && !window.is_window_hovered() {
+                    this.close(window, cx);
+                }
+            });
+        }));
     }
 
     pub(crate) fn close(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -345,7 +367,14 @@ impl DockMenu {
 }
 
 impl Render for DockMenu {
-    fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let hovered = window.is_window_hovered();
+        if std::mem::replace(&mut self.window_hovered, hovered)
+            && !hovered
+            && !window.is_window_active()
+        {
+            self.dismiss_unless_hovered(window, cx);
+        }
         let rows: Vec<AnyElement> = self
             .entries
             .iter()
