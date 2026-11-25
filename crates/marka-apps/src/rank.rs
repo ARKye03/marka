@@ -99,6 +99,8 @@ pub(crate) fn app(id: &str, name: &str) -> AppEntry {
         icon: None,
         terminal: false,
         path: None,
+        startup_wm_class: None,
+        actions: Vec::new(),
     }
 }
 

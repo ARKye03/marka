@@ -8,7 +8,7 @@ mod rank;
 mod watch;
 
 pub use counts::LaunchCounts;
-pub use entry::{AppEntry, parse_entry};
+pub use entry::{AppAction, AppEntry, parse_entry};
 pub use exec::split_exec;
 pub use index::{ScanOptions, app_dirs, scan};
 pub use launch::{Launcher, argv, scope_name};

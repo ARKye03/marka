@@ -14,11 +14,35 @@ pub struct AppEntry {
     pub icon: Option<PathBuf>,
     pub terminal: bool,
     pub path: Option<PathBuf>,
+    pub startup_wm_class: Option<String>,
+    pub actions: Vec<AppAction>,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct AppAction {
+    pub id: String,
+    pub name: String,
+    pub exec: Vec<String>,
+}
+
+impl AppEntry {
+    /// Keeps `id` so launch counts and scopes still use the app ID.
+    pub fn for_action(&self, action: &AppAction) -> AppEntry {
+        AppEntry {
+            exec: action.exec.clone(),
+            ..self.clone()
+        }
+    }
 }
 
 /// `desktop` may be a colon-separated list, as in `XDG_CURRENT_DESKTOP`.
 pub fn parse_entry(id: &str, contents: &str, desktop: &str) -> Option<AppEntry> {
-    let mut in_group = false;
+    enum Group {
+        Entry,
+        Action,
+        Other,
+    }
+    let mut group = Group::Other;
     let mut found_group = false;
     let mut name = None;
     let mut generic_name = None;
@@ -32,6 +56,9 @@ pub fn parse_entry(id: &str, contents: &str, desktop: &str) -> Option<AppEntry> 
     let mut hidden = false;
     let mut only_show_in = None;
     let mut not_show_in = None;
+    let mut startup_wm_class = None;
+    let mut action_ids = Vec::new();
+    let mut raw_actions: Vec<(String, Option<String>, Option<String>)> = Vec::new();
 
     for line in contents.lines() {
         let line = line.trim();
@@ -39,11 +66,18 @@ pub fn parse_entry(id: &str, contents: &str, desktop: &str) -> Option<AppEntry> 
             continue;
         }
         if line.starts_with('[') {
-            in_group = line == "[Desktop Entry]";
-            found_group |= in_group;
-            continue;
-        }
-        if !in_group {
+            group = if line == "[Desktop Entry]" {
+                found_group = true;
+                Group::Entry
+            } else if let Some(id) = line
+                .strip_prefix("[Desktop Action ")
+                .and_then(|r| r.strip_suffix(']'))
+            {
+                raw_actions.push((id.trim().to_string(), None, None));
+                Group::Action
+            } else {
+                Group::Other
+            };
             continue;
         }
         let Some((key, value)) = line.split_once('=') else {
@@ -52,6 +86,20 @@ pub fn parse_entry(id: &str, contents: &str, desktop: &str) -> Option<AppEntry> 
         let key = key.trim();
         let unescaped = unescape(value.trim());
         let value = unescaped.as_str();
+        match &group {
+            Group::Entry => {}
+            Group::Action => {
+                if let Some((_, aname, aexec)) = raw_actions.last_mut() {
+                    match key {
+                        "Name" => *aname = non_empty(value),
+                        "Exec" => *aexec = non_empty(value),
+                        _ => {}
+                    }
+                }
+                continue;
+            }
+            Group::Other => continue,
+        }
         match key {
             "Type" => is_app = value == "Application",
             "Name" => name = Some(value.to_string()),
@@ -65,6 +113,8 @@ pub fn parse_entry(id: &str, contents: &str, desktop: &str) -> Option<AppEntry> 
             "NoDisplay" | "Hidden" => hidden |= value == "true",
             "OnlyShowIn" => only_show_in = Some(list(value)),
             "NotShowIn" => not_show_in = Some(list(value)),
+            "StartupWMClass" => startup_wm_class = non_empty(value),
+            "Actions" => action_ids = list(value),
             _ => {}
         }
     }
@@ -79,6 +129,17 @@ pub fn parse_entry(id: &str, contents: &str, desktop: &str) -> Option<AppEntry> 
     }
     let name = name.filter(|n| !n.is_empty())?;
     let exec = split_exec(&exec?)?;
+    let actions = action_ids
+        .iter()
+        .filter_map(|id| {
+            let (_, name, exec) = raw_actions.iter().find(|(rid, ..)| rid == id)?;
+            Some(AppAction {
+                id: id.clone(),
+                name: name.clone()?,
+                exec: split_exec(exec.as_deref()?)?,
+            })
+        })
+        .collect();
 
     Some(AppEntry {
         id: id.to_string(),
@@ -91,6 +152,8 @@ pub fn parse_entry(id: &str, contents: &str, desktop: &str) -> Option<AppEntry> 
         icon: None,
         terminal,
         path,
+        startup_wm_class,
+        actions,
     })
 }
 
@@ -163,6 +226,8 @@ mod tests {
                 icon: None,
                 terminal: false,
                 path: Some("/opt/foo".into()),
+                startup_wm_class: None,
+                actions: vec![],
             }
         );
     }
@@ -230,5 +295,73 @@ mod tests {
         let e = parse_entry("foo", &src, "Hyprland").unwrap();
         assert_eq!(e.name, "Foo");
         assert_eq!(e.exec, ["foo"]);
+    }
+
+    #[test]
+    fn wm_class_parsed() {
+        let e = parse_entry("foo", &with("StartupWMClass=Foo-bin"), "Hyprland").unwrap();
+        assert_eq!(e.startup_wm_class.as_deref(), Some("Foo-bin"));
+    }
+
+    #[test]
+    fn actions_parsed() {
+        let src = format!(
+            "{BASE}Actions=new;private;\n\n[Desktop Action new]\nName=New Window\nExec=foo --new\n\n\
+             [Desktop Action private]\nName=Private\nExec=foo --private %u\n"
+        );
+        let e = parse_entry("foo", &src, "Hyprland").unwrap();
+        assert_eq!(
+            e.actions,
+            [
+                AppAction {
+                    id: "new".into(),
+                    name: "New Window".into(),
+                    exec: vec!["foo".into(), "--new".into()],
+                },
+                AppAction {
+                    id: "private".into(),
+                    name: "Private".into(),
+                    exec: vec!["foo".into(), "--private".into()],
+                },
+            ]
+        );
+    }
+
+    #[test]
+    fn actions_follow_actions_key_order() {
+        let src = format!(
+            "{BASE}Actions=b;a;\n[Desktop Action a]\nName=A\nExec=a\n[Desktop Action b]\nName=B\nExec=b\n"
+        );
+        let e = parse_entry("foo", &src, "Hyprland").unwrap();
+        let ids: Vec<_> = e.actions.iter().map(|a| a.id.as_str()).collect();
+        assert_eq!(ids, ["b", "a"]);
+    }
+
+    #[test]
+    fn actions_skip_unlisted_and_broken() {
+        let src = format!(
+            "{BASE}Actions=ok;noexec;noname;\n\
+             [Desktop Action ok]\nName=Ok\nExec=ok\n\
+             [Desktop Action unlisted]\nName=U\nExec=u\n\
+             [Desktop Action noexec]\nName=NoExec\n\
+             [Desktop Action noname]\nExec=n\n"
+        );
+        let e = parse_entry("foo", &src, "Hyprland").unwrap();
+        let ids: Vec<_> = e.actions.iter().map(|a| a.id.as_str()).collect();
+        assert_eq!(ids, ["ok"]);
+    }
+
+    #[test]
+    fn for_action_replaces_exec_only() {
+        let e = parse_entry("foo", &with("Actions=n;"), "Hyprland").unwrap();
+        let action = AppAction {
+            id: "n".into(),
+            name: "N".into(),
+            exec: vec!["foo".into(), "--n".into()],
+        };
+        let a = e.for_action(&action);
+        assert_eq!(a.id, "foo");
+        assert_eq!(a.exec, ["foo", "--n"]);
+        assert_eq!(a.name, e.name);
     }
 }
