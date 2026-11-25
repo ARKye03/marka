@@ -631,6 +631,20 @@ mod tests {
     }
 
     #[test]
+    fn ids_not_reused_after_clear() {
+        smol::block_on(async {
+            let s = store().await;
+            let first = s.insert(&text("a"), 1).await.unwrap().id;
+            s.clear(false).await.unwrap();
+            let second = s.insert(&text("b"), 2).await.unwrap().id;
+            assert!(second > first);
+            let third = s.insert(&text("c"), 3).await.unwrap().id;
+            s.delete(third).await.unwrap();
+            assert!(s.insert(&text("d"), 4).await.unwrap().id > third);
+        });
+    }
+
+    #[test]
     fn touch_moves_to_top() {
         smol::block_on(async {
             let s = store().await;

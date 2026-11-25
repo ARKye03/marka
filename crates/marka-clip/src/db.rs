@@ -48,7 +48,7 @@ impl From<std::io::Error> for Error {
 
 const SCHEMA: &[&str] = &[
     "CREATE TABLE IF NOT EXISTS entries (
-        id INTEGER PRIMARY KEY,
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
         hash BLOB UNIQUE,
         created_at INTEGER,
         pinned INTEGER,
@@ -58,6 +58,7 @@ const SCHEMA: &[&str] = &[
         size INTEGER
     )",
     "CREATE TABLE IF NOT EXISTS items (entry_id INTEGER, mime TEXT, data BLOB)",
+    "CREATE INDEX IF NOT EXISTS items_entry ON items(entry_id)",
     "CREATE TABLE IF NOT EXISTS meta (key TEXT PRIMARY KEY, value TEXT)",
     "CREATE INDEX IF NOT EXISTS entries_fts ON entries USING fts (search_text)",
 ];
