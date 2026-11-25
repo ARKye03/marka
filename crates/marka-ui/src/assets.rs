@@ -45,6 +45,80 @@ const ICONS: &[(&str, &[u8])] = &[
         "icons/power.svg",
         include_bytes!("../assets/icons/power.svg"),
     ),
+    ("icons/wifi.svg", include_bytes!("../assets/icons/wifi.svg")),
+    (
+        "icons/bluetooth.svg",
+        include_bytes!("../assets/icons/bluetooth.svg"),
+    ),
+    ("icons/dnd.svg", include_bytes!("../assets/icons/dnd.svg")),
+    (
+        "icons/clipboard.svg",
+        include_bytes!("../assets/icons/clipboard.svg"),
+    ),
+    (
+        "icons/night.svg",
+        include_bytes!("../assets/icons/night.svg"),
+    ),
+    ("icons/sun.svg", include_bytes!("../assets/icons/sun.svg")),
+    ("icons/moon.svg", include_bytes!("../assets/icons/moon.svg")),
+    (
+        "icons/chevron-right.svg",
+        include_bytes!("../assets/icons/chevron-right.svg"),
+    ),
+    (
+        "icons/chevron-left.svg",
+        include_bytes!("../assets/icons/chevron-left.svg"),
+    ),
+    (
+        "icons/brightness.svg",
+        include_bytes!("../assets/icons/brightness.svg"),
+    ),
+    (
+        "icons/battery.svg",
+        include_bytes!("../assets/icons/battery.svg"),
+    ),
+    (
+        "icons/battery-charging.svg",
+        include_bytes!("../assets/icons/battery-charging.svg"),
+    ),
+    (
+        "icons/profile-saver.svg",
+        include_bytes!("../assets/icons/profile-saver.svg"),
+    ),
+    (
+        "icons/profile-balanced.svg",
+        include_bytes!("../assets/icons/profile-balanced.svg"),
+    ),
+    (
+        "icons/profile-performance.svg",
+        include_bytes!("../assets/icons/profile-performance.svg"),
+    ),
+    ("icons/lock.svg", include_bytes!("../assets/icons/lock.svg")),
+    (
+        "icons/logout.svg",
+        include_bytes!("../assets/icons/logout.svg"),
+    ),
+    (
+        "icons/reboot.svg",
+        include_bytes!("../assets/icons/reboot.svg"),
+    ),
+    (
+        "icons/suspend.svg",
+        include_bytes!("../assets/icons/suspend.svg"),
+    ),
+    (
+        "icons/hibernate.svg",
+        include_bytes!("../assets/icons/hibernate.svg"),
+    ),
+    (
+        "icons/check.svg",
+        include_bytes!("../assets/icons/check.svg"),
+    ),
+    (
+        "icons/close.svg",
+        include_bytes!("../assets/icons/close.svg"),
+    ),
+    ("icons/user.svg", include_bytes!("../assets/icons/user.svg")),
 ];
 
 impl AssetSource for Assets {
@@ -76,6 +150,29 @@ mod tests {
             "icons/tray.svg",
             "icons/volume.svg",
             "icons/power.svg",
+            "icons/wifi.svg",
+            "icons/bluetooth.svg",
+            "icons/dnd.svg",
+            "icons/clipboard.svg",
+            "icons/night.svg",
+            "icons/sun.svg",
+            "icons/moon.svg",
+            "icons/chevron-right.svg",
+            "icons/chevron-left.svg",
+            "icons/brightness.svg",
+            "icons/battery.svg",
+            "icons/battery-charging.svg",
+            "icons/profile-saver.svg",
+            "icons/profile-balanced.svg",
+            "icons/profile-performance.svg",
+            "icons/lock.svg",
+            "icons/logout.svg",
+            "icons/reboot.svg",
+            "icons/suspend.svg",
+            "icons/hibernate.svg",
+            "icons/check.svg",
+            "icons/close.svg",
+            "icons/user.svg",
         ];
         for p in WORKSPACE_ICONS.iter().chain(stubs.iter()) {
             assert!(matches!(Assets.load(p), Ok(Some(_))), "missing {p}");

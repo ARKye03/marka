@@ -1,4 +1,7 @@
-use gpui::{App, ClickEvent, Div, Hsla, IntoElement, Svg, Window, div, prelude::*, px, svg};
+use gpui::{
+    App, ClickEvent, Div, ElementId, Hsla, IntoElement, SharedString, Svg, Window, div, prelude::*,
+    px, svg,
+};
 
 use crate::theme;
 
@@ -41,4 +44,42 @@ pub fn icon_button(
         .hover(|s| s.bg(theme::fg().opacity(0.12)))
         .on_click(on_click)
         .child(icon(icon_path, theme::fg()))
+}
+
+pub fn big_icon_button(
+    id: impl Into<ElementId>,
+    icon_path: &'static str,
+    label: SharedString,
+    highlighted: bool,
+    on_click: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
+) -> impl IntoElement {
+    div()
+        .id(id.into())
+        .flex()
+        .flex_col()
+        .items_center()
+        .gap(px(theme::PILL_PAD))
+        .cursor_pointer()
+        .on_click(on_click)
+        .child(
+            div()
+                .size(px(96.))
+                .flex()
+                .items_center()
+                .justify_center()
+                .rounded(px(theme::PILL_RADIUS))
+                .border_1()
+                .map(|s| {
+                    if highlighted {
+                        s.border_color(theme::accent())
+                            .bg(theme::accent().opacity(0.25))
+                    } else {
+                        s.border_color(theme::border())
+                            .bg(theme::pill_bg())
+                            .hover(|s| s.bg(theme::fg().opacity(0.12)))
+                    }
+                })
+                .child(icon(icon_path, theme::fg()).size(px(64.))),
+        )
+        .child(div().text_sm().text_color(theme::fg()).child(label))
 }
