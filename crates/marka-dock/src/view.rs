@@ -5,9 +5,9 @@ use std::time::{Duration, Instant};
 
 use gpui::{
     Animation, AnimationExt, AnyElement, App, AppContext as _, Bounds, ClickEvent, Context, Div,
-    ElementId, Entity, Hsla, IntoElement, MouseButton, MouseUpEvent, Pixels, Render, ScrollDelta,
-    ScrollEvent, SharedString, Size, Subscription, Task, Window, WindowBackgroundAppearance,
-    WindowBounds, WindowHandle, WindowId, WindowKind, WindowOptions, div, ease_out_quint, img,
+    ElementId, Entity, Hsla, IntoElement, MouseButton, MouseUpEvent, Pixels, Render, ScrollEvent,
+    SharedString, Size, Subscription, Task, Window, WindowBackgroundAppearance, WindowBounds,
+    WindowHandle, WindowId, WindowKind, WindowOptions, div, ease_out_quint, img,
     layer_shell::{KeyboardInteractivity, Layer, LayerShellOptions},
     point,
     prelude::*,
@@ -23,7 +23,7 @@ use crate::geometry::{
     DOT, DOT_ROW, ICON, SLOT, Surface, anchor, divider_width, margin, surface_thickness,
 };
 use crate::menu::{self, DockMenu};
-use crate::model::{AppKey, DockItem, is_empty_dock};
+use crate::model::{AppKey, DockItem, ScrollAccum, is_empty_dock};
 use crate::reveal::{HIDE_DELAY_MS, Reveal, Slide};
 use crate::store::DockStore;
 
@@ -59,6 +59,7 @@ pub(crate) struct Dock {
     menu: Option<WindowHandle<DockMenu>>,
     /// Item bounds in window coordinates from the last prepaint, divider excluded.
     item_bounds: Rc<RefCell<Vec<Bounds<Pixels>>>>,
+    scroll: ScrollAccum,
     _subscriptions: Vec<Subscription>,
 }
 
@@ -96,6 +97,7 @@ impl Dock {
             hide_task: None,
             menu: None,
             item_bounds: Rc::default(),
+            scroll: ScrollAccum::default(),
             _subscriptions: subscriptions,
         };
         if this.autohide() {
@@ -379,7 +381,11 @@ impl Dock {
                 }
             }))
             .on_scroll(cx.listener(move |this, ev: &ScrollEvent, _, cx| {
-                if let Some(forward) = scroll_forward(&ev.delta) {
+                let y = f32::from(ev.delta.pixel_delta(px(1.)).y);
+                let step =
+                    this.scroll
+                        .feed(ix, y, ev.delta.precise(), ev.touch_phase, Instant::now());
+                if let Some(forward) = step {
                     this.store.update(cx, |s, cx| s.scroll(ix, forward, cx));
                 }
             }))
@@ -620,18 +626,6 @@ fn scale_animation(icon: Div, id: &'static str, from: f32, to: f32) -> AnyElemen
         move |el, t| el.size(px(from + (to - from) * t)),
     )
     .into_any_element()
-}
-
-/// Wheel down (content scrolls up) cycles forward.
-fn scroll_forward(delta: &ScrollDelta) -> Option<bool> {
-    let y = delta.pixel_delta(px(1.)).y;
-    if y < px(0.) {
-        Some(true)
-    } else if y > px(0.) {
-        Some(false)
-    } else {
-        None
-    }
 }
 
 pub(crate) fn open(cx: &mut App) {

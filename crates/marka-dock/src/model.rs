@@ -1,6 +1,7 @@
 use std::sync::Arc;
+use std::time::{Duration, Instant};
 
-use gpui::SharedString;
+use gpui::{SharedString, TouchPhase};
 use marka_apps::AppEntry;
 use marka_hyprland::ClientInfo;
 
@@ -157,6 +158,59 @@ pub(crate) fn cycle(item: &DockItem, focused: Option<&str>, forward: bool) -> Op
         (start + n - 1) % n
     };
     Some(item.windows[next].addr.clone())
+}
+
+/// Touchpad pixels per window step. GPUI scales Wayland axis values by 3, so this
+/// is about 20 libinput units: a short swipe steps once, a long one a few times.
+pub(crate) const SCROLL_STEP_PX: f32 = 60.;
+/// A pause longer than this starts a new gesture (Wayland reports no touch phase).
+pub(crate) const SCROLL_IDLE: Duration = Duration::from_millis(200);
+
+/// Turns scroll events into window-cycle steps; `Some(true)` cycles forward
+/// (wheel down). Wheel notches step once each; touchpad pixels accumulate.
+#[derive(Default)]
+pub(crate) struct ScrollAccum {
+    ix: usize,
+    acc: f32,
+    last: Option<Instant>,
+}
+
+impl ScrollAccum {
+    pub(crate) fn feed(
+        &mut self,
+        ix: usize,
+        y: f32,
+        precise: bool,
+        phase: TouchPhase,
+        now: Instant,
+    ) -> Option<bool> {
+        let fresh = self.ix != ix
+            || phase == TouchPhase::Started
+            || self
+                .last
+                .is_none_or(|t| now.duration_since(t) > SCROLL_IDLE)
+            || self.acc * y < 0.;
+        self.ix = ix;
+        self.last = Some(now);
+        if fresh || !precise {
+            self.acc = 0.;
+        }
+        if matches!(phase, TouchPhase::Ended | TouchPhase::Cancelled) {
+            self.last = None;
+            return None;
+        }
+        if !precise {
+            return (y != 0.).then_some(y < 0.);
+        }
+        self.acc += y;
+        if self.acc.abs() < SCROLL_STEP_PX {
+            return None;
+        }
+        let forward = self.acc < 0.;
+        // One step per event; the remainder carries but never queues a backlog.
+        self.acc %= SCROLL_STEP_PX;
+        Some(forward)
+    }
 }
 
 pub(crate) fn is_empty_dock(items: &[DockItem]) -> bool {
@@ -358,5 +412,85 @@ mod tests {
         assert_eq!(reorder(&pins, 3, 0), pins);
         assert_eq!(reorder(&pins, 0, 3), pins);
         assert_eq!(reorder(&[], 0, 0), Vec::<String>::new());
+    }
+
+    fn feed_all(acc: &mut ScrollAccum, t0: Instant, deltas: &[(u64, f32)]) -> Vec<bool> {
+        deltas
+            .iter()
+            .filter_map(|&(ms, y)| {
+                acc.feed(
+                    0,
+                    y,
+                    true,
+                    TouchPhase::Moved,
+                    t0 + Duration::from_millis(ms),
+                )
+            })
+            .collect()
+    }
+
+    #[test]
+    fn scroll_pixels_step_once_per_threshold() {
+        let mut acc = ScrollAccum::default();
+        let t0 = Instant::now();
+        let small: Vec<(u64, f32)> = (0..12).map(|i| (i * 10, -10.)).collect();
+        assert_eq!(feed_all(&mut acc, t0, &small), vec![true, true]);
+    }
+
+    #[test]
+    fn scroll_remainder_carries() {
+        let mut acc = ScrollAccum::default();
+        let t0 = Instant::now();
+        assert_eq!(feed_all(&mut acc, t0, &[(0, 50.), (10, 50.)]), vec![false]);
+        // 40 left over: 20 more crosses again.
+        assert_eq!(feed_all(&mut acc, t0, &[(20, 20.)]), vec![false]);
+    }
+
+    #[test]
+    fn scroll_large_delta_steps_once() {
+        let mut acc = ScrollAccum::default();
+        let t0 = Instant::now();
+        assert_eq!(feed_all(&mut acc, t0, &[(0, 500.), (10, 1.)]), vec![false]);
+    }
+
+    #[test]
+    fn scroll_direction_change_resets() {
+        let mut acc = ScrollAccum::default();
+        let t0 = Instant::now();
+        assert!(feed_all(&mut acc, t0, &[(0, 50.), (10, -50.), (20, 50.)]).is_empty());
+    }
+
+    #[test]
+    fn scroll_idle_gap_resets() {
+        let mut acc = ScrollAccum::default();
+        let t0 = Instant::now();
+        assert!(feed_all(&mut acc, t0, &[(0, 50.), (500, 50.)]).is_empty());
+    }
+
+    #[test]
+    fn scroll_item_change_resets() {
+        let mut acc = ScrollAccum::default();
+        let t0 = Instant::now();
+        assert_eq!(acc.feed(0, 50., true, TouchPhase::Moved, t0), None);
+        assert_eq!(acc.feed(1, 50., true, TouchPhase::Moved, t0), None);
+    }
+
+    #[test]
+    fn scroll_phase_end_resets() {
+        let mut acc = ScrollAccum::default();
+        let t0 = Instant::now();
+        assert_eq!(acc.feed(0, 50., true, TouchPhase::Moved, t0), None);
+        assert_eq!(acc.feed(0, 0., true, TouchPhase::Ended, t0), None);
+        assert_eq!(acc.feed(0, 50., true, TouchPhase::Moved, t0), None);
+    }
+
+    #[test]
+    fn scroll_lines_step_immediately() {
+        let mut acc = ScrollAccum::default();
+        let t0 = Instant::now();
+        assert_eq!(acc.feed(0, -1., false, TouchPhase::Moved, t0), Some(true));
+        assert_eq!(acc.feed(0, -1., false, TouchPhase::Moved, t0), Some(true));
+        assert_eq!(acc.feed(0, 3., false, TouchPhase::Moved, t0), Some(false));
+        assert_eq!(acc.feed(0, 0., false, TouchPhase::Moved, t0), None);
     }
 }
