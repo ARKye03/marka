@@ -13,6 +13,9 @@ name = "marka-clip"
 turso = "=0.9.0-pre.6"
 log.workspace = true
 sha2 = "0.10"
+wayland-client = "0.31"
+wayland-protocols = { version = "0.32", features = ["client", "staging"] }
+rustix = { version = "1", features = ["event", "pipe"] }
 
 [dev-dependencies]
 smol.workspace = true
