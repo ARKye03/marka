@@ -9,3 +9,6 @@ marka-settings = { path = "../marka-settings" }
 serde.workspace = true
 log.workspace = true
 toml.workspace = true
+
+[dev-dependencies]
+tempfile.workspace = true

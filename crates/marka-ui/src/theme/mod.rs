@@ -1,8 +1,10 @@
 use gpui::{Hsla, rgb};
 
 pub mod def;
+pub mod discover;
 
 pub use def::{Palette, Shape, ThemeDef, builtin, builtins, parse};
+pub use discover::{discover, discover_in, find_in, themes_dir, themes_dir_from};
 
 pub const BAR_HEIGHT: f32 = 40.;
 pub const PILL_RADIUS: f32 = 10.;
