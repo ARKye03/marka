@@ -147,7 +147,9 @@ fn resolve(id: &str, file: ThemeFile, base: Option<&ThemeDef>) -> ThemeDef {
 
 fn shape(f: ShapeFile, base: Option<Shape>) -> Shape {
     let pick = |v: Option<f32>, b: Option<f32>| {
-        v.or(b).expect("built-in theme defines every shape field")
+        v.filter(|v| !v.is_nan())
+            .or(b)
+            .expect("built-in theme defines every shape field")
     };
     Shape {
         radius: pick(f.radius, base.map(|b| b.radius)).clamp(0., 24.),
@@ -168,11 +170,14 @@ fn palette(id: &str, mode: &str, f: &PaletteFile, base: Option<&Palette>) -> Pal
     };
 
     let primary = tok("primary", &f.primary, base.map(|b| b.primary));
-    let occupied = f
-        .occupied
-        .as_deref()
-        .and_then(|s| Rgba::try_from(s).ok())
-        .map_or_else(|| primary.opacity(0.5), Hsla::from);
+    let occupied = match f.occupied.as_deref().map(Rgba::try_from) {
+        Some(Ok(c)) => c.into(),
+        Some(Err(_)) => {
+            log::warn!("theme {id}: invalid color for {mode}.occupied");
+            primary.opacity(0.5)
+        }
+        None => primary.opacity(0.5),
+    };
 
     Palette {
         background: tok("background", &f.background, base.map(|b| b.background)),
@@ -302,6 +307,19 @@ mod tests {
             Shape { radius: 24., padding: 16., gap: 0., border_width: 4. }
         );
         assert_eq!(t.shape.inner_radius(), 8.);
+    }
+
+    #[test]
+    fn nan_shape_falls_back_and_infinity_clamps() {
+        let t = parse("x", "[shape]\ngap = nan\nradius = inf").unwrap();
+        assert_eq!(t.shape.gap, builtin().shape.gap);
+        assert_eq!(t.shape.radius, 24.);
+    }
+
+    #[test]
+    fn invalid_occupied_derives_from_primary() {
+        let t = parse("x", "[dark]\nprimary = \"#ff0000\"\noccupied = \"nope\"").unwrap();
+        assert_eq!(t.dark.occupied, red().opacity(0.5));
     }
 
     #[test]
