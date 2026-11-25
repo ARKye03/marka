@@ -1,5 +1,13 @@
 mod defaults;
+mod geometry;
 mod matcher;
 mod model;
-#[allow(dead_code)] // consumed by the dock view in a later task
 mod store;
+mod view;
+
+use gpui::App;
+
+/// Opens the dock. Needs the settings store, theme and `marka_runner::init` first.
+pub fn init(cx: &mut App) {
+    view::open(cx);
+}

@@ -220,6 +220,7 @@ impl DockStore {
         self.dispatch(dsp::focus_window(addr), cx);
     }
 
+    #[allow(dead_code)] // context menu, Task 12
     pub(crate) fn close_all(&self, ix: usize, cx: &mut Context<Self>) {
         let Some(item) = self.items.get(ix) else {
             return;
@@ -230,6 +231,7 @@ impl DockStore {
     }
 
     /// Pinning appends; no-op when the state already matches.
+    #[allow(dead_code)] // context menu, Task 12
     pub(crate) fn set_pinned(&self, id: &str, pinned: bool, cx: &mut Context<Self>) {
         let current = settings_store::settings(cx).dock.pinned.as_deref();
         if current.unwrap_or_default().iter().any(|p| p == id) == pinned {
@@ -247,6 +249,7 @@ impl DockStore {
 
     /// `from` and `to` index `items` and must both be pinned. Settings may hold pins that
     /// are hidden (uninstalled apps), so they are resolved to IDs before moving.
+    #[allow(dead_code)] // drag reorder, Task 13
     pub(crate) fn move_pin(&self, from: usize, to: usize, cx: &mut Context<Self>) {
         let (Some(id), Some(target)) = (self.pinned_id(from), self.pinned_id(to)) else {
             return;
@@ -262,6 +265,7 @@ impl DockStore {
         });
     }
 
+    #[allow(dead_code)] // drag reorder, Task 13
     fn pinned_id(&self, ix: usize) -> Option<&str> {
         let item = self.items.get(ix).filter(|i| i.pinned)?;
         item.entry.as_ref().map(|e| e.id.as_str())
@@ -296,6 +300,7 @@ impl DockStore {
 }
 
 /// Moves `id` to `target`'s slot in the settings list, shifting the rest.
+#[allow(dead_code)] // drag reorder, Task 13
 fn move_id(list: &mut Vec<String>, id: &str, target: &str) {
     let pos = |s: &str| list.iter().position(|p| p == s);
     let (Some(from), Some(to)) = (pos(id), pos(target)) else {

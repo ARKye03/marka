@@ -14,6 +14,7 @@ gpui.workspace = true
 smol.workspace = true
 log.workspace = true
 marka-bar = { path = "../marka-bar" }
+marka-dock = { path = "../marka-dock" }
 marka-ui = { path = "../marka-ui" }
 marka-ipc = { path = "../marka-ipc" }
 marka-settings = { path = "../marka-settings" }

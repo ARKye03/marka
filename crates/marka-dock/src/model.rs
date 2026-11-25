@@ -159,7 +159,6 @@ pub(crate) fn cycle(item: &DockItem, focused: Option<&str>, forward: bool) -> Op
     Some(item.windows[next].addr.clone())
 }
 
-#[allow(dead_code)] // consumed by the dock view in a later task
 pub(crate) fn is_empty_dock(items: &[DockItem]) -> bool {
     items.is_empty()
 }

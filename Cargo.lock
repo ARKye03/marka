@@ -3092,6 +3092,7 @@ dependencies = [
  "gpui_platform",
  "log",
  "marka-bar",
+ "marka-dock",
  "marka-ipc",
  "marka-powermenu",
  "marka-quickmenu",
