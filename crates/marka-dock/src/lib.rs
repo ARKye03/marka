@@ -1,6 +1,7 @@
 mod defaults;
 mod geometry;
 mod matcher;
+mod menu;
 mod model;
 mod reveal;
 mod store;

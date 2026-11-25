@@ -1,11 +1,13 @@
+use std::cell::RefCell;
+use std::rc::Rc;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use gpui::{
     Animation, AnimationExt, AnyElement, App, AppContext as _, Bounds, ClickEvent, Context, Div,
     ElementId, Entity, Hsla, IntoElement, Pixels, Render, ScrollDelta, ScrollEvent, SharedString,
-    Size, Subscription, Task, Window, WindowBackgroundAppearance, WindowBounds, WindowKind,
-    WindowOptions, div, ease_out_quint, img,
+    Size, Subscription, Task, Window, WindowBackgroundAppearance, WindowBounds, WindowHandle,
+    WindowId, WindowKind, WindowOptions, div, ease_out_quint, img,
     layer_shell::{KeyboardInteractivity, Layer, LayerShellOptions},
     point,
     prelude::*,
@@ -20,6 +22,7 @@ use marka_ui::widgets::pill;
 use crate::geometry::{
     DOT, DOT_ROW, ICON, SLOT, Surface, anchor, divider_width, margin, surface_thickness,
 };
+use crate::menu::{self, DockMenu};
 use crate::model::{AppKey, DockItem, is_empty_dock};
 use crate::reveal::{HIDE_DELAY_MS, Reveal, Slide};
 use crate::store::DockStore;
@@ -53,6 +56,9 @@ pub(crate) struct Dock {
     slide: Slide,
     pointer_inside: bool,
     hide_task: Option<Task<()>>,
+    menu: Option<WindowHandle<DockMenu>>,
+    /// Item bounds in window coordinates from the last prepaint, divider excluded.
+    item_bounds: Rc<RefCell<Vec<Bounds<Pixels>>>>,
     _subscriptions: Vec<Subscription>,
 }
 
@@ -88,6 +94,8 @@ impl Dock {
             slide: Slide::at_rest(0., Instant::now()),
             pointer_inside: false,
             hide_task: None,
+            menu: None,
+            item_bounds: Rc::default(),
             _subscriptions: subscriptions,
         };
         if this.autohide() {
@@ -154,18 +162,66 @@ impl Dock {
         }));
     }
 
-    /// For the context menu (Task 12): keeps an autohide dock shown while open,
-    /// and starts the hide delay on close if the pointer is already outside.
-    #[expect(dead_code, reason = "Task 12 context menu")]
-    pub(crate) fn set_menu_open(
-        &mut self,
-        open: bool,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
+    /// Keeps an autohide dock shown while the menu is open, and starts the hide
+    /// delay on close if the pointer is already outside.
+    fn set_menu_open(&mut self, open: bool, window: &mut Window, cx: &mut Context<Self>) {
         self.reveal.set_menu(open);
         if !open && self.autohide() && !self.pointer_inside {
             self.schedule_hide(window, cx);
+        }
+    }
+
+    fn open_menu(&mut self, ix: usize, window: &mut Window, cx: &mut Context<Self>) {
+        self.close_menu(window, cx);
+        let Some(key) = self.store.read(cx).items.get(ix).map(|i| i.key.clone()) else {
+            return;
+        };
+        let Some(bounds) = self.item_bounds.borrow().get(ix).copied() else {
+            return;
+        };
+        let Some(display) = window
+            .display(cx)
+            .or_else(|| cx.primary_display())
+            .map(|d| d.bounds().size)
+        else {
+            log::warn!("dock: no display bounds; cannot place menu");
+            return;
+        };
+        let Some(dock) = window.window_handle().downcast::<Dock>() else {
+            return;
+        };
+        // The compositor centers the surface on the free axis.
+        let center = match self.position {
+            Position::Bottom => bounds.center().x + (display.width - self.applied.size.width) / 2.,
+            Position::Left | Position::Right => {
+                bounds.center().y + (display.height - self.applied.size.height) / 2.
+            }
+        };
+        let store = self.store.clone();
+        let opened = menu::open(cx, store, dock, key, self.position, center.into(), display);
+        if let Some(handle) = opened {
+            self.menu = Some(handle);
+            self.set_menu_open(true, window, cx);
+        }
+    }
+
+    fn close_menu(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if let Some(handle) = self.menu.take() {
+            let _ = handle.update(cx, |menu, window, cx| menu.close(window, cx));
+            self.set_menu_open(false, window, cx);
+        }
+    }
+
+    /// A menu closed itself; ignored when it was already replaced.
+    pub(crate) fn menu_closed(
+        &mut self,
+        id: WindowId,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if self.menu.is_some_and(|h| h.window_id() == id) {
+            self.menu = None;
+            self.set_menu_open(false, window, cx);
         }
     }
 
@@ -279,14 +335,16 @@ impl Dock {
                 cx.listener(move |this, hovered: &bool, _, cx| this.set_hover(&key, *hovered, cx)),
             )
             .tooltip(move |_, cx| cx.new(|_| Tip(name.clone())).into())
-            .on_click(cx.listener(move |this, ev: &ClickEvent, _, cx| {
+            .on_click(cx.listener(move |this, ev: &ClickEvent, window, cx| {
                 if ev.standard_click() {
+                    this.close_menu(window, cx);
                     this.store.update(cx, |s, cx| s.activate(ix, cx));
                 }
             }))
-            .on_aux_click(cx.listener(move |this, ev: &ClickEvent, _, cx| {
-                // Right-click (`ev.is_secondary()`) opens the context menu: Task 12.
-                if ev.is_middle_click()
+            .on_aux_click(cx.listener(move |this, ev: &ClickEvent, window, cx| {
+                if ev.is_secondary() {
+                    this.open_menu(ix, window, cx);
+                } else if ev.is_middle_click()
                     && let Some(entry) = entry.clone()
                 {
                     this.store.update(cx, |s, cx| s.launch(entry, cx));
@@ -347,12 +405,24 @@ impl Render for Dock {
             children.push(self.item(ix, item, &t, cx));
         }
 
+        let bounds = self.item_bounds.clone();
+        let divider = has_divider.then_some(n_pinned);
         let content = pill(&t)
             .size_full()
             .justify_center()
             .gap(px(t.shape.gap))
             .when(vertical, |d| d.flex_col())
-            .children(children);
+            .children(children)
+            .on_children_prepainted(move |b, _, _| {
+                let mut items = bounds.borrow_mut();
+                items.clear();
+                items.extend(
+                    b.into_iter()
+                        .enumerate()
+                        .filter(|(i, _)| Some(*i) != divider)
+                        .map(|(_, b)| b),
+                );
+            });
         if !self.autohide() {
             return content.into_any_element();
         }
@@ -496,6 +566,7 @@ pub(crate) fn open(cx: &mut App) {
     let store = cx.new(DockStore::new);
     let applied = surface(&store.read(cx).items, position, visibility, cx);
     let shape = cx.theme().shape;
+    menu::bind_keys(cx);
     let opened = cx.open_window(
         WindowOptions {
             titlebar: None,

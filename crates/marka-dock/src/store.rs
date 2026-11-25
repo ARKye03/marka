@@ -220,7 +220,6 @@ impl DockStore {
         self.dispatch(dsp::focus_window(addr), cx);
     }
 
-    #[allow(dead_code)] // context menu, Task 12
     pub(crate) fn close_all(&self, ix: usize, cx: &mut Context<Self>) {
         let Some(item) = self.items.get(ix) else {
             return;
@@ -231,7 +230,6 @@ impl DockStore {
     }
 
     /// Pinning appends; no-op when the state already matches.
-    #[allow(dead_code)] // context menu, Task 12
     pub(crate) fn set_pinned(&self, id: &str, pinned: bool, cx: &mut Context<Self>) {
         let current = settings_store::settings(cx).dock.pinned.as_deref();
         if current.unwrap_or_default().iter().any(|p| p == id) == pinned {
