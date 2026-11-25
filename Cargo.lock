@@ -2990,6 +2990,10 @@ name = "marka-ui"
 version = "0.1.0"
 dependencies = [
  "gpui",
+ "log",
+ "marka-settings",
+ "serde",
+ "toml 0.8.23",
 ]
 
 [[package]]

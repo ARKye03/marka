@@ -1,0 +1,27 @@
+name = "Catppuccin"
+
+[shape]
+radius = 6
+padding = 5
+gap = 10
+border-width = 1
+
+[light]
+background = "#eff1f5"
+surface = "#ffffff"
+foreground = "#4c4f69"
+muted-foreground = "#6c6f85"
+primary = "#8839ef"
+primary-foreground = "#ffffff"
+border = "#bcc0cc"
+destructive = "#d20f39"
+
+[dark]
+background = "#181825"
+surface = "#1e1e2e"
+foreground = "#cdd6f4"
+muted-foreground = "#a6adc8"
+primary = "#cba6f7"
+primary-foreground = "#1e1e2e"
+border = "#313244"
+destructive = "#f38ba8"

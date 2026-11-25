@@ -1,5 +1,9 @@
 use gpui::{Hsla, rgb};
 
+pub mod def;
+
+pub use def::{Palette, Shape, ThemeDef, builtin, builtins, parse};
+
 pub const BAR_HEIGHT: f32 = 40.;
 pub const PILL_RADIUS: f32 = 10.;
 pub const PILL_PAD: f32 = 5.;
