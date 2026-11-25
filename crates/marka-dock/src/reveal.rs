@@ -11,6 +11,7 @@ pub(crate) const HIDE_DELAY_MS: u64 = 500;
 pub(crate) struct Reveal {
     shown: bool,
     menu_open: bool,
+    dragging: bool,
     epoch: u64,
 }
 
@@ -28,7 +29,7 @@ impl Reveal {
 
     /// True when this call hid the dock.
     pub(crate) fn hide_if(&mut self, epoch: u64) -> bool {
-        if epoch != self.epoch || self.menu_open || !self.shown {
+        if epoch != self.epoch || self.menu_open || self.dragging || !self.shown {
             return false;
         }
         self.shown = false;
@@ -37,6 +38,14 @@ impl Reveal {
 
     pub(crate) fn set_menu(&mut self, open: bool) {
         self.menu_open = open;
+    }
+
+    pub(crate) fn set_drag(&mut self, dragging: bool) {
+        self.dragging = dragging;
+    }
+
+    pub(crate) fn dragging(&self) -> bool {
+        self.dragging
     }
 
     pub(crate) fn shown(&self) -> bool {
@@ -139,6 +148,19 @@ mod tests {
         assert!(!r.hide_if(epoch));
         assert!(r.shown());
         r.set_menu(false);
+        let epoch = r.leave();
+        assert!(r.hide_if(epoch));
+    }
+
+    #[test]
+    fn drag_blocks_hide() {
+        let mut r = Reveal::default();
+        r.enter();
+        r.set_drag(true);
+        let epoch = r.leave();
+        assert!(!r.hide_if(epoch));
+        assert!(r.shown());
+        r.set_drag(false);
         let epoch = r.leave();
         assert!(r.hide_if(epoch));
     }

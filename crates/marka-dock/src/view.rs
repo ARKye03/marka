@@ -5,9 +5,9 @@ use std::time::{Duration, Instant};
 
 use gpui::{
     Animation, AnimationExt, AnyElement, App, AppContext as _, Bounds, ClickEvent, Context, Div,
-    ElementId, Entity, Hsla, IntoElement, Pixels, Render, ScrollDelta, ScrollEvent, SharedString,
-    Size, Subscription, Task, Window, WindowBackgroundAppearance, WindowBounds, WindowHandle,
-    WindowId, WindowKind, WindowOptions, div, ease_out_quint, img,
+    ElementId, Entity, Hsla, IntoElement, MouseButton, MouseUpEvent, Pixels, Render, ScrollDelta,
+    ScrollEvent, SharedString, Size, Subscription, Task, Window, WindowBackgroundAppearance,
+    WindowBounds, WindowHandle, WindowId, WindowKind, WindowOptions, div, ease_out_quint, img,
     layer_shell::{KeyboardInteractivity, Layer, LayerShellOptions},
     point,
     prelude::*,
@@ -134,6 +134,11 @@ impl Dock {
 
     fn set_pointer_inside(&mut self, inside: bool, window: &mut Window, cx: &mut Context<Self>) {
         self.pointer_inside = inside;
+        // Hover is never reported during a drag, so a drag end that was missed
+        // cannot keep the hold past the next enter.
+        if inside && !cx.has_active_drag() {
+            self.reveal.set_drag(false);
+        }
         if !inside {
             self.schedule_hide(window, cx);
             return;
@@ -167,6 +172,23 @@ impl Dock {
     fn set_menu_open(&mut self, open: bool, window: &mut Window, cx: &mut Context<Self>) {
         self.reveal.set_menu(open);
         if !open && self.autohide() && !self.pointer_inside {
+            self.schedule_hide(window, cx);
+        }
+    }
+
+    /// GPUI hides hover while dragging; hold the dock shown until the drag ends.
+    fn start_drag(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.close_menu(window, cx);
+        self.reveal.set_drag(true);
+    }
+
+    /// Any left mouse-up ends the drag, dropped on a pin or not.
+    fn end_drag(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if !self.reveal.dragging() {
+            return;
+        }
+        self.reveal.set_drag(false);
+        if self.autohide() && !self.pointer_inside {
             self.schedule_hide(window, cx);
         }
     }
@@ -318,7 +340,13 @@ impl Dock {
             item.name
         };
         let id = key_id(&item.key);
-        let (key, entry) = (item.key, item.entry);
+        let preview = DragPreview {
+            entry: item.entry.clone(),
+            color: t.palette.foreground,
+            position: self.position,
+        };
+        let (key, entry, pinned) = (item.key, item.entry, item.pinned);
+        let dock = cx.entity().downgrade();
 
         div()
             .id(id)
@@ -355,6 +383,15 @@ impl Dock {
                     this.store.update(cx, |s, cx| s.scroll(ix, forward, cx));
                 }
             }))
+            .when(pinned, |d| {
+                d.on_drag(DraggedPin { from: ix }, move |_, _, window, cx| {
+                    let _ = dock.update(cx, |this, cx| this.start_drag(window, cx));
+                    cx.new(|_| preview.clone())
+                })
+                .on_drop(cx.listener(move |this, d: &DraggedPin, _, cx| {
+                    this.store.update(cx, |s, cx| s.move_pin(d.from, ix, cx));
+                }))
+            })
             .into_any_element()
     }
 }
@@ -413,6 +450,16 @@ impl Render for Dock {
             .gap(px(t.shape.gap))
             .when(vertical, |d| d.flex_col())
             .children(children)
+            // Capture phase: a successful drop stops bubbling.
+            .capture_any_mouse_up(cx.listener(|this, ev: &MouseUpEvent, window, cx| {
+                if ev.button == MouseButton::Left {
+                    this.end_drag(window, cx);
+                }
+            }))
+            .on_mouse_up_out(
+                MouseButton::Left,
+                cx.listener(|this, _: &MouseUpEvent, window, cx| this.end_drag(window, cx)),
+            )
             .on_children_prepainted(move |b, _, _| {
                 let mut items = bounds.borrow_mut();
                 items.clear();
@@ -468,6 +515,33 @@ struct Cell {
     running: bool,
     focused: bool,
     pending: bool,
+}
+
+struct DraggedPin {
+    from: usize,
+}
+
+/// Laid out like the item's icon slot so it does not jump under the cursor.
+#[derive(Clone)]
+struct DragPreview {
+    entry: Option<Arc<AppEntry>>,
+    color: Hsla,
+    position: Position,
+}
+
+impl Render for DragPreview {
+    fn render(&mut self, _window: &mut Window, _cx: &mut Context<Self>) -> impl IntoElement {
+        div()
+            .when(self.position == Position::Left, |d| d.pl(px(DOT_ROW)))
+            .child(
+                div()
+                    .size(px(SLOT))
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .child(icon_element(self.entry.as_deref(), self.color)),
+            )
+    }
 }
 
 struct Tip(SharedString);

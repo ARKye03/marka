@@ -163,6 +163,16 @@ pub(crate) fn is_empty_dock(items: &[DockItem]) -> bool {
     items.is_empty()
 }
 
+/// Moves `pins[from]` so it ends at index `to`; out-of-range indices leave it unchanged.
+pub(crate) fn reorder(pins: &[String], from: usize, to: usize) -> Vec<String> {
+    let mut out = pins.to_vec();
+    if from < out.len() && to < out.len() {
+        let moved = out.remove(from);
+        out.insert(to, moved);
+    }
+    out
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -329,5 +339,24 @@ mod tests {
         assert_eq!(cycle(&item, Some("w1"), false), Some("w3".into()));
         assert_eq!(cycle(&item, Some("w1"), true), Some("w2".into()));
         assert_eq!(cycle(&item_with(vec![]), None, true), None);
+    }
+
+    fn strings(v: &[&str]) -> Vec<String> {
+        v.iter().map(|s| s.to_string()).collect()
+    }
+
+    #[test]
+    fn reorder_moves() {
+        let pins = strings(&["a", "b", "c"]);
+        assert_eq!(reorder(&pins, 0, 2), strings(&["b", "c", "a"]));
+        assert_eq!(reorder(&pins, 2, 0), strings(&["c", "a", "b"]));
+    }
+
+    #[test]
+    fn reorder_noop_out_of_range() {
+        let pins = strings(&["a", "b", "c"]);
+        assert_eq!(reorder(&pins, 3, 0), pins);
+        assert_eq!(reorder(&pins, 0, 3), pins);
+        assert_eq!(reorder(&[], 0, 0), Vec::<String>::new());
     }
 }
