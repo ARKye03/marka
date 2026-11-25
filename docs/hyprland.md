@@ -11,3 +11,4 @@ hl.layer_rule({ name = "marka-powermenu", match = { namespace = "marka.powermenu
 ```
 
 - The `SUPER + D` bind replaces the Morghulis one.
+- `SUPER + X` is a new bind for the power menu. The quick menu opens from the bar power button or `marka -t quickmenu`.

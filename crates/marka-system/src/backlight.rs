@@ -36,7 +36,7 @@ impl Backlight {
     }
 
     pub fn to_raw(&self, f: f32) -> u32 {
-        if !(f > 0.0) {
+        if f.is_nan() || f <= 0.0 {
             return 0;
         }
         let raw = (f.min(1.0) * self.max as f32).round() as u32;

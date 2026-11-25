@@ -2925,7 +2925,6 @@ dependencies = [
  "log",
  "marka-system",
  "marka-ui",
- "smol",
 ]
 
 [[package]]
