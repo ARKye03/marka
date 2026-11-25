@@ -129,6 +129,10 @@ pub(crate) fn read_brightness(cx: &App) -> Option<f32> {
     }
 }
 
+pub(crate) fn brightness_floor(cx: &App) -> Option<f32> {
+    Some(cx.global::<Services>().backlight.as_ref()?.min_fraction())
+}
+
 /// The row updates from the daemon's change stream, not optimistically.
 pub(crate) fn set_profile(p: Profile, cx: &mut App) {
     let Some(client) = cx.global::<Services>().profiles.clone() else {

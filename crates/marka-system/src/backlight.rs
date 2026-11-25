@@ -35,12 +35,18 @@ impl Backlight {
         raw as f32 / self.max as f32
     }
 
+    fn min_raw(&self) -> u32 {
+        (self.max / 100).max(1)
+    }
+
+    pub fn min_fraction(&self) -> f32 {
+        self.to_fraction(self.min_raw())
+    }
+
+    /// Never returns below 1% of max: raw 0 turns the panel fully off.
     pub fn to_raw(&self, f: f32) -> u32 {
-        if f.is_nan() || f <= 0.0 {
-            return 0;
-        }
-        let raw = (f.min(1.0) * self.max as f32).round() as u32;
-        raw.max(1)
+        let f = if f.is_nan() { 0.0 } else { f.clamp(0.0, 1.0) };
+        ((f * self.max as f32).round() as u32).max(self.min_raw())
     }
 }
 
@@ -79,8 +85,34 @@ mod tests {
         };
         assert_eq!(bl.to_raw(0.5), 100);
         assert_eq!(bl.to_raw(1.7), 200);
-        assert_eq!(bl.to_raw(0.001), 1);
-        assert_eq!(bl.to_raw(0.0), 0);
+        assert_eq!(bl.to_raw(0.001), 2);
+        assert_eq!(bl.to_raw(0.0), 2);
+        assert_eq!(bl.to_raw(-3.0), 2);
         assert!((bl.to_fraction(50) - 0.25).abs() < 1e-6);
+    }
+
+    #[test]
+    fn floors_at_one_percent() {
+        let bl = Backlight {
+            name: "x".into(),
+            max: 96000,
+        };
+        assert_eq!(bl.to_raw(0.0), 960);
+        assert_eq!(bl.to_raw(f32::NAN), 960);
+        assert_eq!(bl.to_raw(f32::NEG_INFINITY), 960);
+        assert_eq!(bl.to_raw(0.005), 960);
+        assert_eq!(bl.to_raw(1.0), 96000);
+        assert!((bl.min_fraction() - 0.01).abs() < 1e-6);
+    }
+
+    #[test]
+    fn floor_is_at_least_one_raw() {
+        let bl = Backlight {
+            name: "x".into(),
+            max: 50,
+        };
+        assert_eq!(bl.to_raw(0.0), 1);
+        assert_eq!(bl.to_raw(f32::NAN), 1);
+        assert!((bl.min_fraction() - 0.02).abs() < 1e-6);
     }
 }

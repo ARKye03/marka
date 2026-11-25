@@ -90,9 +90,14 @@ impl QuickMenu {
         let night = cx.new(|cx| Slider::new(night_frac, cx));
         let live = cx.global::<Services>().live.clone();
         let subscriptions = [
-            cx.subscribe(&brightness, |_, _, e: &SliderEvent, cx| {
-                if let SliderEvent::Changed(f) = *e {
-                    services::set_brightness(f, cx);
+            cx.subscribe(&brightness, |_, slider, e: &SliderEvent, cx| match *e {
+                SliderEvent::Changed(f) => services::set_brightness(f, cx),
+                SliderEvent::Released(f) => {
+                    if let Some(min) = services::brightness_floor(cx)
+                        && f < min
+                    {
+                        slider.update(cx, |s, cx| s.set_value(min, cx));
+                    }
                 }
             }),
             cx.subscribe(&night, |_, night, e: &SliderEvent, cx| match *e {
