@@ -84,7 +84,8 @@ impl RenderOnce for Tile {
             .items_center()
             .gap(px(t.shape.gap))
             .px(px(12.))
-            .rounded_l(inner)
+            .when(has_extras, |d| d.rounded_l(inner))
+            .when(!has_extras, |d| d.rounded(inner))
             .child(icon(self.icon, content))
             .child(
                 div()
