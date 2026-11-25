@@ -2,6 +2,7 @@ mod defaults;
 mod geometry;
 mod matcher;
 mod model;
+mod reveal;
 mod store;
 mod view;
 

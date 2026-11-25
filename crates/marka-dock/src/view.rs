@@ -1,11 +1,11 @@
 use std::sync::Arc;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use gpui::{
     Animation, AnimationExt, AnyElement, App, AppContext as _, Bounds, ClickEvent, Context, Div,
-    ElementId, Entity, Hsla, IntoElement, Render, ScrollDelta, ScrollEvent, SharedString,
-    Subscription, Window, WindowBackgroundAppearance, WindowBounds, WindowKind, WindowOptions, div,
-    ease_out_quint, img,
+    ElementId, Entity, Hsla, IntoElement, Pixels, Render, ScrollDelta, ScrollEvent, SharedString,
+    Size, Subscription, Task, Window, WindowBackgroundAppearance, WindowBounds, WindowKind,
+    WindowOptions, div, ease_out_quint, img,
     layer_shell::{KeyboardInteractivity, Layer, LayerShellOptions},
     point,
     prelude::*,
@@ -17,14 +17,27 @@ use marka_ui::settings_store;
 use marka_ui::theme::{ActiveTheme, Theme};
 use marka_ui::widgets::pill;
 
-use crate::geometry::{DOT, DOT_ROW, ICON, SLOT, Surface, anchor, divider_width, margin};
+use crate::geometry::{
+    DOT, DOT_ROW, ICON, SLOT, Surface, anchor, divider_width, margin, surface_thickness,
+};
 use crate::model::{AppKey, DockItem, is_empty_dock};
+use crate::reveal::{HIDE_DELAY_MS, Reveal, Slide};
 use crate::store::DockStore;
 
 const GENERIC_ICON: &str = "icons/apps.svg";
 const HOVER_ANIM: Duration = Duration::from_millis(120);
 const PULSE: Duration = Duration::from_millis(1200);
 const TOOLTIP_MAX_W: f32 = 240.;
+/// Autohide: the only input-receiving area while hidden.
+const STRIP: f32 = 2.;
+
+/// Input region last sent to the compositor.
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum Region {
+    All,
+    Empty,
+    Strip(Bounds<Pixels>),
+}
 
 pub(crate) struct Dock {
     store: Entity<DockStore>,
@@ -34,6 +47,12 @@ pub(crate) struct Dock {
     /// Last item left by the pointer; it animates back to its rest size.
     unhovered: Option<AppKey>,
     applied: Surface,
+    region: Region,
+    reveal: Reveal,
+    /// Hidden fraction of the content: 0 shown, 1 slid off the edge.
+    slide: Slide,
+    pointer_inside: bool,
+    hide_task: Option<Task<()>>,
     _subscriptions: Vec<Subscription>,
 }
 
@@ -46,9 +65,6 @@ impl Dock {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
-        if applied.empty {
-            window.set_input_region(Some(&[]));
-        }
         let subscriptions = vec![
             cx.observe_in(&store, window, |this, _, window, cx| {
                 this.sync_surface(window, cx);
@@ -60,14 +76,96 @@ impl Dock {
                 cx.notify();
             }),
         ];
-        Self {
+        let mut this = Self {
             store,
             position,
             visibility,
             hovered: None,
             unhovered: None,
             applied,
+            region: Region::All,
+            reveal: Reveal::default(),
+            slide: Slide::at_rest(0., Instant::now()),
+            pointer_inside: false,
+            hide_task: None,
             _subscriptions: subscriptions,
+        };
+        if this.autohide() {
+            this.slide = Slide::at_rest(1., Instant::now());
+        }
+        this.apply_region(window);
+        this
+    }
+
+    fn autohide(&self) -> bool {
+        self.visibility == Visibility::Autohide
+    }
+
+    fn wanted_region(&self) -> Region {
+        if self.applied.empty {
+            Region::Empty
+        } else if self.autohide() && !self.reveal.shown() {
+            Region::Strip(strip(self.position, self.applied.size))
+        } else {
+            Region::All
+        }
+    }
+
+    fn apply_region(&mut self, window: &mut Window) {
+        let next = self.wanted_region();
+        if next == self.region {
+            return;
+        }
+        self.region = next;
+        match next {
+            Region::All => window.set_input_region(None),
+            Region::Empty => window.set_input_region(Some(&[])),
+            Region::Strip(b) => window.set_input_region(Some(&[b])),
+        }
+    }
+
+    fn set_pointer_inside(&mut self, inside: bool, window: &mut Window, cx: &mut Context<Self>) {
+        self.pointer_inside = inside;
+        if !inside {
+            self.schedule_hide(window, cx);
+            return;
+        }
+        self.hide_task = None;
+        if self.reveal.enter() {
+            self.slide.retarget(0., Instant::now());
+            self.apply_region(window);
+            cx.notify();
+        }
+    }
+
+    fn schedule_hide(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let epoch = self.reveal.leave();
+        self.hide_task = Some(cx.spawn_in(window, async move |this, cx| {
+            cx.background_executor()
+                .timer(Duration::from_millis(HIDE_DELAY_MS))
+                .await;
+            let _ = this.update_in(cx, |this, window, cx| {
+                if this.reveal.hide_if(epoch) {
+                    this.slide.retarget(1., Instant::now());
+                    this.apply_region(window);
+                    cx.notify();
+                }
+            });
+        }));
+    }
+
+    /// For the context menu (Task 12): keeps an autohide dock shown while open,
+    /// and starts the hide delay on close if the pointer is already outside.
+    #[expect(dead_code, reason = "Task 12 context menu")]
+    pub(crate) fn set_menu_open(
+        &mut self,
+        open: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.reveal.set_menu(open);
+        if !open && self.autohide() && !self.pointer_inside {
+            self.schedule_hide(window, cx);
         }
     }
 
@@ -86,9 +184,16 @@ impl Dock {
         if prev.exclusive != next.exclusive {
             window.set_exclusive_zone(next.exclusive);
         }
-        if prev.empty != next.empty {
-            window.set_input_region(if next.empty { Some(&[]) } else { None });
+        // Nothing to hover once empty, so no leave may arrive: hide now.
+        if next.empty && self.autohide() && self.reveal.shown() {
+            let epoch = self.reveal.leave();
+            if self.reveal.hide_if(epoch) {
+                self.slide = Slide::at_rest(1., Instant::now());
+                self.pointer_inside = false;
+                self.hide_task = None;
+            }
         }
+        self.apply_region(window);
     }
 
     fn set_hover(&mut self, key: &AppKey, hovered: bool, cx: &mut Context<Self>) {
@@ -197,7 +302,7 @@ impl Dock {
 }
 
 impl Render for Dock {
-    fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let t = cx.theme().clone();
         let store = self.store.read(cx);
         if is_empty_dock(&store.items) {
@@ -242,12 +347,45 @@ impl Render for Dock {
             children.push(self.item(ix, item, &t, cx));
         }
 
-        pill(&t)
+        let content = pill(&t)
             .size_full()
             .justify_center()
             .gap(px(t.shape.gap))
             .when(vertical, |d| d.flex_col())
-            .children(children)
+            .children(children);
+        if !self.autohide() {
+            return content.into_any_element();
+        }
+
+        let now = Instant::now();
+        if cx.reduce_motion() {
+            self.slide.snap(now);
+        }
+        if !self.slide.done(now) {
+            window.request_animation_frame();
+        }
+        let offset = px(self.slide.value(now) * surface_thickness(self.visibility, &t.shape));
+        let gap = px(t.shape.gap);
+        let content = content.relative().map(|d| match self.position {
+            Position::Bottom => d.top(offset),
+            Position::Left => d.left(-offset),
+            Position::Right => d.left(offset),
+        });
+        // A fixed full-surface wrapper: its hover spans the strip while hidden and
+        // does not flicker when the pointer moves between items.
+        div()
+            .id("dock")
+            .size_full()
+            .flex()
+            .map(|d| match self.position {
+                Position::Bottom => d.pb(gap),
+                Position::Left => d.pl(gap),
+                Position::Right => d.pr(gap),
+            })
+            .on_hover(cx.listener(|this, inside: &bool, window, cx| {
+                this.set_pointer_inside(*inside, window, cx)
+            }))
+            .child(content)
             .into_any_element()
     }
 }
@@ -292,6 +430,17 @@ fn surface(items: &[DockItem], pos: Position, vis: Visibility, cx: &App) -> Surf
     let n_pinned = items.iter().filter(|i| i.pinned).count();
     let has_divider = n_pinned > 0 && n_pinned < items.len();
     Surface::new(pos, vis, items.len(), has_divider, &cx.theme().shape)
+}
+
+/// The anchored edge of the surface, in window coordinates.
+fn strip(pos: Position, size: Size<Pixels>) -> Bounds<Pixels> {
+    let s = px(STRIP);
+    let (origin, size) = match pos {
+        Position::Bottom => (point(px(0.), size.height - s), Size::new(size.width, s)),
+        Position::Left => (point(px(0.), px(0.)), Size::new(s, size.height)),
+        Position::Right => (point(size.width - s, px(0.)), Size::new(s, size.height)),
+    };
+    Bounds { origin, size }
 }
 
 fn key_id(key: &AppKey) -> ElementId {
@@ -361,7 +510,7 @@ pub(crate) fn open(cx: &mut App) {
                 layer: Layer::Top,
                 anchor: anchor(position),
                 exclusive_zone: Some(applied.exclusive),
-                margin: Some(margin(position, &shape)),
+                margin: Some(margin(position, visibility, &shape)),
                 keyboard_interactivity: KeyboardInteractivity::None,
                 ..Default::default()
             }),

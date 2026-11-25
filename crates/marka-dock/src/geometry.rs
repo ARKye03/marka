@@ -32,14 +32,25 @@ pub(crate) fn length(n_items: usize, has_divider: bool, shape: &Shape) -> f32 {
     items + divider + chrome(shape)
 }
 
+/// Autohide has no margin, so the surface reaches the screen edge (where the
+/// reveal strip must be) and instead carries the gap inside its thickness.
+pub(crate) fn surface_thickness(vis: Visibility, shape: &Shape) -> f32 {
+    // Wayland truncates sizes to whole pixels; round up so nothing clips.
+    let t = thickness(shape).ceil();
+    match vis {
+        Visibility::Always => t,
+        Visibility::Autohide => t + shape.gap,
+    }
+}
+
 pub(crate) fn surface_size(
     pos: Position,
+    vis: Visibility,
     n_items: usize,
     has_divider: bool,
     shape: &Shape,
 ) -> Size<Pixels> {
-    // Wayland truncates sizes to whole pixels; round up so nothing clips.
-    let t = px(thickness(shape).ceil());
+    let t = px(surface_thickness(vis, shape));
     let l = px(length(n_items, has_divider, shape).ceil());
     match pos {
         Position::Bottom => Size::new(l, t),
@@ -57,8 +68,16 @@ pub(crate) fn anchor(pos: Position) -> Anchor {
 }
 
 /// Layer-shell margin (top, right, bottom, left) on the anchored edge only.
-pub(crate) fn margin(pos: Position, shape: &Shape) -> (Pixels, Pixels, Pixels, Pixels) {
-    let (g, z) = (px(shape.gap), px(0.));
+pub(crate) fn margin(
+    pos: Position,
+    vis: Visibility,
+    shape: &Shape,
+) -> (Pixels, Pixels, Pixels, Pixels) {
+    let z = px(0.);
+    let g = match vis {
+        Visibility::Always => px(shape.gap),
+        Visibility::Autohide => z,
+    };
     match pos {
         Position::Bottom => (z, z, g, z),
         Position::Left => (z, z, z, g),
@@ -101,7 +120,7 @@ impl Surface {
         shape: &Shape,
     ) -> Self {
         Self {
-            size: surface_size(pos, n_items, has_divider, shape),
+            size: surface_size(pos, vis, n_items, has_divider, shape),
             exclusive: exclusive(vis, pos, shape),
             empty: false,
         }
@@ -156,15 +175,15 @@ mod tests {
         let t = px(thickness(&SHAPE).ceil());
         let l = px(length(3, true, &SHAPE).ceil());
         assert_eq!(
-            surface_size(Position::Left, 3, true, &SHAPE),
+            surface_size(Position::Left, Visibility::Always, 3, true, &SHAPE),
             Size::new(t, l)
         );
         assert_eq!(
-            surface_size(Position::Right, 3, true, &SHAPE),
+            surface_size(Position::Right, Visibility::Always, 3, true, &SHAPE),
             Size::new(t, l)
         );
         assert_eq!(
-            surface_size(Position::Bottom, 3, true, &SHAPE),
+            surface_size(Position::Bottom, Visibility::Always, 3, true, &SHAPE),
             Size::new(l, t)
         );
     }
@@ -172,9 +191,23 @@ mod tests {
     #[test]
     fn margin_only_on_anchored_edge() {
         let (g, z) = (px(SHAPE.gap), px(0.));
-        assert_eq!(margin(Position::Bottom, &SHAPE), (z, z, g, z));
-        assert_eq!(margin(Position::Left, &SHAPE), (z, z, z, g));
-        assert_eq!(margin(Position::Right, &SHAPE), (z, g, z, z));
+        let a = Visibility::Always;
+        assert_eq!(margin(Position::Bottom, a, &SHAPE), (z, z, g, z));
+        assert_eq!(margin(Position::Left, a, &SHAPE), (z, z, z, g));
+        assert_eq!(margin(Position::Right, a, &SHAPE), (z, g, z, z));
+    }
+
+    #[test]
+    fn autohide_moves_gap_inside_surface() {
+        let z = px(0.);
+        let t = thickness(&SHAPE).ceil();
+        for pos in [Position::Left, Position::Bottom, Position::Right] {
+            assert_eq!(margin(pos, Visibility::Autohide, &SHAPE), (z, z, z, z));
+        }
+        let size = surface_size(Position::Bottom, Visibility::Autohide, 3, true, &SHAPE);
+        assert_eq!(size.height, px(t + SHAPE.gap));
+        let size = surface_size(Position::Left, Visibility::Autohide, 3, true, &SHAPE);
+        assert_eq!(size.width, px(t + SHAPE.gap));
     }
 
     #[test]
