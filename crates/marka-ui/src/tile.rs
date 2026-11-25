@@ -72,6 +72,8 @@ impl RenderOnce for Tile {
             t.palette.foreground
         };
         let has_extras = self.on_extras.is_some();
+        // The container border sits outside the children, so their corners are concentric.
+        let inner = px((t.shape.radius - t.shape.border_width).max(0.));
 
         let mut main = div()
             .id("toggle")
@@ -82,6 +84,7 @@ impl RenderOnce for Tile {
             .items_center()
             .gap(px(t.shape.gap))
             .px(px(12.))
+            .rounded_l(inner)
             .child(icon(self.icon, content))
             .child(
                 div()
@@ -105,6 +108,7 @@ impl RenderOnce for Tile {
                 .flex()
                 .items_center()
                 .px(px(t.shape.gap))
+                .rounded_r(inner)
                 .border_l(px(t.shape.border_width))
                 .border_color(t.palette.border)
                 .child(icon("icons/chevron-right.svg", content));
