@@ -1,4 +1,4 @@
-use serde::de::{DeserializeOwned, IntoDeserializer, value};
+use serde::de::DeserializeOwned;
 use serde::{Deserialize, Deserializer, Serialize};
 use std::ffi::OsString;
 use std::io;
@@ -21,13 +21,11 @@ where
     D: Deserializer<'de>,
     T: DeserializeOwned + Default,
 {
-    let raw = String::deserialize(d)?;
-    Ok(
-        T::deserialize(raw.as_str().into_deserializer()).unwrap_or_else(|_: value::Error| {
-            log::warn!("settings: unknown value {raw:?}, using default");
-            T::default()
-        }),
-    )
+    let raw = serde_json::Value::deserialize(d)?;
+    Ok(T::deserialize(&raw).unwrap_or_else(|_| {
+        log::warn!("settings: unknown value {raw}, using default");
+        T::default()
+    }))
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -93,32 +91,51 @@ pub fn default_path() -> PathBuf {
     base.join("marka/settings.json")
 }
 
+fn sibling(path: &Path, suffix: &str) -> PathBuf {
+    let mut p = OsString::from(path);
+    p.push(suffix);
+    PathBuf::from(p)
+}
+
 impl Settings {
+    /// Defaults on any error. An unparsable file is copied to `<path>.bak` first,
+    /// since the next save overwrites it.
     pub fn load(path: &Path) -> Self {
-        let parsed = std::fs::read(path)
-            .map_err(|e| (e.kind() != io::ErrorKind::NotFound).then(|| e.to_string()))
-            .and_then(|bytes| {
-                serde_json::from_slice::<Self>(&bytes).map_err(|e| Some(e.to_string()))
-            });
-        match parsed {
-            Ok(s) => s,
-            Err(reason) => {
-                if let Some(reason) = reason {
-                    log::warn!("settings: ignoring {}: {reason}", path.display());
+        let bytes = match std::fs::read(path) {
+            Ok(bytes) => bytes,
+            Err(e) => {
+                if e.kind() != io::ErrorKind::NotFound {
+                    log::warn!("settings: ignoring {}: {e}", path.display());
+                }
+                return Self::default();
+            }
+        };
+        match serde_json::from_slice::<Self>(&bytes) {
+            Ok(s) => s.clamped(),
+            Err(e) => {
+                let bak = sibling(path, ".bak");
+                match std::fs::write(&bak, &bytes) {
+                    Ok(()) => log::warn!(
+                        "settings: ignoring {}: {e}; backed up to {}",
+                        path.display(),
+                        bak.display()
+                    ),
+                    Err(be) => log::warn!(
+                        "settings: ignoring {}: {e}; backup to {} failed: {be}",
+                        path.display(),
+                        bak.display()
+                    ),
                 }
                 Self::default()
             }
         }
-        .clamped()
     }
 
     pub fn save(&self, path: &Path) -> io::Result<()> {
         if let Some(parent) = path.parent() {
             std::fs::create_dir_all(parent)?;
         }
-        let mut tmp = OsString::from(path);
-        tmp.push(".tmp");
-        let tmp = PathBuf::from(tmp);
+        let tmp = sibling(path, ".tmp");
         std::fs::write(&tmp, serde_json::to_vec_pretty(self)?)?;
         std::fs::rename(&tmp, path)
     }
@@ -210,6 +227,43 @@ mod tests {
         let p = d.path().join("s.json");
         std::fs::write(&p, "not json").unwrap();
         assert_eq!(Settings::load(&p), Settings::default());
+    }
+
+    #[test]
+    fn bad_json_is_backed_up() {
+        let d = tempfile::tempdir().unwrap();
+        let p = d.path().join("s.json");
+        let broken = r#"{"theme":"nord","dnd":true,}"#;
+        std::fs::write(&p, broken).unwrap();
+        assert_eq!(Settings::load(&p), Settings::default());
+        let bak = std::fs::read_to_string(d.path().join("s.json.bak")).unwrap();
+        assert_eq!(bak, broken);
+    }
+
+    #[test]
+    fn missing_file_makes_no_backup() {
+        let d = tempfile::tempdir().unwrap();
+        Settings::load(&d.path().join("s.json"));
+        assert_eq!(std::fs::read_dir(d.path()).unwrap().count(), 0);
+    }
+
+    #[test]
+    fn wrong_typed_enums_keep_other_fields() {
+        let d = tempfile::tempdir().unwrap();
+        let p = d.path().join("s.json");
+        std::fs::write(
+            &p,
+            r#"{"dnd":true,"theme":"nord","mode":1,"dock":{"position":5,"visibility":null,"pinned":["a.desktop"]}}"#,
+        )
+        .unwrap();
+        let s = Settings::load(&p);
+        assert!(s.dnd);
+        assert_eq!(s.theme, "nord");
+        assert_eq!(s.mode, Mode::Dark);
+        assert_eq!(s.dock.position, Position::Bottom);
+        assert_eq!(s.dock.visibility, Visibility::Always);
+        assert_eq!(s.dock.pinned, Some(vec!["a.desktop".to_string()]));
+        assert!(!d.path().join("s.json.bak").exists());
     }
 
     #[test]
