@@ -1,3 +1,4 @@
+use serde::de::{DeserializeOwned, IntoDeserializer, value};
 use serde::{Deserialize, Deserializer, Serialize};
 use std::ffi::OsString;
 use std::io;
@@ -15,16 +16,45 @@ pub enum Mode {
     Dark,
 }
 
-fn lenient_mode<'de, D: Deserializer<'de>>(d: D) -> Result<Mode, D::Error> {
+fn lenient<'de, D, T>(d: D) -> Result<T, D::Error>
+where
+    D: Deserializer<'de>,
+    T: DeserializeOwned + Default,
+{
     let raw = String::deserialize(d)?;
-    Ok(match raw.as_str() {
-        "light" => Mode::Light,
-        "dark" => Mode::Dark,
-        other => {
-            log::warn!("settings: unknown mode {other:?}, using default");
-            Mode::default()
-        }
-    })
+    Ok(
+        T::deserialize(raw.as_str().into_deserializer()).unwrap_or_else(|_: value::Error| {
+            log::warn!("settings: unknown value {raw:?}, using default");
+            T::default()
+        }),
+    )
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Position {
+    Left,
+    #[default]
+    Bottom,
+    Right,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Visibility {
+    #[default]
+    Always,
+    Autohide,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct DockSettings {
+    #[serde(deserialize_with = "lenient")]
+    pub position: Position,
+    #[serde(deserialize_with = "lenient")]
+    pub visibility: Visibility,
+    pub pinned: Option<Vec<String>>,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -34,8 +64,9 @@ pub struct Settings {
     pub night_light: bool,
     pub night_temp: u16,
     pub theme: String,
-    #[serde(deserialize_with = "lenient_mode")]
+    #[serde(deserialize_with = "lenient")]
     pub mode: Mode,
+    pub dock: DockSettings,
 }
 
 impl Default for Settings {
@@ -46,6 +77,7 @@ impl Default for Settings {
             night_temp: 4000,
             theme: "mocha".into(),
             mode: Mode::default(),
+            dock: DockSettings::default(),
         }
     }
 }
@@ -194,5 +226,56 @@ mod tests {
         let p = d.path().join("s.json");
         Settings::default().save(&p).unwrap();
         assert_eq!(std::fs::read_dir(d.path()).unwrap().count(), 1);
+    }
+
+    #[test]
+    fn dock_defaults() {
+        let d = tempfile::tempdir().unwrap();
+        let s = Settings::load(&d.path().join("s.json"));
+        assert_eq!(s.dock.position, Position::Bottom);
+        assert_eq!(s.dock.visibility, Visibility::Always);
+        assert_eq!(s.dock.pinned, None);
+    }
+
+    #[test]
+    fn dock_parses() {
+        let d = tempfile::tempdir().unwrap();
+        let p = d.path().join("s.json");
+        std::fs::write(
+            &p,
+            r#"{"dock":{"position":"left","visibility":"autohide","pinned":["firefox.desktop"]}}"#,
+        )
+        .unwrap();
+        let s = Settings::load(&p);
+        assert_eq!(s.dock.position, Position::Left);
+        assert_eq!(s.dock.visibility, Visibility::Autohide);
+        assert_eq!(s.dock.pinned, Some(vec!["firefox.desktop".to_string()]));
+    }
+
+    #[test]
+    fn dock_lenient() {
+        let d = tempfile::tempdir().unwrap();
+        let p = d.path().join("s.json");
+        std::fs::write(
+            &p,
+            r#"{"dnd":true,"dock":{"position":"top","visibility":"x"}}"#,
+        )
+        .unwrap();
+        let s = Settings::load(&p);
+        assert_eq!(s.dock.position, Position::Bottom);
+        assert_eq!(s.dock.visibility, Visibility::Always);
+        assert!(s.dnd);
+    }
+
+    #[test]
+    fn dock_empty_pins_kept() {
+        let d = tempfile::tempdir().unwrap();
+        let p = d.path().join("s.json");
+        std::fs::write(&p, r#"{"dock":{"pinned":[]}}"#).unwrap();
+        let s = Settings::load(&p);
+        assert_eq!(s.dock.pinned, Some(vec![]));
+        let out = d.path().join("out.json");
+        s.save(&out).unwrap();
+        assert_eq!(Settings::load(&out).dock.pinned, Some(vec![]));
     }
 }
