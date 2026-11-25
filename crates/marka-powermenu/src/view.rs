@@ -1,8 +1,8 @@
 use std::time::Duration;
 
 use gpui::{
-    AnyElement, App, AppContext as _, Bounds, Context, FocusHandle, IntoElement, KeyBinding,
-    KeyDownEvent, Render, SharedString, Size, Task, Window, WindowBackgroundAppearance,
+    AnyElement, App, AppContext as _, Bounds, ClickEvent, Context, FocusHandle, IntoElement,
+    KeyBinding, KeyDownEvent, Render, SharedString, Size, Task, Window, WindowBackgroundAppearance,
     WindowBounds, WindowHandle, WindowKind, WindowOptions, actions, div,
     layer_shell::{Anchor, KeyboardInteractivity, Layer, LayerShellOptions},
     point,
@@ -11,7 +11,7 @@ use gpui::{
 };
 use marka_system::{format_uptime, uptime, uptime::PROC_UPTIME};
 use marka_ui::{
-    session::menu_actions,
+    session::{confirm_accepts, menu_actions},
     theme,
     widgets::{big_icon_button, pill},
 };
@@ -175,7 +175,11 @@ impl PowerMenu {
                         icon,
                         label.into(),
                         i == hl,
-                        cx.listener(move |this, _, window, cx| {
+                        cx.listener(move |this, e: &ClickEvent, window, cx| {
+                            if choice == ConfirmChoice::Confirm && !confirm_accepts(e.click_count())
+                            {
+                                return;
+                            }
                             this.state.highlight = i;
                             this.key(Key::Enter, window, cx);
                         }),

@@ -70,6 +70,12 @@ pub fn row_actions() -> [Action; 4] {
     ]
 }
 
+/// A repeat click on ✓ is the tail of the click that armed the confirm (it can sit where
+/// the arming button was), so only single clicks count. Keyboard activation reports 1.
+pub fn confirm_accepts(click_count: usize) -> bool {
+    click_count <= 1
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -92,5 +98,12 @@ mod tests {
             menu_actions(true),
             vec![Lock, Shutdown, Restart, Suspend, Hibernate, Logout]
         );
+    }
+
+    #[test]
+    fn confirm_ignores_repeat_clicks() {
+        assert!(confirm_accepts(1));
+        assert!(!confirm_accepts(2));
+        assert!(!confirm_accepts(3));
     }
 }

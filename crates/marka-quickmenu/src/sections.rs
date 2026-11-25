@@ -7,7 +7,7 @@ use marka_gamma::Status;
 use marka_system::{ChargeState, battery_line};
 use marka_ui::{
     segmented::segmented,
-    session::row_actions,
+    session::{confirm_accepts, row_actions},
     theme,
     tile::{Tile, tile},
     widgets::{icon, icon_button},
@@ -346,11 +346,6 @@ fn divider() -> Div {
     div().h(px(DIVIDER_H)).bg(theme::border())
 }
 
-/// A repeat click is the tail of the click that armed the confirm (✓ sits where Shut down was).
-fn confirm_accepts(click_count: usize) -> bool {
-    click_count <= 1
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -370,12 +365,5 @@ mod tests {
     fn dnd_status_text() {
         assert_eq!(dnd_status(true), "Don't disturb");
         assert_eq!(dnd_status(false), "Enabled");
-    }
-
-    #[test]
-    fn confirm_ignores_repeat_clicks() {
-        assert!(confirm_accepts(1));
-        assert!(!confirm_accepts(2));
-        assert!(!confirm_accepts(3));
     }
 }
