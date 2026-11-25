@@ -2883,6 +2883,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "marka-gamma"
+version = "0.1.0"
+dependencies = [
+ "log",
+ "rustix",
+ "wayland-client",
+ "wayland-protocols-wlr",
+]
+
+[[package]]
 name = "marka-hyprland"
 version = "0.1.0"
 dependencies = [
