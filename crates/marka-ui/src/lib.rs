@@ -2,6 +2,7 @@ pub mod assets;
 pub mod popover;
 pub mod segmented;
 pub mod session;
+pub mod settings_store;
 pub mod slider;
 pub mod theme;
 pub mod tile;

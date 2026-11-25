@@ -1,8 +1,8 @@
 use gpui::{App, AppContext as _};
 use marka_bar::open_bar;
 use marka_ipc::{BindError, Command, bind, send, serve, socket_path};
-use marka_settings::Settings;
 use marka_ui::assets::Assets;
+use marka_ui::settings_store;
 use marka_ui::theme::{apply, discover, find_in};
 
 const USAGE: &str = "usage: marka [-t <window>]";
@@ -55,7 +55,8 @@ fn run_shell() {
     gpui_platform::application()
         .with_assets(Assets)
         .run(move |cx| {
-            let settings = Settings::load(&marka_settings::default_path());
+            settings_store::init(cx, marka_settings::default_path());
+            let settings = settings_store::settings(cx).clone();
             apply(cx, &find_in(&discover(), &settings.theme), settings.mode);
             open_bar(cx).expect("open bar");
             marka_runner::init(cx);

@@ -1,4 +1,4 @@
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use std::sync::Arc;
 use std::time::Instant;
 
@@ -7,6 +7,7 @@ use marka_gamma::{Gamma, Status};
 use marka_settings::{Mode, NIGHT_TEMP_MAX, NIGHT_TEMP_MIN, NIGHT_TEMP_STEP, Settings};
 use marka_system::backlight::SYS_ROOT;
 use marka_system::{Backlight, Coalescer, Inhibitor, Logind, PowerProfiles, Profile};
+use marka_ui::settings_store;
 use marka_ui::slider::snap;
 use marka_ui::theme::{self, ThemeDef};
 
@@ -17,9 +18,7 @@ use crate::view::QuickMenu;
 
 pub(crate) struct Services {
     pub window: Option<WindowHandle<QuickMenu>>,
-    pub settings: Settings,
-    pub path: PathBuf,
-    pub gamma: Gamma,
+    pub gamma: Arc<Gamma>,
     pub logind: Option<Arc<Logind>>,
     pub backlight: Option<Backlight>,
     pub brightness: Arc<Coalescer<u32>>,
@@ -32,12 +31,11 @@ pub(crate) struct Services {
 impl Global for Services {}
 
 pub(crate) fn init(cx: &mut App) {
-    let path = marka_settings::default_path();
-    let settings = Settings::load(&path);
+    let settings = settings_store::settings(cx);
     let (tx, rx) = smol::channel::unbounded();
-    let gamma = Gamma::spawn(move |s| {
+    let gamma = Arc::new(Gamma::spawn(move |s| {
         let _ = tx.try_send(s);
-    });
+    }));
     gamma.set(settings.night_light, settings.night_temp);
     let live = cx.new(|_| Live::new(gamma.status()));
     let backlight = Backlight::find(Path::new(SYS_ROOT));
@@ -46,8 +44,6 @@ pub(crate) fn init(cx: &mut App) {
     }
     cx.set_global(Services {
         window: None,
-        settings,
-        path,
         gamma,
         logind: None,
         backlight,
@@ -80,39 +76,28 @@ pub(crate) fn gamma_status(cx: &App) -> Status {
 }
 
 pub(crate) fn settings(cx: &App) -> Settings {
-    cx.global::<Services>().settings.clone()
+    settings_store::settings(cx).clone()
 }
 
 /// Applies `f` to the settings and writes them to disk.
 pub(crate) fn update_settings(cx: &mut App, f: impl FnOnce(&mut Settings, &Gamma)) {
-    let s = cx.global_mut::<Services>();
-    f(&mut s.settings, &s.gamma);
-    save(s);
+    let gamma = cx.global::<Services>().gamma.clone();
+    settings_store::update(cx, |s| f(s, &gamma));
 }
 
 pub(crate) fn select_theme(cx: &mut App, def: &ThemeDef) {
-    let s = cx.global_mut::<Services>();
-    s.settings.theme = def.id.to_string();
-    let mode = s.settings.mode;
-    save(s);
+    settings_store::update(cx, |s| s.theme = def.id.to_string());
+    let mode = settings_store::settings(cx).mode;
     theme::apply(cx, def, mode);
 }
 
 pub(crate) fn select_mode(cx: &mut App, mode: Mode) {
-    let s = cx.global_mut::<Services>();
-    s.settings.mode = mode;
-    save(s);
+    settings_store::update(cx, |s| s.mode = mode);
     theme::set_mode(cx, mode);
 }
 
-pub(crate) fn save_settings(cx: &mut App) {
-    save(cx.global::<Services>());
-}
-
-fn save(s: &Services) {
-    if let Err(e) = s.settings.save(&s.path) {
-        log::warn!("settings: save {}: {e}", s.path.display());
-    }
+pub(crate) fn save_settings(cx: &App) {
+    settings_store::save(cx);
 }
 
 /// Sends brightness through logind with at most one call in flight; the latest value wins.
@@ -229,12 +214,12 @@ pub(crate) fn set_profile(p: Profile, cx: &mut App) {
 
 /// Live temperature preview while dragging; saved on release. Returns whether it changed.
 pub(crate) fn preview_night_temp(f: f32, cx: &mut App) -> bool {
-    let s = cx.global_mut::<Services>();
-    let old = s.settings.night_temp;
-    set_night_temp(&mut s.settings, f);
-    let changed = s.settings.night_temp != old;
-    if changed && s.settings.night_light {
-        s.gamma.set(true, s.settings.night_temp);
+    let old = settings_store::settings(cx).night_temp;
+    settings_store::preview(cx, |s| set_night_temp(s, f));
+    let s = settings_store::settings(cx);
+    let changed = s.night_temp != old;
+    if changed && s.night_light {
+        cx.global::<Services>().gamma.set(true, s.night_temp);
     }
     changed
 }
