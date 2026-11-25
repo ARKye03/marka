@@ -1,4 +1,4 @@
-use serde::{Deserialize, Serialize};
+use serde::{Deserialize, Deserializer, Serialize};
 use std::ffi::OsString;
 use std::io;
 use std::path::{Path, PathBuf};
@@ -7,12 +7,35 @@ pub const NIGHT_TEMP_MIN: u16 = 2500;
 pub const NIGHT_TEMP_MAX: u16 = 6500;
 pub const NIGHT_TEMP_STEP: u16 = 100;
 
-#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Mode {
+    Light,
+    #[default]
+    Dark,
+}
+
+fn lenient_mode<'de, D: Deserializer<'de>>(d: D) -> Result<Mode, D::Error> {
+    let raw = String::deserialize(d)?;
+    Ok(match raw.as_str() {
+        "light" => Mode::Light,
+        "dark" => Mode::Dark,
+        other => {
+            log::warn!("settings: unknown mode {other:?}, using default");
+            Mode::default()
+        }
+    })
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Settings {
     pub dnd: bool,
     pub night_light: bool,
     pub night_temp: u16,
+    pub theme: String,
+    #[serde(deserialize_with = "lenient_mode")]
+    pub mode: Mode,
 }
 
 impl Default for Settings {
@@ -21,6 +44,8 @@ impl Default for Settings {
             dnd: false,
             night_light: false,
             night_temp: 4000,
+            theme: "mocha".into(),
+            mode: Mode::default(),
         }
     }
 }
@@ -81,12 +106,42 @@ mod tests {
         let d = tempfile::tempdir().unwrap();
         assert_eq!(
             Settings::load(&d.path().join("s.json")),
-            Settings {
-                dnd: false,
-                night_light: false,
-                night_temp: 4000
-            }
+            Settings::default()
         );
+    }
+
+    #[test]
+    fn old_file_gets_theme_defaults() {
+        let d = tempfile::tempdir().unwrap();
+        let p = d.path().join("s.json");
+        std::fs::write(&p, r#"{"dnd":true}"#).unwrap();
+        let s = Settings::load(&p);
+        assert_eq!(s.theme, "mocha");
+        assert_eq!(s.mode, Mode::Dark);
+        assert!(s.dnd);
+    }
+
+    #[test]
+    fn theme_fields_round_trip() {
+        let d = tempfile::tempdir().unwrap();
+        let p = d.path().join("s.json");
+        let s = Settings {
+            theme: "nord".into(),
+            mode: Mode::Light,
+            ..Settings::default()
+        };
+        s.save(&p).unwrap();
+        assert_eq!(Settings::load(&p), s);
+    }
+
+    #[test]
+    fn bad_mode_keeps_other_fields() {
+        let d = tempfile::tempdir().unwrap();
+        let p = d.path().join("s.json");
+        std::fs::write(&p, r#"{"dnd":true,"mode":"auto"}"#).unwrap();
+        let s = Settings::load(&p);
+        assert!(s.dnd);
+        assert_eq!(s.mode, Mode::Dark);
     }
 
     #[test]
@@ -97,6 +152,7 @@ mod tests {
             dnd: true,
             night_light: true,
             night_temp: 3200,
+            ..Settings::default()
         };
         s.save(&p).unwrap();
         assert_eq!(Settings::load(&p), s);

@@ -73,7 +73,7 @@ pub(crate) fn gamma_status(cx: &App) -> Status {
 }
 
 pub(crate) fn settings(cx: &App) -> Settings {
-    cx.global::<Services>().settings
+    cx.global::<Services>().settings.clone()
 }
 
 /// Applies `f` to the settings and writes them to disk.
