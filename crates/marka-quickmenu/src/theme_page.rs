@@ -16,9 +16,10 @@ pub(crate) fn page(menu: &QuickMenu, cx: &mut Context<QuickMenu>) -> Vec<AnyElem
     ];
     let rows = menu.themes.iter().map(|def| {
         let active = def.id == t.id;
-        let (id, name, def) = (def.id.clone(), def.name.clone(), def.clone());
+        let selected = def.clone();
         div()
-            .id(id)
+            .id(def.id.clone())
+            .flex_none()
             .px(px(t.shape.padding))
             .py(px(t.shape.padding))
             .rounded(px(t.shape.inner_radius()))
@@ -32,16 +33,21 @@ pub(crate) fn page(menu: &QuickMenu, cx: &mut Context<QuickMenu>) -> Vec<AnyElem
                     d.hover(|s| s.bg(p.foreground.opacity(0.12)))
                 }
             })
-            .on_click(move |_, _, cx| services::select_theme(cx, &def))
-            .child(name)
+            .on_click(move |_, _, cx| services::select_theme(cx, &selected))
+            .child(def.name.clone())
     });
     vec![
-        page_header(Page::Theme, cx).into_any_element(),
-        segmented(&t, "mode", modes, Some(t.mode), |mode, _, cx| {
-            services::select_mode(cx, mode)
-        })
-        .into_any_element(),
+        page_header(Page::Theme, cx).flex_none().into_any_element(),
         div()
+            .flex_none()
+            .flex()
+            .flex_col()
+            .child(segmented(&t, "mode", modes, Some(t.mode), |mode, _, cx| {
+                services::select_mode(cx, mode)
+            }))
+            .into_any_element(),
+        div()
+            .flex_none()
             .text_xs()
             .text_color(p.muted_foreground)
             .child("Themes")
