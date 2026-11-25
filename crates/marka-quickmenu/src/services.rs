@@ -3,10 +3,11 @@ use std::sync::Arc;
 
 use gpui::{App, AppContext as _, Entity, Global, WindowHandle};
 use marka_gamma::{Gamma, Status};
-use marka_settings::{NIGHT_TEMP_MAX, NIGHT_TEMP_MIN, NIGHT_TEMP_STEP, Settings};
+use marka_settings::{Mode, NIGHT_TEMP_MAX, NIGHT_TEMP_MIN, NIGHT_TEMP_STEP, Settings};
 use marka_system::backlight::SYS_ROOT;
 use marka_system::{Backlight, Coalescer, Logind, PowerProfiles, Profile};
 use marka_ui::slider::snap;
+use marka_ui::theme::{self, ThemeDef, discover, find_in};
 
 use crate::layout::Visible;
 use crate::live::{self, Live};
@@ -81,6 +82,22 @@ pub(crate) fn update_settings(cx: &mut App, f: impl FnOnce(&mut Settings, &Gamma
     let s = cx.global_mut::<Services>();
     f(&mut s.settings, &s.gamma);
     save(s);
+}
+
+pub(crate) fn select_theme(cx: &mut App, def: &ThemeDef) {
+    let s = cx.global_mut::<Services>();
+    s.settings.theme = def.id.to_string();
+    let mode = s.settings.mode;
+    save(s);
+    theme::apply(cx, def, mode);
+}
+
+pub(crate) fn select_mode(cx: &mut App, mode: Mode) {
+    let s = cx.global_mut::<Services>();
+    s.settings.mode = mode;
+    save(s);
+    let def = find_in(&discover(), &s.settings.theme);
+    theme::apply(cx, &def, mode);
 }
 
 pub(crate) fn save_settings(cx: &mut App) {

@@ -14,13 +14,13 @@ use marka_system::{format_uptime, uptime, uptime::PROC_UPTIME};
 use marka_ui::{
     session::Action,
     slider::{Slider, SliderEvent},
-    theme::{ActiveTheme, Shape, Theme},
+    theme::{ActiveTheme, Shape, Theme, ThemeDef, discover},
 };
 
 use crate::layout::{LINE, Visible, main_height};
 use crate::page::Page;
 use crate::services::{self, Services};
-use crate::{night, sections};
+use crate::{night, sections, theme_page};
 
 actions!(quickmenu, [Close]);
 
@@ -74,6 +74,7 @@ pub(crate) struct QuickMenu {
     pub(crate) user: SharedString,
     pub(crate) avatar: Option<PathBuf>,
     pub(crate) uptime: SharedString,
+    pub(crate) themes: Vec<ThemeDef>,
     pub(crate) visible: Visible,
     size: gpui::Size<gpui::Pixels>,
     focus: FocusHandle,
@@ -157,6 +158,7 @@ impl QuickMenu {
                 .map(|h| PathBuf::from(h).join(".face.icon"))
                 .filter(|p| p.exists()),
             uptime: up.map(format_uptime).unwrap_or_default().into(),
+            themes: Vec::new(),
             visible,
             size: panel_size(visible, &cx.theme().shape),
             focus,
@@ -175,6 +177,9 @@ impl QuickMenu {
 
     pub(crate) fn set_page(&mut self, page: Page, cx: &mut Context<Self>) {
         self.page = page;
+        if page == Page::Theme {
+            self.themes = discover();
+        }
         self.confirming = None;
         cx.notify();
     }
@@ -204,6 +209,7 @@ impl Render for QuickMenu {
         let body: Vec<gpui::AnyElement> = match self.page {
             Page::Main => sections::main_page(self, cx),
             Page::NightLight => night::page(self, cx),
+            Page::Theme => theme_page::page(self, cx),
             page => sections::sub_page(page, cx),
         };
         let t = cx.theme();

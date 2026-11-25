@@ -4,6 +4,7 @@ use gpui::{
     AnyElement, ClickEvent, Context, Div, Hsla, IntoElement, SharedString, div, img, prelude::*, px,
 };
 use marka_gamma::Status;
+use marka_settings::Mode;
 use marka_system::{ChargeState, battery_line};
 use marka_ui::{
     segmented::segmented,
@@ -71,15 +72,22 @@ pub(crate) fn page_header(page: Page, cx: &mut Context<QuickMenu>) -> Div {
 
 fn header(cx: &mut Context<QuickMenu>) -> impl IntoElement {
     let t = cx.theme().clone();
+    let theme_icon = match t.mode {
+        Mode::Light => "icons/sun.svg",
+        Mode::Dark => "icons/moon.svg",
+    };
     div()
         .h(px(header_h(&t.shape)))
         .flex()
         .items_center()
         .justify_end()
         .gap(px(t.shape.gap))
-        .child(icon_button(&t, "theme", "icons/sun.svg", |_, _, _| {
-            log::debug!("stub: theme")
-        }))
+        .child(icon_button(
+            &t,
+            "theme",
+            theme_icon,
+            cx.listener(|this, _, _, cx| this.set_page(Page::Theme, cx)),
+        ))
         .child(icon_button(
             &t,
             "settings",

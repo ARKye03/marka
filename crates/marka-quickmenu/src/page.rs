@@ -6,6 +6,7 @@ pub(crate) enum Page {
     Audio,
     NightLight,
     Settings,
+    Theme,
 }
 
 impl Page {
@@ -17,6 +18,7 @@ impl Page {
             Page::Audio => "Audio",
             Page::NightLight => "Night Light",
             Page::Settings => "Settings",
+            Page::Theme => "Theme",
         }
     }
 }
@@ -33,5 +35,6 @@ mod tests {
         assert_eq!(Page::Audio.title(), "Audio");
         assert_eq!(Page::NightLight.title(), "Night Light");
         assert_eq!(Page::Settings.title(), "Settings");
+        assert_eq!(Page::Theme.title(), "Theme");
     }
 }
