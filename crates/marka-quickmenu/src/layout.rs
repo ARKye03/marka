@@ -13,6 +13,7 @@ pub(crate) const BRIGHTNESS_H: f32 = theme::ICON;
 pub(crate) const BATTERY_H: f32 = LINE;
 /// Segmented control: outer and item padding around one line, plus its border.
 pub(crate) const PROFILES_H: f32 = LINE + 4. * theme::PILL_PAD + 2. * BORDER;
+pub(crate) const DEGRADED_H: f32 = LINE;
 pub(crate) const SESSION_H: f32 = 2. * LINE;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -20,13 +21,17 @@ pub(crate) struct Visible {
     pub brightness: bool,
     pub battery: bool,
     pub profiles: bool,
+    /// The "Performance limited" note under the profiles row.
+    pub degraded: bool,
 }
 
+#[cfg(test)]
 impl Visible {
     pub(crate) const ALL: Visible = Visible {
         brightness: true,
         battery: true,
         profiles: true,
+        degraded: false,
     };
 }
 
@@ -37,6 +42,7 @@ pub(crate) fn hardware_height(v: Visible) -> Option<f32> {
             (v.brightness, BRIGHTNESS_H),
             (v.battery, BATTERY_H),
             (v.profiles, PROFILES_H),
+            (v.profiles && v.degraded, DEGRADED_H),
         ]
         .into_iter()
         .filter_map(|(shown, h)| shown.then_some(h)),
@@ -84,8 +90,18 @@ mod tests {
             brightness: false,
             battery: false,
             profiles: false,
+            degraded: true,
         };
         assert_eq!(hardware_height(none), None);
         assert_eq!(main_height(none), 313.);
+    }
+
+    #[test]
+    fn degraded_note_adds_a_line() {
+        let degraded = Visible {
+            degraded: true,
+            ..Visible::ALL
+        };
+        assert_eq!(main_height(degraded), 466.);
     }
 }

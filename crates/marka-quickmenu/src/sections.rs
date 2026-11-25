@@ -3,17 +3,21 @@ use std::path::PathBuf;
 use gpui::{
     AnyElement, ClickEvent, Context, Div, IntoElement, SharedString, div, img, prelude::*, px,
 };
-use marka_system::Profile;
+use marka_gamma::Status;
+use marka_system::{ChargeState, battery_line};
 use marka_ui::{
     segmented::segmented,
     session::row_actions,
     theme,
-    tile::tile,
+    tile::{Tile, tile},
     widgets::{icon, icon_button},
 };
 
-use crate::layout::{BATTERY_H, BRIGHTNESS_H, DIVIDER_H, HEADER_H, PROFILES_H, SESSION_H, TILES_H};
+use crate::layout::{
+    BATTERY_H, BRIGHTNESS_H, DEGRADED_H, DIVIDER_H, HEADER_H, PROFILES_H, SESSION_H, TILES_H,
+};
 use crate::page::Page;
+use crate::services::{self, Services};
 use crate::view::QuickMenu;
 
 const AVATAR: f32 = 30.;
@@ -24,7 +28,7 @@ pub(crate) fn main_page(menu: &QuickMenu, cx: &mut Context<QuickMenu>) -> Vec<An
         tiles(cx).into_any_element(),
         divider().into_any_element(),
     ];
-    if let Some(hw) = hardware(menu) {
+    if let Some(hw) = hardware(menu, cx) {
         rows.push(hw.into_any_element());
         rows.push(divider().into_any_element());
     }
@@ -34,18 +38,7 @@ pub(crate) fn main_page(menu: &QuickMenu, cx: &mut Context<QuickMenu>) -> Vec<An
 
 pub(crate) fn sub_page(page: Page, cx: &mut Context<QuickMenu>) -> Vec<AnyElement> {
     vec![
-        div()
-            .h(px(HEADER_H))
-            .flex()
-            .items_center()
-            .gap(px(theme::GAP))
-            .child(icon_button(
-                "back",
-                "icons/chevron-left.svg",
-                cx.listener(|this, _, _, cx| this.set_page(Page::Main, cx)),
-            ))
-            .child(div().text_sm().child(page.title()))
-            .into_any_element(),
+        page_header(page, cx).into_any_element(),
         div()
             .flex_1()
             .flex()
@@ -56,6 +49,20 @@ pub(crate) fn sub_page(page: Page, cx: &mut Context<QuickMenu>) -> Vec<AnyElemen
             .child("Coming soon")
             .into_any_element(),
     ]
+}
+
+pub(crate) fn page_header(page: Page, cx: &mut Context<QuickMenu>) -> Div {
+    div()
+        .h(px(HEADER_H))
+        .flex()
+        .items_center()
+        .gap(px(theme::GAP))
+        .child(icon_button(
+            "back",
+            "icons/chevron-left.svg",
+            cx.listener(|this, _, _, cx| this.set_page(Page::Main, cx)),
+        ))
+        .child(div().text_sm().child(page.title()))
 }
 
 fn header(cx: &mut Context<QuickMenu>) -> impl IntoElement {
@@ -76,6 +83,35 @@ fn header(cx: &mut Context<QuickMenu>) -> impl IntoElement {
 }
 
 fn tiles(cx: &mut Context<QuickMenu>) -> impl IntoElement {
+    let settings = services::settings(cx);
+    let gamma = services::gamma_status(cx);
+    let dnd = tile(
+        "dnd",
+        "icons/dnd.svg",
+        "Don't Disturb".into(),
+        dnd_status(settings.dnd).into(),
+        settings.dnd,
+    )
+    .on_toggle(cx.listener(|_, _, _, cx| {
+        services::update_settings(cx, |s, _| services::toggle_dnd(s));
+        cx.notify();
+    }));
+    let night = tile(
+        "night-light",
+        "icons/night.svg",
+        "Night Light".into(),
+        night_status(settings.night_light, gamma).into(),
+        settings.night_light,
+    )
+    .disabled(night_unavailable(settings.night_light, gamma))
+    .on_toggle(cx.listener(|_, _, _, cx| {
+        services::update_settings(cx, |s, gamma| {
+            s.night_light = !s.night_light;
+            gamma.set(s.night_light, s.night_temp);
+        });
+        cx.notify();
+    }))
+    .on_extras(cx.listener(|this, _, _, cx| this.set_page(Page::NightLight, cx)));
     let mut cells = [
         stub_tile("wifi", "icons/wifi.svg", "Wi-Fi", Some(Page::Network), cx),
         stub_tile(
@@ -86,17 +122,12 @@ fn tiles(cx: &mut Context<QuickMenu>) -> impl IntoElement {
             cx,
         ),
         stub_tile("audio", "icons/volume.svg", "Audio", Some(Page::Audio), cx),
-        stub_tile("dnd", "icons/dnd.svg", "Don't Disturb", None, cx),
+        dnd,
         stub_tile("clipboard", "icons/clipboard.svg", "Clipboard", None, cx),
-        stub_tile(
-            "night-light",
-            "icons/night.svg",
-            "Night Light",
-            Some(Page::NightLight),
-            cx,
-        ),
+        night,
     ]
-    .into_iter();
+    .into_iter()
+    .map(cell);
     let mut rows = Vec::new();
     while let (Some(a), Some(b)) = (cells.next(), cells.next()) {
         rows.push(div().flex().gap(px(theme::GAP)).child(a).child(b));
@@ -109,26 +140,50 @@ fn tiles(cx: &mut Context<QuickMenu>) -> impl IntoElement {
         .children(rows)
 }
 
+fn dnd_status(dnd: bool) -> &'static str {
+    if dnd { "Don't disturb" } else { "Enabled" }
+}
+
+/// Only `Unavailable` is final; `Starting` counts as usable so the tile doesn't flash.
+fn night_unavailable(on: bool, gamma: Status) -> bool {
+    !on && gamma == Status::Unavailable
+}
+
+fn night_status(on: bool, gamma: Status) -> &'static str {
+    match (on, night_unavailable(on, gamma)) {
+        (_, true) => "Unavailable",
+        (true, _) => "On",
+        (false, _) => "Off",
+    }
+}
+
+fn cell(t: Tile) -> Div {
+    div().flex_1().min_w_0().flex().flex_col().child(t)
+}
+
 fn stub_tile(
     id: &'static str,
     icon_path: &'static str,
     name: &'static str,
     extras: Option<Page>,
     cx: &mut Context<QuickMenu>,
-) -> Div {
+) -> Tile {
     let mut t = tile(id, icon_path, name.into(), "Off".into(), false)
         .on_toggle(move |_, _, _| log::debug!("stub: {id}"));
     if let Some(page) = extras {
         t = t.on_extras(cx.listener(move |this, _, _, cx| this.set_page(page, cx)));
     }
-    div().flex_1().min_w_0().flex().flex_col().child(t)
+    t
 }
 
-fn hardware(menu: &QuickMenu) -> Option<impl IntoElement> {
+fn hardware(menu: &QuickMenu, cx: &mut Context<QuickMenu>) -> Option<impl IntoElement> {
     let v = menu.visible;
     if !(v.brightness || v.battery || v.profiles) {
         return None;
     }
+    let live = cx.global::<Services>().live.read(cx);
+    let battery = live.battery.clone().filter(|_| v.battery);
+    let profiles = live.profiles.clone().filter(|_| v.profiles);
     let brightness = v.brightness.then(|| {
         div()
             .h(px(BRIGHTNESS_H))
@@ -138,28 +193,45 @@ fn hardware(menu: &QuickMenu) -> Option<impl IntoElement> {
             .child(icon("icons/brightness.svg", theme::fg()))
             .child(div().flex_1().child(menu.brightness.clone()))
     });
-    let battery = v.battery.then(|| {
+    let battery = battery.map(|b| {
+        let icon_path = match b.state {
+            ChargeState::Charging => "icons/battery-charging.svg",
+            _ => "icons/battery.svg",
+        };
         div()
             .h(px(BATTERY_H))
             .flex()
             .items_center()
             .gap(px(theme::GAP))
             .text_sm()
-            .child(icon("icons/battery.svg", theme::fg()))
-            .child("—")
+            .child(icon(icon_path, theme::fg()))
+            .child(battery_line(&b))
     });
-    let profiles = v.profiles.then(|| {
-        let items = [Profile::PowerSaver, Profile::Balanced, Profile::Performance]
-            .into_iter()
-            .map(|p| (p, p.icon(), SharedString::from(p.label())))
-            .collect();
-        div().h(px(PROFILES_H)).flex().flex_col().child(segmented(
-            "profiles",
-            items,
-            None,
-            |p, _, _| log::debug!("stub: profile {}", p.id()),
-        ))
-    });
+    let (profiles, degraded) = match profiles {
+        Some(p) => {
+            let items = p
+                .available
+                .iter()
+                .map(|&pr| (pr, pr.icon(), SharedString::from(pr.label())))
+                .collect();
+            let row = div().h(px(PROFILES_H)).flex().flex_col().child(segmented(
+                "profiles",
+                items,
+                p.active,
+                |pr, _, cx| services::set_profile(pr, cx),
+            ));
+            let degraded = p.degraded.filter(|_| v.degraded).map(|text| {
+                div()
+                    .h(px(DEGRADED_H))
+                    .text_xs()
+                    .text_color(theme::empty())
+                    .truncate()
+                    .child(text)
+            });
+            (Some(row), degraded)
+        }
+        None => (None, None),
+    };
     Some(
         div()
             .flex()
@@ -167,7 +239,8 @@ fn hardware(menu: &QuickMenu) -> Option<impl IntoElement> {
             .gap(px(theme::GAP))
             .children(brightness)
             .children(battery)
-            .children(profiles),
+            .children(profiles)
+            .children(degraded),
     )
 }
 
@@ -281,6 +354,23 @@ fn confirm_accepts(click_count: usize) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn night_status_text() {
+        assert_eq!(night_status(true, Status::Ready), "On");
+        assert_eq!(night_status(false, Status::Starting), "Off");
+        assert_eq!(night_status(false, Status::Unavailable), "Unavailable");
+        assert!(night_unavailable(false, Status::Unavailable));
+        // Turning it off must stay possible even when the compositor refused gamma.
+        assert_eq!(night_status(true, Status::Unavailable), "On");
+        assert!(!night_unavailable(true, Status::Unavailable));
+    }
+
+    #[test]
+    fn dnd_status_text() {
+        assert_eq!(dnd_status(true), "Don't disturb");
+        assert_eq!(dnd_status(false), "Enabled");
+    }
 
     #[test]
     fn confirm_ignores_repeat_clicks() {

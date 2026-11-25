@@ -1,0 +1,211 @@
+use std::path::{Path, PathBuf};
+use std::sync::Arc;
+
+use gpui::{App, AppContext as _, Entity, Global, WindowHandle};
+use marka_gamma::{Gamma, Status};
+use marka_settings::{NIGHT_TEMP_MAX, NIGHT_TEMP_MIN, NIGHT_TEMP_STEP, Settings};
+use marka_system::backlight::SYS_ROOT;
+use marka_system::{Backlight, Coalescer, Logind, PowerProfiles, Profile};
+use marka_ui::slider::snap;
+
+use crate::layout::Visible;
+use crate::live::{self, Live};
+use crate::view::QuickMenu;
+
+pub(crate) struct Services {
+    pub window: Option<WindowHandle<QuickMenu>>,
+    pub settings: Settings,
+    pub path: PathBuf,
+    pub gamma: Gamma,
+    pub logind: Option<Arc<Logind>>,
+    pub backlight: Option<Backlight>,
+    pub brightness: Arc<Coalescer<u32>>,
+    pub profiles: Option<Arc<PowerProfiles>>,
+    pub live: Entity<Live>,
+}
+
+impl Global for Services {}
+
+pub(crate) fn init(cx: &mut App) {
+    let path = marka_settings::default_path();
+    let settings = Settings::load(&path);
+    let (tx, rx) = smol::channel::unbounded();
+    let gamma = Gamma::spawn(move |s| {
+        let _ = tx.try_send(s);
+    });
+    gamma.set(settings.night_light, settings.night_temp);
+    let live = cx.new(|_| Live::new(gamma.status()));
+    let backlight = Backlight::find(Path::new(SYS_ROOT));
+    if backlight.is_none() {
+        log::info!("no backlight; brightness hidden");
+    }
+    cx.set_global(Services {
+        window: None,
+        settings,
+        path,
+        gamma,
+        logind: None,
+        backlight,
+        brightness: Arc::new(Coalescer::new()),
+        profiles: None,
+        live: live.clone(),
+    });
+    live::watch_gamma(live.clone(), rx, cx);
+    live::watch_battery(live.clone(), cx);
+    live::watch_profiles(live.clone(), cx);
+    live::connect_logind(live, cx);
+}
+
+pub(crate) fn visible(cx: &App) -> Visible {
+    let s = cx.global::<Services>();
+    let live = s.live.read(cx);
+    let profiles = live.profiles.as_ref().filter(|p| !p.available.is_empty());
+    Visible {
+        brightness: s.backlight.is_some() && s.logind.is_some(),
+        battery: live.battery.is_some(),
+        profiles: profiles.is_some(),
+        degraded: profiles.is_some_and(|p| p.degraded.is_some()),
+    }
+}
+
+pub(crate) fn gamma_status(cx: &App) -> Status {
+    cx.global::<Services>().live.read(cx).gamma
+}
+
+pub(crate) fn settings(cx: &App) -> Settings {
+    cx.global::<Services>().settings
+}
+
+/// Applies `f` to the settings and writes them to disk.
+pub(crate) fn update_settings(cx: &mut App, f: impl FnOnce(&mut Settings, &Gamma)) {
+    let s = cx.global_mut::<Services>();
+    f(&mut s.settings, &s.gamma);
+    save(s);
+}
+
+pub(crate) fn save_settings(cx: &mut App) {
+    save(cx.global::<Services>());
+}
+
+fn save(s: &Services) {
+    if let Err(e) = s.settings.save(&s.path) {
+        log::warn!("settings: save {}: {e}", s.path.display());
+    }
+}
+
+/// Sends brightness through logind with at most one call in flight; the latest value wins.
+pub(crate) fn set_brightness(f: f32, cx: &mut App) {
+    let s = cx.global::<Services>();
+    let (Some(logind), Some(bl)) = (s.logind.clone(), s.backlight.clone()) else {
+        return;
+    };
+    let coalescer = s.brightness.clone();
+    let Some(mut raw) = coalescer.offer(bl.to_raw(f)) else {
+        return;
+    };
+    cx.background_spawn(async move {
+        loop {
+            if let Err(e) = logind.set_brightness("backlight", &bl.name, raw).await {
+                log::warn!("set brightness: {e}");
+            }
+            // Runs after failures too, so one bad call never wedges later updates.
+            match coalescer.done() {
+                Some(next) => raw = next,
+                None => break,
+            }
+        }
+    })
+    .detach();
+}
+
+pub(crate) fn read_brightness(cx: &App) -> Option<f32> {
+    let bl = cx.global::<Services>().backlight.as_ref()?;
+    match bl.read(Path::new(SYS_ROOT)) {
+        Ok(raw) => Some(bl.to_fraction(raw)),
+        Err(e) => {
+            log::warn!("read brightness: {e}");
+            None
+        }
+    }
+}
+
+/// The row updates from the daemon's change stream, not optimistically.
+pub(crate) fn set_profile(p: Profile, cx: &mut App) {
+    let Some(client) = cx.global::<Services>().profiles.clone() else {
+        return;
+    };
+    cx.background_spawn(async move {
+        if let Err(e) = client.set(p).await {
+            log::warn!("set power profile: {e}");
+        }
+    })
+    .detach();
+}
+
+/// Live temperature preview while dragging; saved on release. Returns whether it changed.
+pub(crate) fn preview_night_temp(f: f32, cx: &mut App) -> bool {
+    let s = cx.global_mut::<Services>();
+    let old = s.settings.night_temp;
+    set_night_temp(&mut s.settings, f);
+    let changed = s.settings.night_temp != old;
+    if changed && s.settings.night_light {
+        s.gamma.set(true, s.settings.night_temp);
+    }
+    changed
+}
+
+pub(crate) fn toggle_dnd(s: &mut Settings) {
+    s.dnd = !s.dnd;
+}
+
+pub(crate) fn set_night_temp(s: &mut Settings, f: f32) {
+    let (min, max) = (NIGHT_TEMP_MIN as f32, NIGHT_TEMP_MAX as f32);
+    let snapped = snap(f, min, max, NIGHT_TEMP_STEP as f32);
+    s.night_temp = (min + snapped * (max - min)).round() as u16;
+}
+
+pub(crate) fn night_frac(s: &Settings) -> f32 {
+    s.night_temp.saturating_sub(NIGHT_TEMP_MIN) as f32 / (NIGHT_TEMP_MAX - NIGHT_TEMP_MIN) as f32
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn dnd_flips() {
+        let mut s = Settings::default();
+        toggle_dnd(&mut s);
+        assert!(s.dnd);
+        toggle_dnd(&mut s);
+        assert!(!s.dnd);
+    }
+
+    #[test]
+    fn night_temp_snaps_to_step() {
+        let mut s = Settings::default();
+        set_night_temp(&mut s, 0.375);
+        assert_eq!(s.night_temp, 4000);
+        set_night_temp(&mut s, 0.3874);
+        assert_eq!(s.night_temp, 4000);
+        set_night_temp(&mut s, 0.39);
+        assert_eq!(s.night_temp, 4100);
+        set_night_temp(&mut s, 0.);
+        assert_eq!(s.night_temp, 2500);
+        set_night_temp(&mut s, 1.);
+        assert_eq!(s.night_temp, 6500);
+    }
+
+    #[test]
+    fn night_frac_maps_range() {
+        let mut s = Settings {
+            night_temp: 4000,
+            ..Settings::default()
+        };
+        assert_eq!(night_frac(&s), 0.375);
+        s.night_temp = 2500;
+        assert_eq!(night_frac(&s), 0.);
+        s.night_temp = 6500;
+        assert_eq!(night_frac(&s), 1.);
+    }
+}

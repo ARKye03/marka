@@ -1,20 +1,26 @@
 use std::path::PathBuf;
+use std::time::Duration;
 
 use gpui::{
     App, AppContext as _, Bounds, Context, Entity, FocusHandle, IntoElement, KeyBinding, Render,
-    SharedString, Window, WindowBackgroundAppearance, WindowBounds, WindowHandle, WindowKind,
-    WindowOptions, actions, div,
+    SharedString, Subscription, Task, Window, WindowBackgroundAppearance, WindowBounds,
+    WindowHandle, WindowKind, WindowOptions, actions, div,
     layer_shell::{Anchor, KeyboardInteractivity, Layer, LayerShellOptions},
     point,
     prelude::*,
     px, size,
 };
 use marka_system::{format_uptime, uptime, uptime::PROC_UPTIME};
-use marka_ui::{session::Action, slider::Slider, theme};
+use marka_ui::{
+    session::Action,
+    slider::{Slider, SliderEvent},
+    theme,
+};
 
 use crate::layout::{BORDER, LINE, Visible, main_height};
 use crate::page::Page;
-use crate::{Services, sections};
+use crate::services::{self, Services};
+use crate::{night, sections};
 
 actions!(quickmenu, [Close]);
 
@@ -26,13 +32,13 @@ pub(crate) fn bind_keys(cx: &mut App) {
 }
 
 pub(crate) fn open_menu(cx: &mut App) -> gpui::Result<WindowHandle<QuickMenu>> {
-    let visible = Visible::ALL;
+    let visible = services::visible(cx);
     cx.open_window(
         WindowOptions {
             titlebar: None,
             window_bounds: Some(WindowBounds::Windowed(Bounds {
                 origin: point(px(0.), px(0.)),
-                size: size(px(WIDTH), px(main_height(visible))),
+                size: panel_size(visible),
             })),
             app_id: Some("marka".to_string()),
             window_background: WindowBackgroundAppearance::Transparent,
@@ -51,28 +57,90 @@ pub(crate) fn open_menu(cx: &mut App) -> gpui::Result<WindowHandle<QuickMenu>> {
     )
 }
 
+fn panel_size(v: Visible) -> gpui::Size<gpui::Pixels> {
+    size(px(WIDTH), px(main_height(v)))
+}
+
+fn read_uptime() -> Option<Duration> {
+    uptime(&std::fs::read_to_string(PROC_UPTIME).ok()?)
+}
+
 pub(crate) struct QuickMenu {
     pub(crate) page: Page,
     pub(crate) confirming: Option<Action>,
     pub(crate) brightness: Entity<Slider>,
+    pub(crate) night: Entity<Slider>,
     pub(crate) user: SharedString,
     pub(crate) avatar: Option<PathBuf>,
     pub(crate) uptime: SharedString,
     pub(crate) visible: Visible,
     focus: FocusHandle,
+    _subscriptions: [Subscription; 3],
+    _tick: Task<()>,
 }
 
 impl QuickMenu {
     fn new(visible: Visible, window: &mut Window, cx: &mut Context<Self>) -> Self {
         let focus = cx.focus_handle();
         window.focus(&focus, cx);
-        let up = std::fs::read_to_string(PROC_UPTIME)
-            .ok()
-            .and_then(|s| uptime(&s));
+        let up = read_uptime();
+        let level = services::read_brightness(cx).unwrap_or(0.5);
+        let brightness = cx.new(|cx| Slider::new(level, cx));
+        let night_frac = services::night_frac(&services::settings(cx));
+        let night = cx.new(|cx| Slider::new(night_frac, cx));
+        let live = cx.global::<Services>().live.clone();
+        let subscriptions = [
+            cx.subscribe(&brightness, |_, _, e: &SliderEvent, cx| {
+                if let SliderEvent::Changed(f) = *e {
+                    services::set_brightness(f, cx);
+                }
+            }),
+            cx.subscribe(&night, |_, night, e: &SliderEvent, cx| match *e {
+                SliderEvent::Changed(f) => {
+                    if services::preview_night_temp(f, cx) {
+                        cx.notify();
+                    }
+                }
+                SliderEvent::Released(_) => {
+                    services::save_settings(cx);
+                    let f = services::night_frac(&services::settings(cx));
+                    night.update(cx, |s, cx| s.set_value(f, cx));
+                }
+            }),
+            cx.observe_in(&live, window, |this, _, window, cx| {
+                let v = services::visible(cx);
+                if v != this.visible {
+                    this.visible = v;
+                    // Unverified live: layer-shell resize after the first configure.
+                    window.resize(panel_size(v));
+                }
+                cx.notify();
+            }),
+        ];
+        // Wakes on each uptime minute boundary, re-reading /proc/uptime.
+        let tick = cx.spawn(async move |this, cx| {
+            let mut last = up;
+            loop {
+                let wait = last.map_or(60, |d| 60 - d.as_secs() % 60);
+                cx.background_executor()
+                    .timer(Duration::from_secs(wait))
+                    .await;
+                last = read_uptime();
+                let text: SharedString = last.map(format_uptime).unwrap_or_default().into();
+                let updated = this.update(cx, |menu, cx| {
+                    menu.uptime = text;
+                    cx.notify();
+                });
+                if updated.is_err() {
+                    break;
+                }
+            }
+        });
         Self {
             page: Page::Main,
             confirming: None,
-            brightness: cx.new(|cx| Slider::new(0.5, cx)),
+            brightness,
+            night,
             user: std::env::var("USER").unwrap_or_default().into(),
             avatar: std::env::var_os("HOME")
                 .map(|h| PathBuf::from(h).join(".face.icon"))
@@ -80,6 +148,8 @@ impl QuickMenu {
             uptime: up.map(format_uptime).unwrap_or_default().into(),
             visible,
             focus,
+            _subscriptions: subscriptions,
+            _tick: tick,
         }
     }
 
@@ -113,6 +183,7 @@ impl Render for QuickMenu {
     fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let body: Vec<gpui::AnyElement> = match self.page {
             Page::Main => sections::main_page(self, cx),
+            Page::NightLight => night::page(self, cx),
             page => sections::sub_page(page, cx),
         };
         div()
@@ -129,7 +200,13 @@ impl Render for QuickMenu {
             .line_height(px(LINE))
             .track_focus(&self.focus)
             .key_context(CONTEXT)
-            .on_action(cx.listener(|_, _: &Close, window, cx| close_window(window, cx)))
+            .on_action(cx.listener(|this, _: &Close, window, cx| {
+                if this.confirming.is_some() {
+                    this.cancel_confirm(cx);
+                } else {
+                    close_window(window, cx);
+                }
+            }))
             .children(body)
     }
 }

@@ -2934,7 +2934,9 @@ version = "0.1.0"
 dependencies = [
  "gpui",
  "log",
+ "marka-gamma",
  "marka-powermenu",
+ "marka-settings",
  "marka-system",
  "marka-ui",
  "smol",

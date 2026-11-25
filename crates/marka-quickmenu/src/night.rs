@@ -1,0 +1,40 @@
+use std::sync::Arc;
+
+use gpui::{AnyElement, Context, FontFeatures, IntoElement, div, prelude::*, px};
+use marka_ui::theme;
+
+use crate::page::Page;
+use crate::sections::page_header;
+use crate::services;
+use crate::view::QuickMenu;
+
+const TEMP_LINE: f32 = 40.;
+
+pub(crate) fn page(menu: &QuickMenu, cx: &mut Context<QuickMenu>) -> Vec<AnyElement> {
+    let temp = services::settings(cx).night_temp;
+    let dim = |text: &'static str| div().text_xs().text_color(theme::empty()).child(text);
+    vec![
+        page_header(Page::NightLight, cx).into_any_element(),
+        div()
+            .flex()
+            .flex_col()
+            .gap(px(theme::GAP))
+            .child(dim("Color temperature"))
+            .child(
+                div()
+                    .text_3xl()
+                    .line_height(px(TEMP_LINE))
+                    .font_features(FontFeatures(Arc::new(vec![("tnum".into(), 1)])))
+                    .child(format!("{temp}K")),
+            )
+            .child(menu.night.clone())
+            .child(
+                div()
+                    .flex()
+                    .justify_between()
+                    .child(dim("Warmer ◂"))
+                    .child(dim("▸ Cooler")),
+            )
+            .into_any_element(),
+    ]
+}

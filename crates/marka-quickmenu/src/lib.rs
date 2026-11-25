@@ -1,22 +1,19 @@
 mod layout;
+mod live;
+mod night;
 mod page;
 mod sections;
+mod services;
 mod view;
 
-use gpui::{App, Global, WindowHandle};
+use gpui::App;
 
-use crate::view::{QuickMenu, open_menu};
-
-#[derive(Default)]
-pub(crate) struct Services {
-    pub window: Option<WindowHandle<QuickMenu>>,
-}
-
-impl Global for Services {}
+use crate::services::Services;
+use crate::view::open_menu;
 
 pub fn init(cx: &mut App) {
     view::bind_keys(cx);
-    cx.set_global(Services::default());
+    services::init(cx);
     marka_powermenu::set_on_open(close);
 }
 

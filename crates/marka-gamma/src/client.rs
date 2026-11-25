@@ -63,6 +63,14 @@ impl OutputSet {
         self.failed = false;
     }
 
+    /// A size event means the compositor granted a control, so any earlier failure is over.
+    /// Clearing here rather than on every `set` keeps the status from blinking `Ready` while
+    /// another client still holds gamma.
+    pub(crate) fn on_gamma_size(&mut self, name: u32, size: u32) {
+        self.set_size(name, Some(size));
+        self.clear_failed();
+    }
+
     pub(crate) fn status(&self) -> Status {
         if self.has_manager && !self.failed {
             Status::Ready
@@ -108,9 +116,10 @@ impl State {
                 }
                 self.set.set_size(*name, None);
             }
+            // With every control released nothing can be failing; the next `set(true)` retries.
+            self.set.clear_failed();
             return;
         }
-        self.set.clear_failed();
         let Some(manager) = &self.manager else {
             return;
         };
@@ -237,7 +246,7 @@ impl Dispatch<ZwlrGammaControlV1, u32> for State {
     ) {
         match event {
             zwlr_gamma_control_v1::Event::GammaSize { size } => {
-                state.set.set_size(*name, Some(size));
+                state.set.on_gamma_size(*name, size);
                 if state.on {
                     upload(conn, control, size, state.temp);
                 }
@@ -266,6 +275,16 @@ mod tests {
         assert_eq!(set.status(), Status::Ready);
         set.on_failed(7);
         assert_eq!(set.status(), Status::Unavailable);
+    }
+
+    #[test]
+    fn size_event_clears_failure() {
+        let mut set = OutputSet::new(true);
+        set.add(7);
+        set.on_failed(7);
+        set.on_gamma_size(7, 256);
+        assert_eq!(set.status(), Status::Ready);
+        assert_eq!(set.size(7), Some(256));
     }
 
     #[test]
