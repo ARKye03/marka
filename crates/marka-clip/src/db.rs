@@ -68,7 +68,10 @@ pub struct Db {
 impl Db {
     pub async fn open(path: &Path) -> Result<Db> {
         if let Some(parent) = path.parent().filter(|p| !p.as_os_str().is_empty()) {
-            DirBuilder::new().recursive(true).mode(0o700).create(parent)?;
+            DirBuilder::new()
+                .recursive(true)
+                .mode(0o700)
+                .create(parent)?;
         }
         let lock = Self::lock(path)?;
         let mut db = match Self::open_file(path).await {
@@ -121,7 +124,11 @@ impl Db {
     async fn open_file(path: &Path) -> Result<Db> {
         // Pre-create sidecars: turso makes them with the process umask.
         for target in [path.to_path_buf(), sibling(path, "-wal")] {
-            OpenOptions::new().create(true).append(true).mode(0o600).open(&target)?;
+            OpenOptions::new()
+                .create(true)
+                .append(true)
+                .mode(0o600)
+                .open(&target)?;
             fs::set_permissions(&target, fs::Permissions::from_mode(0o600))?;
         }
         Self::init(&path.to_string_lossy()).await
@@ -136,13 +143,20 @@ impl Db {
         for stmt in SCHEMA {
             conn.execute(stmt, ()).await?;
         }
-        Ok(Db { _db: db, conn, _lock: None })
+        Ok(Db {
+            _db: db,
+            conn,
+            _lock: None,
+        })
     }
 
     fn move_aside(path: &Path) -> Result<()> {
         fs::rename(path, sibling(path, ".bak"))?;
         for suffix in ["-wal", "-shm", "-log"] {
-            match fs::rename(sibling(path, suffix), sibling(path, &format!(".bak{suffix}"))) {
+            match fs::rename(
+                sibling(path, suffix),
+                sibling(path, &format!(".bak{suffix}")),
+            ) {
                 Err(e) if e.kind() != std::io::ErrorKind::NotFound => return Err(e.into()),
                 _ => {}
             }
@@ -179,7 +193,10 @@ mod tests {
             )
             .await
             .unwrap();
-            let rows = db.query("SELECT data FROM items WHERE entry_id = 1", ()).await.unwrap();
+            let rows = db
+                .query("SELECT data FROM items WHERE entry_id = 1", ())
+                .await
+                .unwrap();
             assert_eq!(rows.len(), 1);
             assert_eq!(rows[0].get_value(0).unwrap(), Value::Blob(blob));
         });
@@ -189,10 +206,17 @@ mod tests {
     fn fts_search_finds_text() {
         smol::block_on(async {
             let db = Db::memory().await.unwrap();
-            db.execute(INSERT_ENTRY, (vec![1u8], "p1", "hello world")).await.unwrap();
-            db.execute(INSERT_ENTRY, (vec![2u8], "p2", "goodbye moon")).await.unwrap();
+            db.execute(INSERT_ENTRY, (vec![1u8], "p1", "hello world"))
+                .await
+                .unwrap();
+            db.execute(INSERT_ENTRY, (vec![2u8], "p2", "goodbye moon"))
+                .await
+                .unwrap();
             let rows = db
-                .query("SELECT preview FROM entries WHERE search_text MATCH ?1", ["hello"])
+                .query(
+                    "SELECT preview FROM entries WHERE search_text MATCH ?1",
+                    ["hello"],
+                )
                 .await
                 .unwrap();
             assert_eq!(rows.len(), 1);
@@ -207,7 +231,9 @@ mod tests {
             let path = dir.path().join("clip").join("clip.db");
             {
                 let db = Db::open(&path).await.unwrap();
-                db.execute(INSERT_ENTRY, (vec![7u8], "kept", "kept text")).await.unwrap();
+                db.execute(INSERT_ENTRY, (vec![7u8], "kept", "kept text"))
+                    .await
+                    .unwrap();
             }
             let db = Db::open(&path).await.unwrap();
             let rows = db.query("SELECT preview FROM entries", ()).await.unwrap();
@@ -222,8 +248,11 @@ mod tests {
             let dir = tempfile::tempdir().unwrap();
             let path = dir.path().join("clip").join("clip.db");
             let db = Db::open(&path).await.unwrap();
-            db.execute(INSERT_ENTRY, (vec![1u8], "p", "text")).await.unwrap();
-            let mode = |p: &std::path::Path| std::fs::metadata(p).unwrap().permissions().mode() & 0o777;
+            db.execute(INSERT_ENTRY, (vec![1u8], "p", "text"))
+                .await
+                .unwrap();
+            let mode =
+                |p: &std::path::Path| std::fs::metadata(p).unwrap().permissions().mode() & 0o777;
             assert_eq!(mode(&path), 0o600);
             assert_eq!(mode(path.parent().unwrap()), 0o700);
             for entry in std::fs::read_dir(path.parent().unwrap()).unwrap() {
@@ -239,13 +268,19 @@ mod tests {
             let dir = tempfile::tempdir().unwrap();
             let path = dir.path().join("clip.db");
             let first = Db::open(&path).await.unwrap();
-            first.execute(INSERT_ENTRY, (vec![1u8], "p", "text")).await.unwrap();
+            first
+                .execute(INSERT_ENTRY, (vec![1u8], "p", "text"))
+                .await
+                .unwrap();
             match Db::open(&path).await {
                 Err(Error::Io(e)) => assert_eq!(e.kind(), std::io::ErrorKind::WouldBlock),
                 other => panic!("expected WouldBlock, got {:?}", other.map(|_| ())),
             }
             assert!(!dir.path().join("clip.db.bak").exists());
-            let rows = first.query("SELECT count(*) FROM entries", ()).await.unwrap();
+            let rows = first
+                .query("SELECT count(*) FROM entries", ())
+                .await
+                .unwrap();
             assert_eq!(rows[0].get_value(0).unwrap(), Value::Integer(1));
             drop(first);
             assert!(Db::open(&path).await.is_ok());
@@ -277,7 +312,10 @@ mod tests {
             std::fs::write(dir.path().join("clip.db-wal"), b"wal bytes").unwrap();
             Db::open(&path).await.unwrap();
             assert!(dir.path().join("clip.db.bak").exists());
-            assert_eq!(std::fs::read(dir.path().join("clip.db.bak-wal")).unwrap(), b"wal bytes");
+            assert_eq!(
+                std::fs::read(dir.path().join("clip.db.bak-wal")).unwrap(),
+                b"wal bytes"
+            );
         });
     }
 
@@ -291,7 +329,10 @@ mod tests {
             let db = Db::open(&path).await.unwrap();
             let rows = db.query("SELECT count(*) FROM entries", ()).await.unwrap();
             assert_eq!(rows[0].get_value(0).unwrap(), Value::Integer(0));
-            assert_eq!(std::fs::read(dir.path().join("clip.db.bak")).unwrap(), garbage);
+            assert_eq!(
+                std::fs::read(dir.path().join("clip.db.bak")).unwrap(),
+                garbage
+            );
         });
     }
 }
