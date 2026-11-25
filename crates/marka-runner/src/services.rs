@@ -2,7 +2,7 @@ use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::Instant;
 
-use gpui::{App, AsyncApp, Global, WindowHandle};
+use gpui::{App, AppContext, AsyncApp, Global, WindowHandle};
 use marka_apps::{
     AppEntry, AppsWatcher, LaunchCounts, Launcher, ScanOptions, app_dirs, scan, watch,
 };
@@ -14,7 +14,6 @@ const PROVIDER_INI: &str = "org.gnome.Nautilus.search-provider.ini";
 
 #[derive(Default)]
 pub(crate) struct Services {
-    pub apps: Vec<Arc<AppEntry>>,
     pub counts: LaunchCounts,
     pub launcher: Option<Arc<Launcher>>,
     pub provider: Option<Arc<SearchProvider>>,
@@ -23,6 +22,13 @@ pub(crate) struct Services {
 }
 
 impl Global for Services {}
+
+#[derive(Default)]
+pub struct AppIndex {
+    pub apps: Vec<Arc<AppEntry>>,
+}
+
+impl Global for AppIndex {}
 
 pub fn init(cx: &mut App) {
     crate::input::bind_keys(cx);
@@ -43,6 +49,7 @@ pub fn init(cx: &mut App) {
         _watcher: watcher,
         ..Default::default()
     });
+    cx.set_global(AppIndex::default());
 
     // Waits on the watcher channel only; idle costs no wakeups.
     cx.spawn(async move |cx| {
@@ -52,7 +59,7 @@ pub fn init(cx: &mut App) {
                 .background_executor()
                 .spawn(async move { load_apps(&d) })
                 .await;
-            cx.update(|cx| cx.global_mut::<Services>().apps = apps);
+            cx.update(|cx| cx.set_global(AppIndex { apps }));
             if rx.recv().await.is_err() {
                 return;
             }
@@ -84,6 +91,29 @@ pub fn init(cx: &mut App) {
     cx.spawn(async move |cx: &mut AsyncApp| {
         let launcher = cx.background_executor().spawn(Launcher::detect()).await;
         cx.update(|cx| cx.global_mut::<Services>().launcher = Some(Arc::new(launcher)));
+    })
+    .detach();
+}
+
+pub fn launch_app(cx: &mut App, app: Arc<AppEntry>) {
+    let services = cx.global_mut::<Services>();
+    services.counts.bump(&app.id);
+    let counts = services.counts.clone();
+    let launcher = services.launcher.clone();
+    cx.background_spawn(async move {
+        if let Err(e) = counts.save(&LaunchCounts::default_path()) {
+            log::warn!("save launch counts: {e}");
+        }
+    })
+    .detach();
+    cx.background_spawn(async move {
+        let launcher = match launcher {
+            Some(l) => l,
+            None => Arc::new(Launcher::detect().await),
+        };
+        if let Err(e) = launcher.launch(&app).await {
+            log::error!("launch {}: {e}", app.id);
+        }
     })
     .detach();
 }

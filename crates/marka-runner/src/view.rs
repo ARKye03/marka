@@ -14,7 +14,7 @@ use gpui::{
     px, size, svg,
 };
 use image::{Frame, RgbaImage};
-use marka_apps::{LaunchCounts, Launcher, Ranker, icons};
+use marka_apps::{Ranker, icons};
 use marka_search::{ResultIcon, SearchResult};
 use marka_ui::{
     theme::{ActiveTheme, Theme},
@@ -23,7 +23,7 @@ use marka_ui::{
 
 use crate::input::{Changed, TextInput};
 use crate::model::{ENTRY_H, HEADER_H, LIST_PAD, MAX_FILES, ROW_H, Row, RunnerModel, Section};
-use crate::services::Services;
+use crate::services::{AppIndex, Services, launch_app};
 
 actions!(runner, [SelectPrev, SelectNext, Activate, Close, Clear]);
 
@@ -132,8 +132,9 @@ impl Runner {
     fn requery(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let text = self.input.read(cx).content().to_owned();
         let services = cx.global::<Services>();
+        let index = cx.global::<AppIndex>();
         self.model
-            .set_query(&text, &services.apps, &mut self.ranker, &services.counts);
+            .set_query(&text, &index.apps, &mut self.ranker, &services.counts);
         let provider = services.provider.clone();
 
         // Replacing the task drops (cancels) any pending search.
@@ -239,28 +240,7 @@ impl Runner {
             return;
         };
         match row {
-            Row::App(app) => {
-                let services = cx.global_mut::<Services>();
-                services.counts.bump(&app.id);
-                let counts = services.counts.clone();
-                let launcher = services.launcher.clone();
-                cx.background_spawn(async move {
-                    if let Err(e) = counts.save(&LaunchCounts::default_path()) {
-                        log::warn!("save launch counts: {e}");
-                    }
-                })
-                .detach();
-                cx.background_spawn(async move {
-                    let launcher = match launcher {
-                        Some(l) => l,
-                        None => Arc::new(Launcher::detect().await),
-                    };
-                    if let Err(e) = launcher.launch(&app).await {
-                        log::error!("launch {}: {e}", app.id);
-                    }
-                })
-                .detach();
-            }
+            Row::App(app) => launch_app(cx, app),
             Row::File(file) => {
                 if let Some(provider) = cx.global::<Services>().provider.clone() {
                     let terms = search_terms(self.model.query());
