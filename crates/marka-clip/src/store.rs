@@ -1,0 +1,711 @@
+use std::future::Future;
+
+use turso::{Row, Value};
+
+use crate::{Db, Error, Item, Kind, Result, Snapshot, Summary};
+
+#[derive(Clone, Debug)]
+pub struct Query {
+    pub text: Option<String>,
+    pub kind: Option<Kind>,
+    pub limit: u32,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Inserted {
+    pub id: i64,
+    pub fresh: bool,
+}
+
+// Explicit `+ Send` futures so implementations stay usable from `smol::spawn`.
+pub trait Store {
+    fn insert(&self, snap: &Snapshot, now_ms: i64)
+    -> impl Future<Output = Result<Inserted>> + Send;
+    fn list(&self, q: &Query) -> impl Future<Output = Result<Vec<Summary>>> + Send;
+    fn snapshot(&self, id: i64) -> impl Future<Output = Result<Option<Snapshot>>> + Send;
+    fn data(&self, id: i64, mime: &str) -> impl Future<Output = Result<Option<Vec<u8>>>> + Send;
+    fn touch(&self, id: i64, now_ms: i64) -> impl Future<Output = Result<()>> + Send;
+    fn set_pinned(&self, id: i64, pinned: bool) -> impl Future<Output = Result<bool>> + Send;
+    fn delete(&self, id: i64) -> impl Future<Output = Result<bool>> + Send;
+    fn clear(&self, keep_pinned: bool) -> impl Future<Output = Result<u64>> + Send;
+    fn count(&self) -> impl Future<Output = Result<u64>> + Send;
+    fn recording(&self) -> impl Future<Output = Result<bool>> + Send;
+    fn set_recording(&self, on: bool) -> impl Future<Output = Result<()>> + Send;
+}
+
+pub struct TursoStore {
+    db: Db,
+}
+
+// Not safe against interleaved calls: one connection, and `insert`/`delete`/`clear` hold a
+// transaction across awaits. The owner must serialize calls.
+impl TursoStore {
+    pub fn new(db: Db) -> TursoStore {
+        TursoStore { db }
+    }
+
+    async fn begin(&self) -> Result<()> {
+        self.db.execute("BEGIN", ()).await?;
+        Ok(())
+    }
+
+    async fn finish<T>(&self, r: Result<T>) -> Result<T> {
+        let r = match r {
+            Ok(v) => self.db.execute("COMMIT", ()).await.map(|_| v),
+            Err(e) => Err(e),
+        };
+        if r.is_err()
+            && let Err(e) = self.db.execute("ROLLBACK", ()).await
+        {
+            log::warn!("clip rollback failed: {e}");
+        }
+        r
+    }
+
+    async fn insert_new(&self, snap: &Snapshot, now_ms: i64) -> Result<i64> {
+        let hash = snap.hash().to_vec();
+        self.db
+            .execute(
+                "INSERT INTO entries (hash, created_at, pinned, kind, preview, search_text, size) \
+                 VALUES (?1, ?2, 0, ?3, ?4, ?5, ?6)",
+                vec![
+                    Value::Blob(hash.clone()),
+                    Value::Integer(now_ms),
+                    Value::Text(snap.kind().as_str().into()),
+                    Value::Text(snap.preview()),
+                    Value::Text(snap.search_text()),
+                    Value::Integer(snap.size() as i64),
+                ],
+            )
+            .await?;
+        let id = self
+            .id_by_hash(&hash)
+            .await?
+            .ok_or_else(|| Error::Corrupt("entry missing right after insert".into()))?;
+        for item in &snap.items {
+            self.db
+                .execute(
+                    "INSERT INTO items (entry_id, mime, data) VALUES (?1, ?2, ?3)",
+                    vec![
+                        Value::Integer(id),
+                        Value::Text(item.mime.clone()),
+                        Value::Blob(item.data.clone()),
+                    ],
+                )
+                .await?;
+        }
+        Ok(id)
+    }
+
+    async fn id_by_hash(&self, hash: &[u8]) -> Result<Option<i64>> {
+        let rows = self
+            .db
+            .query(
+                "SELECT id FROM entries WHERE hash = ?1",
+                [Value::Blob(hash.to_vec())],
+            )
+            .await?;
+        rows.first().map(|r| int(r, 0)).transpose()
+    }
+
+    async fn delete_where(&self, entries_where: &str) -> Result<u64> {
+        self.begin().await?;
+        let r = async {
+            self.db
+                .execute(
+                    &format!(
+                        "DELETE FROM items WHERE entry_id IN (SELECT id FROM entries WHERE {entries_where})"
+                    ),
+                    (),
+                )
+                .await?;
+            self.db
+                .execute(&format!("DELETE FROM entries WHERE {entries_where}"), ())
+                .await
+        }
+        .await;
+        self.finish(r).await
+    }
+}
+
+impl Store for TursoStore {
+    async fn insert(&self, snap: &Snapshot, now_ms: i64) -> Result<Inserted> {
+        let hash = snap.hash();
+        let moved = self
+            .db
+            .execute(
+                "UPDATE entries SET created_at = ?1 WHERE hash = ?2",
+                vec![Value::Integer(now_ms), Value::Blob(hash.to_vec())],
+            )
+            .await?;
+        if moved > 0
+            && let Some(id) = self.id_by_hash(&hash).await?
+        {
+            return Ok(Inserted { id, fresh: false });
+        }
+        self.begin().await?;
+        let r = self.insert_new(snap, now_ms).await;
+        let id = self.finish(r).await?;
+        Ok(Inserted { id, fresh: true })
+    }
+
+    async fn list(&self, q: &Query) -> Result<Vec<Summary>> {
+        let mut clauses = Vec::new();
+        let mut params = Vec::new();
+        if let Some(text) = &q.text {
+            let Some(fts) = fts_query(text) else {
+                return Ok(Vec::new());
+            };
+            params.push(Value::Text(fts));
+            clauses.push(format!("search_text MATCH ?{}", params.len()));
+        }
+        if let Some(kind) = q.kind {
+            params.push(Value::Text(kind.as_str().into()));
+            clauses.push(format!("kind = ?{}", params.len()));
+        }
+        params.push(Value::Integer(q.limit.into()));
+        let filter = if clauses.is_empty() {
+            String::new()
+        } else {
+            format!("WHERE {}", clauses.join(" AND "))
+        };
+        let order = if q.text.is_some() {
+            "created_at DESC, id DESC"
+        } else {
+            "pinned DESC, created_at DESC, id DESC"
+        };
+        let sql = format!(
+            "SELECT id, created_at, pinned, kind, preview, size FROM entries {filter} \
+             ORDER BY {order} LIMIT ?{}",
+            params.len()
+        );
+        self.db
+            .query(&sql, params)
+            .await?
+            .iter()
+            .map(summary)
+            .collect()
+    }
+
+    async fn snapshot(&self, id: i64) -> Result<Option<Snapshot>> {
+        let rows = self
+            .db
+            .query(
+                "SELECT mime, data FROM items WHERE entry_id = ?1 ORDER BY rowid",
+                [id],
+            )
+            .await?;
+        if rows.is_empty() {
+            return Ok(None);
+        }
+        let items = rows
+            .iter()
+            .map(|r| {
+                Ok(Item {
+                    mime: text_col(r, 0)?,
+                    data: blob(r, 1)?,
+                })
+            })
+            .collect::<Result<_>>()?;
+        Ok(Some(Snapshot { items }))
+    }
+
+    async fn data(&self, id: i64, mime: &str) -> Result<Option<Vec<u8>>> {
+        let rows = self
+            .db
+            .query(
+                "SELECT data FROM items WHERE entry_id = ?1 AND mime = ?2 LIMIT 1",
+                vec![Value::Integer(id), Value::Text(mime.into())],
+            )
+            .await?;
+        rows.first().map(|r| blob(r, 0)).transpose()
+    }
+
+    async fn touch(&self, id: i64, now_ms: i64) -> Result<()> {
+        self.db
+            .execute(
+                "UPDATE entries SET created_at = ?1 WHERE id = ?2",
+                [now_ms, id],
+            )
+            .await?;
+        Ok(())
+    }
+
+    async fn set_pinned(&self, id: i64, pinned: bool) -> Result<bool> {
+        let n = self
+            .db
+            .execute(
+                "UPDATE entries SET pinned = ?1 WHERE id = ?2",
+                [i64::from(pinned), id],
+            )
+            .await?;
+        Ok(n > 0)
+    }
+
+    async fn delete(&self, id: i64) -> Result<bool> {
+        Ok(self.delete_where(&format!("id = {id}")).await? > 0)
+    }
+
+    async fn clear(&self, keep_pinned: bool) -> Result<u64> {
+        self.delete_where(if keep_pinned { "pinned = 0" } else { "1 = 1" })
+            .await
+    }
+
+    async fn count(&self) -> Result<u64> {
+        let rows = self.db.query("SELECT count(*) FROM entries", ()).await?;
+        Ok(int(&rows[0], 0)?.max(0) as u64)
+    }
+
+    async fn recording(&self) -> Result<bool> {
+        let rows = self
+            .db
+            .query("SELECT value FROM meta WHERE key = 'recording'", ())
+            .await?;
+        match rows.first() {
+            Some(r) => Ok(text_col(r, 0)? != "0"),
+            None => Ok(true),
+        }
+    }
+
+    async fn set_recording(&self, on: bool) -> Result<()> {
+        self.begin().await?;
+        let r = async {
+            self.db
+                .execute("DELETE FROM meta WHERE key = 'recording'", ())
+                .await?;
+            self.db
+                .execute(
+                    "INSERT INTO meta (key, value) VALUES ('recording', ?1)",
+                    [if on { "1" } else { "0" }],
+                )
+                .await
+        }
+        .await;
+        self.finish(r).await.map(|_| ())
+    }
+}
+
+/// Maps user text to `+"tok" +"tok"` (all terms required). Tokens are split on non-alphanumerics,
+/// so FTS operators and punctuation never reach the parser; the quotes neutralize `AND`/`OR`/`NOT`.
+fn fts_query(text: &str) -> Option<String> {
+    let terms: Vec<String> = text
+        .split(|c: char| !c.is_alphanumeric())
+        .filter(|t| !t.is_empty())
+        .map(|t| format!("+\"{t}\""))
+        .collect();
+    (!terms.is_empty()).then(|| terms.join(" "))
+}
+
+fn corrupt(row_col: usize, want: &str, got: &Value) -> Error {
+    Error::Corrupt(format!("column {row_col}: expected {want}, got {got:?}"))
+}
+
+fn int(r: &Row, i: usize) -> Result<i64> {
+    match r.get_value(i)? {
+        Value::Integer(n) => Ok(n),
+        v => Err(corrupt(i, "integer", &v)),
+    }
+}
+
+fn text_col(r: &Row, i: usize) -> Result<String> {
+    match r.get_value(i)? {
+        Value::Text(s) => Ok(s),
+        v => Err(corrupt(i, "text", &v)),
+    }
+}
+
+fn blob(r: &Row, i: usize) -> Result<Vec<u8>> {
+    match r.get_value(i)? {
+        Value::Blob(b) => Ok(b),
+        v => Err(corrupt(i, "blob", &v)),
+    }
+}
+
+fn summary(r: &Row) -> Result<Summary> {
+    let kind = text_col(r, 3)?;
+    Ok(Summary {
+        id: int(r, 0)?,
+        created_at: int(r, 1)?,
+        pinned: int(r, 2)? != 0,
+        kind: Kind::parse(&kind).ok_or_else(|| Error::Corrupt(format!("unknown kind {kind:?}")))?,
+        preview: text_col(r, 4)?,
+        size: int(r, 5)?.max(0) as u64,
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use std::sync::Arc;
+
+    use super::*;
+
+    fn item(mime: &str, data: &[u8]) -> Item {
+        Item {
+            mime: mime.into(),
+            data: data.to_vec(),
+        }
+    }
+
+    fn text(s: &str) -> Snapshot {
+        Snapshot::new(vec![item("text/plain", s.as_bytes())]).unwrap()
+    }
+
+    fn image(bytes: &[u8]) -> Snapshot {
+        Snapshot::new(vec![item("image/png", bytes)]).unwrap()
+    }
+
+    fn q(text: Option<&str>, kind: Option<Kind>) -> Query {
+        Query {
+            text: text.map(Into::into),
+            kind,
+            limit: 100,
+        }
+    }
+
+    async fn store() -> TursoStore {
+        TursoStore::new(Db::memory().await.unwrap())
+    }
+
+    fn ids(v: &[Summary]) -> Vec<i64> {
+        v.iter().map(|s| s.id).collect()
+    }
+
+    async fn raw_count(s: &TursoStore, table: &str) -> i64 {
+        let rows =
+            s.db.query(&format!("SELECT count(*) FROM {table}"), ())
+                .await
+                .unwrap();
+        match rows[0].get_value(0).unwrap() {
+            Value::Integer(n) => n,
+            v => panic!("{v:?}"),
+        }
+    }
+
+    #[test]
+    fn insert_then_list_newest_first() {
+        smol::block_on(async {
+            let s = store().await;
+            let a = s.insert(&text("a"), 10).await.unwrap();
+            let b = s.insert(&text("b"), 20).await.unwrap();
+            let c = s.insert(&text("c"), 15).await.unwrap();
+            assert!(a.fresh && b.fresh && c.fresh);
+            let list = s.list(&q(None, None)).await.unwrap();
+            assert_eq!(ids(&list), vec![b.id, c.id, a.id]);
+            let top = &list[0];
+            assert_eq!(top.created_at, 20);
+            assert_eq!(top.kind, Kind::Text);
+            assert_eq!(top.preview, "b");
+            assert_eq!(top.size, 1);
+            assert!(!top.pinned);
+        });
+    }
+
+    #[test]
+    fn duplicate_moves_to_top_not_fresh() {
+        smol::block_on(async {
+            let s = store().await;
+            let a = s.insert(&text("a"), 10).await.unwrap();
+            let b = s.insert(&text("b"), 20).await.unwrap();
+            let again = s.insert(&text("a"), 30).await.unwrap();
+            assert_eq!(
+                again,
+                Inserted {
+                    id: a.id,
+                    fresh: false
+                }
+            );
+            assert_eq!(s.count().await.unwrap(), 2);
+            assert_eq!(raw_count(&s, "items").await, 2);
+            let list = s.list(&q(None, None)).await.unwrap();
+            assert_eq!(ids(&list), vec![a.id, b.id]);
+            assert_eq!(list[0].created_at, 30);
+            let hits = s.list(&q(Some("a"), None)).await.unwrap();
+            assert_eq!(ids(&hits), vec![a.id]);
+        });
+    }
+
+    #[test]
+    fn list_pinned_first_without_query() {
+        smol::block_on(async {
+            let s = store().await;
+            let a = s.insert(&text("a"), 10).await.unwrap().id;
+            let b = s.insert(&text("b"), 20).await.unwrap().id;
+            let c = s.insert(&text("c"), 30).await.unwrap().id;
+            assert!(s.set_pinned(a, true).await.unwrap());
+            let list = s.list(&q(None, None)).await.unwrap();
+            assert_eq!(ids(&list), vec![a, c, b]);
+            assert!(list[0].pinned);
+            assert!(s.set_pinned(a, true).await.unwrap());
+            assert!(!s.set_pinned(9999, true).await.unwrap());
+            assert!(s.set_pinned(a, false).await.unwrap());
+            let list = s.list(&q(None, None)).await.unwrap();
+            assert_eq!(ids(&list), vec![c, b, a]);
+        });
+    }
+
+    #[test]
+    fn search_ignores_pin_order_and_sorts_newest_first() {
+        smol::block_on(async {
+            let s = store().await;
+            let a = s.insert(&text("needle one"), 10).await.unwrap().id;
+            let b = s.insert(&text("needle two"), 20).await.unwrap().id;
+            s.insert(&text("other"), 30).await.unwrap();
+            s.set_pinned(a, true).await.unwrap();
+            let hits = s.list(&q(Some("needle"), None)).await.unwrap();
+            assert_eq!(ids(&hits), vec![b, a]);
+        });
+    }
+
+    #[test]
+    fn search_matches_text_and_html_text() {
+        smol::block_on(async {
+            let s = store().await;
+            let plain = s.insert(&text("a haystack"), 1).await.unwrap().id;
+            let html =
+                Snapshot::new(vec![item("text/html", b"<p><b>needle</b> here</p>")]).unwrap();
+            let rich = s.insert(&html, 2).await.unwrap().id;
+            let hits = s.list(&q(Some("needle"), None)).await.unwrap();
+            assert_eq!(ids(&hits), vec![rich]);
+            assert_eq!(hits[0].kind, Kind::Rich);
+            let hits = s.list(&q(Some("HAYSTACK"), None)).await.unwrap();
+            assert_eq!(ids(&hits), vec![plain]);
+            let hits = s.list(&q(Some("here needle"), None)).await.unwrap();
+            assert_eq!(ids(&hits), vec![rich]);
+            assert!(
+                s.list(&q(Some("needle zzz"), None))
+                    .await
+                    .unwrap()
+                    .is_empty()
+            );
+        });
+    }
+
+    #[test]
+    fn search_misses_images() {
+        smol::block_on(async {
+            let s = store().await;
+            s.insert(&image(b"png bytes"), 1).await.unwrap();
+            assert!(s.list(&q(Some("image"), None)).await.unwrap().is_empty());
+            assert!(s.list(&q(Some("png"), None)).await.unwrap().is_empty());
+            let by_kind = s.list(&q(None, Some(Kind::Image))).await.unwrap();
+            assert_eq!(by_kind.len(), 1);
+        });
+    }
+
+    #[test]
+    fn search_odd_input_never_errors() {
+        smol::block_on(async {
+            let s = store().await;
+            let id = s.insert(&text("say a\"b and foo.bar"), 1).await.unwrap().id;
+            for odd in [
+                "a\"b", "foo*(", "(", ")", "\"", "\"\"", "*", "+", "-", "-needle", "AND", "OR",
+                "NOT", "a AND", "text:x", "x^2", "\\", "[a TO b]", "{", "~", "", "   ", "é\u{0}",
+            ] {
+                let r = s.list(&q(Some(odd), None)).await;
+                assert!(r.is_ok(), "{odd:?}: {:?}", r.err());
+            }
+            let hits = s.list(&q(Some("a\"b"), None)).await.unwrap();
+            assert_eq!(ids(&hits), vec![id]);
+            let hits = s.list(&q(Some("foo*("), None)).await.unwrap();
+            assert_eq!(ids(&hits), vec![id]);
+            assert!(s.list(&q(Some("*"), None)).await.unwrap().is_empty());
+            assert!(s.list(&q(Some("   "), None)).await.unwrap().is_empty());
+        });
+    }
+
+    #[test]
+    fn kind_filter() {
+        smol::block_on(async {
+            let s = store().await;
+            let t = s.insert(&text("t"), 1).await.unwrap().id;
+            let i = s.insert(&image(b"i"), 2).await.unwrap().id;
+            assert_eq!(
+                ids(&s.list(&q(None, Some(Kind::Text))).await.unwrap()),
+                vec![t]
+            );
+            assert_eq!(
+                ids(&s.list(&q(None, Some(Kind::Image))).await.unwrap()),
+                vec![i]
+            );
+            assert_eq!(
+                ids(&s.list(&q(Some("t"), Some(Kind::Text))).await.unwrap()),
+                vec![t]
+            );
+            assert!(
+                s.list(&q(Some("t"), Some(Kind::Image)))
+                    .await
+                    .unwrap()
+                    .is_empty()
+            );
+        });
+    }
+
+    #[test]
+    fn snapshot_round_trips_all_items() {
+        smol::block_on(async {
+            let s = store().await;
+            let snap = Snapshot::new(vec![
+                item("text/plain", b"plain"),
+                item("text/html", b"<i>rich</i>"),
+                item("image/png", &[0, 159, 146, 150, 255]),
+            ])
+            .unwrap();
+            let id = s.insert(&snap, 1).await.unwrap().id;
+            let got = s.snapshot(id).await.unwrap().unwrap();
+            assert_eq!(got, snap);
+            assert_eq!(got.hash(), snap.hash());
+            assert!(s.snapshot(id + 1).await.unwrap().is_none());
+        });
+    }
+
+    #[test]
+    fn data_returns_requested_mime() {
+        smol::block_on(async {
+            let s = store().await;
+            let snap = Snapshot::new(vec![
+                item("text/plain", b"plain"),
+                item("text/html", b"<i>rich</i>"),
+            ])
+            .unwrap();
+            let id = s.insert(&snap, 1).await.unwrap().id;
+            assert_eq!(
+                s.data(id, "text/html").await.unwrap().unwrap(),
+                b"<i>rich</i>"
+            );
+            assert_eq!(s.data(id, "text/plain").await.unwrap().unwrap(), b"plain");
+            assert!(s.data(id, "image/png").await.unwrap().is_none());
+            assert!(s.data(id + 1, "text/plain").await.unwrap().is_none());
+        });
+    }
+
+    #[test]
+    fn delete_removes_items() {
+        smol::block_on(async {
+            let s = store().await;
+            let snap = Snapshot::new(vec![
+                item("text/plain", b"plain"),
+                item("text/html", b"<i>rich</i>"),
+            ])
+            .unwrap();
+            let keep = s.insert(&text("keep"), 1).await.unwrap().id;
+            let id = s.insert(&snap, 2).await.unwrap().id;
+            assert_eq!(raw_count(&s, "items").await, 3);
+            assert!(s.delete(id).await.unwrap());
+            assert!(!s.delete(id).await.unwrap());
+            assert_eq!(raw_count(&s, "items").await, 1);
+            assert_eq!(s.count().await.unwrap(), 1);
+            assert!(s.snapshot(id).await.unwrap().is_none());
+            assert!(s.snapshot(keep).await.unwrap().is_some());
+            assert!(s.list(&q(Some("plain"), None)).await.unwrap().is_empty());
+            let again = s.insert(&snap, 3).await.unwrap();
+            assert!(again.fresh);
+        });
+    }
+
+    #[test]
+    fn clear_keep_pinned() {
+        smol::block_on(async {
+            let s = store().await;
+            let a = s.insert(&text("a"), 1).await.unwrap().id;
+            s.insert(&text("b"), 2).await.unwrap();
+            s.insert(&image(b"c"), 3).await.unwrap();
+            s.set_pinned(a, true).await.unwrap();
+            assert_eq!(s.clear(true).await.unwrap(), 2);
+            assert_eq!(ids(&s.list(&q(None, None)).await.unwrap()), vec![a]);
+            assert_eq!(raw_count(&s, "items").await, 1);
+        });
+    }
+
+    #[test]
+    fn clear_all() {
+        smol::block_on(async {
+            let s = store().await;
+            let a = s.insert(&text("a"), 1).await.unwrap().id;
+            s.insert(&text("b"), 2).await.unwrap();
+            s.set_pinned(a, true).await.unwrap();
+            assert_eq!(s.clear(false).await.unwrap(), 2);
+            assert_eq!(s.count().await.unwrap(), 0);
+            assert_eq!(raw_count(&s, "items").await, 0);
+            assert_eq!(s.clear(false).await.unwrap(), 0);
+        });
+    }
+
+    #[test]
+    fn touch_moves_to_top() {
+        smol::block_on(async {
+            let s = store().await;
+            let a = s.insert(&text("a"), 1).await.unwrap().id;
+            let b = s.insert(&text("b"), 2).await.unwrap().id;
+            s.touch(a, 3).await.unwrap();
+            assert_eq!(ids(&s.list(&q(None, None)).await.unwrap()), vec![a, b]);
+        });
+    }
+
+    #[test]
+    fn recording_default_true_and_persists() {
+        smol::block_on(async {
+            let dir = tempfile::tempdir().unwrap();
+            let path = dir.path().join("clip.db");
+            {
+                let s = TursoStore::new(Db::open(&path).await.unwrap());
+                assert!(s.recording().await.unwrap());
+                s.set_recording(false).await.unwrap();
+                assert!(!s.recording().await.unwrap());
+                s.set_recording(false).await.unwrap();
+            }
+            let s = TursoStore::new(Db::open(&path).await.unwrap());
+            assert!(!s.recording().await.unwrap());
+            s.set_recording(true).await.unwrap();
+            assert!(s.recording().await.unwrap());
+        });
+    }
+
+    #[test]
+    fn limit_applies() {
+        smol::block_on(async {
+            let s = store().await;
+            for i in 0..5 {
+                s.insert(&text(&format!("needle {i}")), i).await.unwrap();
+            }
+            let mut query = q(None, None);
+            query.limit = 2;
+            assert_eq!(s.list(&query).await.unwrap().len(), 2);
+            query.text = Some("needle".into());
+            let hits = s.list(&query).await.unwrap();
+            assert_eq!(hits.len(), 2);
+            assert_eq!(hits[0].created_at, 4);
+            query.limit = 0;
+            assert!(s.list(&query).await.unwrap().is_empty());
+        });
+    }
+
+    #[test]
+    fn failed_transaction_rolls_back() {
+        smol::block_on(async {
+            let s = store().await;
+            s.begin().await.unwrap();
+            let id = s.insert_new(&text("x"), 1).await.unwrap();
+            assert!(id > 0);
+            let r: Result<()> = s.finish(Err(Error::Corrupt("boom".into()))).await;
+            assert!(r.is_err());
+            assert_eq!(s.count().await.unwrap(), 0);
+            assert_eq!(raw_count(&s, "items").await, 0);
+            assert!(s.insert(&text("x"), 2).await.unwrap().fresh);
+        });
+    }
+
+    #[test]
+    fn futures_are_send() {
+        smol::block_on(async {
+            let s = Arc::new(store().await);
+            let s2 = Arc::clone(&s);
+            let task = smol::spawn(async move {
+                let a = s2.insert(&text("a"), 1).await?;
+                s2.list(&q(Some("a"), None)).await.map(|l| (a, l.len()))
+            });
+            let (a, n) = task.await.unwrap();
+            assert!(a.fresh);
+            assert_eq!(n, 1);
+        });
+    }
+}

@@ -9,6 +9,7 @@ use turso::{Builder, Connection, Database, IntoParams, Row};
 pub enum Error {
     Turso(turso::Error),
     Io(std::io::Error),
+    Corrupt(String),
 }
 
 pub type Result<T> = std::result::Result<T, Error>;
@@ -18,6 +19,7 @@ impl fmt::Display for Error {
         match self {
             Error::Turso(e) => write!(f, "turso: {e}"),
             Error::Io(e) => write!(f, "io: {e}"),
+            Error::Corrupt(m) => write!(f, "corrupt data: {m}"),
         }
     }
 }
@@ -27,6 +29,7 @@ impl std::error::Error for Error {
         match self {
             Error::Turso(e) => Some(e),
             Error::Io(e) => Some(e),
+            Error::Corrupt(_) => None,
         }
     }
 }
