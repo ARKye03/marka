@@ -1,5 +1,5 @@
 use std::fmt;
-use std::fs::{self, DirBuilder, OpenOptions};
+use std::fs::{self, DirBuilder, File, OpenOptions, TryLockError};
 use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt, PermissionsExt};
 use std::path::{Path, PathBuf};
 
@@ -62,6 +62,7 @@ const SCHEMA: &[&str] = &[
 pub struct Db {
     _db: Database,
     conn: Connection,
+    _lock: Option<File>,
 }
 
 impl Db {
@@ -69,18 +70,39 @@ impl Db {
         if let Some(parent) = path.parent().filter(|p| !p.as_os_str().is_empty()) {
             DirBuilder::new().recursive(true).mode(0o700).create(parent)?;
         }
-        match Self::open_file(path).await {
-            Ok(db) => Ok(db),
-            Err(e) => {
+        let lock = Self::lock(path)?;
+        let mut db = match Self::open_file(path).await {
+            Ok(db) => db,
+            Err(Error::Turso(e)) => {
                 log::warn!("clip db {} unusable ({e}), moving aside", path.display());
                 Self::move_aside(path)?;
-                Self::open_file(path).await
+                Self::open_file(path).await?
             }
-        }
+            Err(e) => return Err(e),
+        };
+        db._lock = Some(lock);
+        Ok(db)
     }
 
     pub async fn memory() -> Result<Db> {
         Self::init(":memory:").await
+    }
+
+    fn lock(path: &Path) -> Result<File> {
+        let file = OpenOptions::new()
+            .create(true)
+            .append(true)
+            .mode(0o600)
+            .open(sibling(path, ".lock"))?;
+        file.set_permissions(fs::Permissions::from_mode(0o600))?;
+        match file.try_lock() {
+            Ok(()) => Ok(file),
+            Err(TryLockError::WouldBlock) => Err(Error::Io(std::io::Error::new(
+                std::io::ErrorKind::WouldBlock,
+                format!("{} is in use by another process", path.display()),
+            ))),
+            Err(TryLockError::Error(e)) => Err(e.into()),
+        }
     }
 
     pub async fn execute(&self, sql: &str, params: impl IntoParams) -> Result<u64> {
@@ -114,13 +136,13 @@ impl Db {
         for stmt in SCHEMA {
             conn.execute(stmt, ()).await?;
         }
-        Ok(Db { _db: db, conn })
+        Ok(Db { _db: db, conn, _lock: None })
     }
 
     fn move_aside(path: &Path) -> Result<()> {
         fs::rename(path, sibling(path, ".bak"))?;
         for suffix in ["-wal", "-shm", "-log"] {
-            match fs::remove_file(sibling(path, suffix)) {
+            match fs::rename(sibling(path, suffix), sibling(path, &format!(".bak{suffix}"))) {
                 Err(e) if e.kind() != std::io::ErrorKind::NotFound => return Err(e.into()),
                 _ => {}
             }
@@ -208,6 +230,54 @@ mod tests {
                 let p = entry.unwrap().path();
                 assert_eq!(mode(&p), 0o600, "{}", p.display());
             }
+        });
+    }
+
+    #[test]
+    fn second_open_is_refused_and_db_untouched() {
+        smol::block_on(async {
+            let dir = tempfile::tempdir().unwrap();
+            let path = dir.path().join("clip.db");
+            let first = Db::open(&path).await.unwrap();
+            first.execute(INSERT_ENTRY, (vec![1u8], "p", "text")).await.unwrap();
+            match Db::open(&path).await {
+                Err(Error::Io(e)) => assert_eq!(e.kind(), std::io::ErrorKind::WouldBlock),
+                other => panic!("expected WouldBlock, got {:?}", other.map(|_| ())),
+            }
+            assert!(!dir.path().join("clip.db.bak").exists());
+            let rows = first.query("SELECT count(*) FROM entries", ()).await.unwrap();
+            assert_eq!(rows[0].get_value(0).unwrap(), Value::Integer(1));
+            drop(first);
+            assert!(Db::open(&path).await.is_ok());
+        });
+    }
+
+    #[test]
+    fn io_error_does_not_move_db_aside() {
+        smol::block_on(async {
+            let dir = tempfile::tempdir().unwrap();
+            let path = dir.path().join("clip.db");
+            drop(Db::open(&path).await.unwrap());
+            let before = std::fs::read(&path).unwrap();
+            let wal = dir.path().join("clip.db-wal");
+            let _ = std::fs::remove_file(&wal);
+            std::fs::create_dir(&wal).unwrap();
+            assert!(matches!(Db::open(&path).await, Err(Error::Io(_))));
+            assert!(!dir.path().join("clip.db.bak").exists());
+            assert_eq!(std::fs::read(&path).unwrap(), before);
+        });
+    }
+
+    #[test]
+    fn move_aside_keeps_wal() {
+        smol::block_on(async {
+            let dir = tempfile::tempdir().unwrap();
+            let path = dir.path().join("clip.db");
+            std::fs::write(&path, b"garbage".repeat(1000)).unwrap();
+            std::fs::write(dir.path().join("clip.db-wal"), b"wal bytes").unwrap();
+            Db::open(&path).await.unwrap();
+            assert!(dir.path().join("clip.db.bak").exists());
+            assert_eq!(std::fs::read(dir.path().join("clip.db.bak-wal")).unwrap(), b"wal bytes");
         });
     }
 
