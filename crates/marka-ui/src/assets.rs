@@ -62,6 +62,10 @@ const ICONS: &[(&str, &[u8])] = &[
     ("icons/sun.svg", include_bytes!("../assets/icons/sun.svg")),
     ("icons/moon.svg", include_bytes!("../assets/icons/moon.svg")),
     (
+        "icons/coffee.svg",
+        include_bytes!("../assets/icons/coffee.svg"),
+    ),
+    (
         "icons/chevron-right.svg",
         include_bytes!("../assets/icons/chevron-right.svg"),
     ),
@@ -157,6 +161,7 @@ mod tests {
             "icons/night.svg",
             "icons/sun.svg",
             "icons/moon.svg",
+            "icons/coffee.svg",
             "icons/chevron-right.svg",
             "icons/chevron-left.svg",
             "icons/brightness.svg",

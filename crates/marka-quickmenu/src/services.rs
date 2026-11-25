@@ -140,14 +140,11 @@ pub(crate) fn set_brightness(f: f32, cx: &mut App) {
     .detach();
 }
 
-// Entry points; the UI consumes them in a later task.
-#[allow(dead_code)]
 pub(crate) fn caffeine_available(cx: &App) -> bool {
     cx.global::<Services>().logind.is_some()
 }
 
 /// Restarting while active takes the new lock first, then drops the old lock and timer.
-#[allow(dead_code)]
 pub(crate) fn caffeine_start(cx: &mut App, preset: Preset) {
     let s = cx.global::<Services>();
     let Some(logind) = s.logind.clone() else {
@@ -182,7 +179,6 @@ pub(crate) fn caffeine_start(cx: &mut App, preset: Preset) {
     .detach();
 }
 
-#[allow(dead_code)]
 pub(crate) fn caffeine_stop(cx: &mut App) {
     let s = cx.global_mut::<Services>();
     s.inhibitor = None;
@@ -194,7 +190,6 @@ pub(crate) fn caffeine_stop(cx: &mut App) {
     });
 }
 
-#[allow(dead_code)]
 pub(crate) fn caffeine_toggle(cx: &mut App) {
     let active = cx.global::<Services>().live.read(cx).caffeine.is_active();
     if active {
