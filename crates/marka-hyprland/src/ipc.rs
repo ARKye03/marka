@@ -71,20 +71,28 @@ impl Hypr {
     }
 
     pub async fn watch(&self, mut on_event: impl FnMut(Event)) {
+        self.watch_lines(|line| match line {
+            None => on_event(Event::OccupancyChanged),
+            Some(l) => {
+                if let Some(ev) = parse_event(l) {
+                    on_event(ev);
+                }
+            }
+        })
+        .await
+    }
+
+    pub async fn watch_lines(&self, mut on_line: impl FnMut(Option<&str>)) {
         let mut backoff = Duration::ZERO;
         loop {
             match UnixStream::connect(&self.event_sock).await {
                 Ok(stream) => {
                     backoff = Duration::ZERO;
-                    on_event(Event::OccupancyChanged);
+                    on_line(None);
                     let mut lines = BufReader::new(stream).lines();
                     loop {
                         match lines.next().await {
-                            Some(Ok(line)) => {
-                                if let Some(ev) = parse_event(&line) {
-                                    on_event(ev);
-                                }
-                            }
+                            Some(Ok(line)) => on_line(Some(&line)),
                             Some(Err(e)) => {
                                 log::warn!("hyprland event stream error: {e}");
                                 break;

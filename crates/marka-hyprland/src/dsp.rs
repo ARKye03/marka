@@ -11,6 +11,14 @@ pub fn focus_relative(up: bool) -> String {
     format!(r#"hl.dsp.focus({{workspace="{dir}"}})"#)
 }
 
+pub fn focus_window(addr: &str) -> String {
+    format!(r#"hl.dsp.focus({{window="address:0x{addr}"}})"#)
+}
+
+pub fn close_window(addr: &str) -> String {
+    format!(r#"hl.dsp.window.close({{window="address:0x{addr}"}})"#)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -21,5 +29,7 @@ mod tests {
         assert_eq!(move_window(4, true), "hl.dsp.window.move({workspace=4, follow=true})");
         assert_eq!(focus_relative(true), r#"hl.dsp.focus({workspace="e+1"})"#);
         assert_eq!(focus_relative(false), r#"hl.dsp.focus({workspace="e-1"})"#);
+        assert_eq!(focus_window("5654eb146620"), r#"hl.dsp.focus({window="address:0x5654eb146620"})"#);
+        assert_eq!(close_window("5654eb146620"), r#"hl.dsp.window.close({window="address:0x5654eb146620"})"#);
     }
 }

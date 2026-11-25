@@ -35,6 +35,32 @@ pub fn parse_event(line: &str) -> Option<Event> {
     }
 }
 
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum ClientEvent {
+    Refetch,
+    Focused(Option<String>),
+}
+
+pub fn parse_client_event(line: &str) -> Option<ClientEvent> {
+    let line = line.trim_end_matches(['\n', '\r']);
+    let (name, data) = line.split_once(">>")?;
+    match name {
+        "openwindow" | "closewindow" | "movewindowv2" | "windowtitlev2" | "changefloatingmode" => {
+            Some(ClientEvent::Refetch)
+        }
+        "activewindowv2" => Some(ClientEvent::Focused(non_empty(normalize_addr(data)))),
+        _ => None,
+    }
+}
+
+/// `None` is a (re)connect: state may have drifted, so refetch.
+pub fn line_event(line: Option<&str>) -> Option<ClientEvent> {
+    match line {
+        None => Some(ClientEvent::Refetch),
+        Some(l) => parse_client_event(l),
+    }
+}
+
 pub fn normalize_addr(addr: &str) -> &str {
     addr.strip_prefix("0x").unwrap_or(addr)
 }
@@ -68,4 +94,18 @@ mod tests {
         for l in ["workspace>>3", "focusedmon>>eDP-1,3", "garbage", "", "workspacev2>>x,y"] { assert_eq!(parse_event(l), None, "{l}"); }
     }
     #[test] fn normalize() { assert_eq!(normalize_addr("0x562de365a590"), "562de365a590"); assert_eq!(normalize_addr("562d"), "562d"); }
+    #[test] fn client_events() {
+        for l in ["openwindow>>abc,3,kitty,kitty", "closewindow>>abc", "movewindowv2>>abc,2,2",
+                  "windowtitlev2>>abc,t", "changefloatingmode>>abc,1"] {
+            assert_eq!(parse_client_event(l), Some(ClientEvent::Refetch), "{l}");
+        }
+        assert_eq!(parse_client_event("activewindowv2>>0x5654"), Some(ClientEvent::Focused(Some("5654".into()))));
+        assert_eq!(parse_client_event("activewindowv2>>"), Some(ClientEvent::Focused(None)));
+        assert_eq!(parse_client_event("workspacev2>>1,1"), None);
+    }
+    #[test] fn connect_triggers_refetch() {
+        assert_eq!(line_event(None), Some(ClientEvent::Refetch));
+        assert_eq!(line_event(Some("closewindow>>abc")), Some(ClientEvent::Refetch));
+        assert_eq!(line_event(Some("workspacev2>>1,1")), None);
+    }
 }
