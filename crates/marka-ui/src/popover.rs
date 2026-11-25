@@ -12,7 +12,9 @@ pub fn popover(
     on_dismiss: impl Fn(&mut Window, &mut App) + 'static,
 ) -> impl IntoElement {
     // A zero-size box at the parent's bottom-right: `anchored` with no position uses its own
-    // layout origin, so the card's top-right corner lands exactly there.
+    // layout origin, so the card's top-right corner lands exactly there. That box is also the
+    // containing block, so the card is measured with 0 available width; nowrap keeps it at
+    // content width instead of min-content.
     div().absolute().top_full().right_0().child(deferred(
         anchored()
             .anchor(Anchor::TopRight)
@@ -21,6 +23,7 @@ pub fn popover(
                 div()
                     .id(id.into())
                     .occlude()
+                    .whitespace_nowrap()
                     .flex()
                     .flex_col()
                     .gap(px(t.shape.gap))

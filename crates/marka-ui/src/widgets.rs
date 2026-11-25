@@ -39,26 +39,21 @@ pub fn icon_button_state(
     active: bool,
     disabled: bool,
 ) -> Stateful<Div> {
-    let (bg, fg) = if active {
-        (t.palette.primary, t.palette.primary_foreground)
+    let fg = if active {
+        t.palette.primary_foreground
     } else {
-        (t.palette.surface, t.palette.foreground)
+        t.palette.foreground
     };
     pill(t)
         .id(id)
         // Popover children position against this button.
         .relative()
         .justify_center()
-        .bg(bg)
-        .map(|s| {
-            if disabled {
-                s.opacity(0.5)
-            } else if active {
-                s.cursor_pointer()
-            } else {
-                s.cursor_pointer()
-                    .hover(|s| s.bg(t.palette.foreground.opacity(0.12)))
-            }
+        .when(active, |s| s.bg(t.palette.primary))
+        .when(disabled, |s| s.opacity(0.5))
+        .when(!disabled, |s| s.cursor_pointer())
+        .when(!disabled && !active, |s| {
+            s.hover(|s| s.bg(t.palette.foreground.opacity(0.12)))
         })
         .child(icon(icon_path, fg))
 }
