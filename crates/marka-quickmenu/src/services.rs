@@ -1,14 +1,16 @@
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
+use std::time::Instant;
 
-use gpui::{App, AppContext as _, Entity, Global, WindowHandle};
+use gpui::{App, AppContext as _, Entity, Global, Task, WindowHandle};
 use marka_gamma::{Gamma, Status};
 use marka_settings::{Mode, NIGHT_TEMP_MAX, NIGHT_TEMP_MIN, NIGHT_TEMP_STEP, Settings};
 use marka_system::backlight::SYS_ROOT;
-use marka_system::{Backlight, Coalescer, Logind, PowerProfiles, Profile};
+use marka_system::{Backlight, Coalescer, Inhibitor, Logind, PowerProfiles, Profile};
 use marka_ui::slider::snap;
 use marka_ui::theme::{self, ThemeDef};
 
+use crate::caffeine::Preset;
 use crate::layout::Visible;
 use crate::live::{self, Live};
 use crate::view::QuickMenu;
@@ -23,6 +25,8 @@ pub(crate) struct Services {
     pub brightness: Arc<Coalescer<u32>>,
     pub profiles: Option<Arc<PowerProfiles>>,
     pub live: Entity<Live>,
+    pub inhibitor: Option<Inhibitor>,
+    pub caffeine_timer: Option<Task<()>>,
 }
 
 impl Global for Services {}
@@ -50,6 +54,8 @@ pub(crate) fn init(cx: &mut App) {
         brightness: Arc::new(Coalescer::new()),
         profiles: None,
         live: live.clone(),
+        inhibitor: None,
+        caffeine_timer: None,
     });
     live::watch_gamma(live.clone(), rx, cx);
     live::watch_battery(live.clone(), cx);
@@ -132,6 +138,70 @@ pub(crate) fn set_brightness(f: f32, cx: &mut App) {
         }
     })
     .detach();
+}
+
+// Entry points; the UI consumes them in a later task.
+#[allow(dead_code)]
+pub(crate) fn caffeine_available(cx: &App) -> bool {
+    cx.global::<Services>().logind.is_some()
+}
+
+/// Restarting while active takes the new lock first, then drops the old lock and timer.
+#[allow(dead_code)]
+pub(crate) fn caffeine_start(cx: &mut App, preset: Preset) {
+    let s = cx.global::<Services>();
+    let Some(logind) = s.logind.clone() else {
+        return;
+    };
+    let live = s.live.clone();
+    let epoch = live.update(cx, |l, _| l.caffeine.request());
+    cx.spawn(async move |cx| {
+        let inhibitor = match logind.inhibit_idle("Marka", "Caffeine").await {
+            Ok(i) => i,
+            Err(e) => return log::warn!("caffeine: {e}"),
+        };
+        cx.update(|cx| {
+            let activated = live.update(cx, |l, cx| {
+                let activated = l.caffeine.activate(epoch, Instant::now(), preset);
+                if activated {
+                    cx.notify();
+                }
+                activated
+            });
+            if !activated {
+                return;
+            }
+            let timer = preset
+                .duration()
+                .map(|_| live::caffeine_timer(live.clone(), cx));
+            let s = cx.global_mut::<Services>();
+            s.inhibitor = Some(inhibitor);
+            s.caffeine_timer = timer;
+        });
+    })
+    .detach();
+}
+
+#[allow(dead_code)]
+pub(crate) fn caffeine_stop(cx: &mut App) {
+    let s = cx.global_mut::<Services>();
+    s.inhibitor = None;
+    s.caffeine_timer = None;
+    let live = s.live.clone();
+    live.update(cx, |l, cx| {
+        l.caffeine.stop();
+        cx.notify();
+    });
+}
+
+#[allow(dead_code)]
+pub(crate) fn caffeine_toggle(cx: &mut App) {
+    let active = cx.global::<Services>().live.read(cx).caffeine.is_active();
+    if active {
+        caffeine_stop(cx);
+    } else {
+        caffeine_start(cx, Preset::Indefinite);
+    }
 }
 
 pub(crate) fn read_brightness(cx: &App) -> Option<f32> {

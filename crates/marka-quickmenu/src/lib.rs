@@ -1,4 +1,4 @@
-// Wired into services/live in the next task.
+// Preset list and label are consumed by the UI in a later task.
 #[allow(dead_code)]
 mod caffeine;
 mod layout;

@@ -1,18 +1,23 @@
 use std::sync::Arc;
+use std::time::{Duration, Instant};
 
-use gpui::{App, AsyncApp, Entity};
+use gpui::{App, AsyncApp, Entity, Task};
 use marka_gamma::Status;
 use marka_system::{Battery, BatteryInfo, Logind, PowerProfiles, ProfilesInfo};
 use smol::channel::Receiver;
 use smol::stream::{Stream, StreamExt};
 
+use crate::caffeine::CaffeineState;
 use crate::services::Services;
+
+const CAFFEINE_TICK: Duration = Duration::from_secs(60);
 
 /// Hardware state that arrives in the background. The open menu observes it.
 pub(crate) struct Live {
     pub battery: Option<BatteryInfo>,
     pub profiles: Option<ProfilesInfo>,
     pub gamma: Status,
+    pub caffeine: CaffeineState,
 }
 
 impl Live {
@@ -21,6 +26,7 @@ impl Live {
             battery: None,
             profiles: None,
             gamma,
+            caffeine: CaffeineState::default(),
         }
     }
 }
@@ -105,6 +111,44 @@ pub(crate) fn watch_profiles(live: Entity<Live>, cx: &mut App) {
     .detach();
 }
 
+fn caffeine_wake_delay(until: Instant, now: Instant) -> Duration {
+    until.saturating_duration_since(now).min(CAFFEINE_TICK)
+}
+
+/// Acts through `Live` and the `Services` global so it keeps working with the menu closed.
+/// Dropping the returned task cancels it.
+pub(crate) fn caffeine_timer(live: Entity<Live>, cx: &mut App) -> Task<()> {
+    cx.spawn(async move |cx| {
+        loop {
+            let Some(until) = live.read_with(cx, |l, _| l.caffeine.until()) else {
+                return;
+            };
+            cx.background_executor()
+                .timer(caffeine_wake_delay(until, Instant::now()))
+                .await;
+            let expired = cx.update(|cx| {
+                let expired = live.update(cx, |l, cx| {
+                    let expired = l.caffeine.expire_if_due(Instant::now());
+                    cx.notify();
+                    expired
+                });
+                if expired {
+                    let s = cx.global_mut::<Services>();
+                    s.inhibitor = None;
+                    // Detached rather than dropped: this is the running task.
+                    if let Some(t) = s.caffeine_timer.take() {
+                        t.detach();
+                    }
+                }
+                expired
+            });
+            if expired {
+                return;
+            }
+        }
+    })
+}
+
 pub(crate) fn connect_logind(live: Entity<Live>, cx: &mut App) {
     cx.spawn(async move |cx| {
         let logind = match Logind::connect().await {
@@ -118,4 +162,18 @@ pub(crate) fn connect_logind(live: Entity<Live>, cx: &mut App) {
         });
     })
     .detach();
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn wake_delay_caps_and_saturates() {
+        let now = Instant::now();
+        let secs = Duration::from_secs;
+        assert_eq!(caffeine_wake_delay(now + secs(3600), now), secs(60));
+        assert_eq!(caffeine_wake_delay(now + secs(20), now), secs(20));
+        assert_eq!(caffeine_wake_delay(now, now + secs(5)), Duration::ZERO);
+    }
 }
