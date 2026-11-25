@@ -1,6 +1,6 @@
 use gpui::{
-    App, ClickEvent, Div, ElementId, Hsla, IntoElement, SharedString, Svg, Window, div, prelude::*,
-    px, svg,
+    App, ClickEvent, Div, ElementId, Hsla, IntoElement, SharedString, Stateful, Svg, Window, div,
+    prelude::*, px, svg,
 };
 
 use crate::theme::{self, Theme};
@@ -32,19 +32,44 @@ pub fn stub_button(t: &Theme, id: &'static str, icon_path: &'static str) -> impl
         .child(icon(icon_path, t.palette.foreground))
 }
 
+pub fn icon_button_state(
+    t: &Theme,
+    id: &'static str,
+    icon_path: &'static str,
+    active: bool,
+    disabled: bool,
+) -> Stateful<Div> {
+    let (bg, fg) = if active {
+        (t.palette.primary, t.palette.primary_foreground)
+    } else {
+        (t.palette.surface, t.palette.foreground)
+    };
+    pill(t)
+        .id(id)
+        // Popover children position against this button.
+        .relative()
+        .justify_center()
+        .bg(bg)
+        .map(|s| {
+            if disabled {
+                s.opacity(0.5)
+            } else if active {
+                s.cursor_pointer()
+            } else {
+                s.cursor_pointer()
+                    .hover(|s| s.bg(t.palette.foreground.opacity(0.12)))
+            }
+        })
+        .child(icon(icon_path, fg))
+}
+
 pub fn icon_button(
     t: &Theme,
     id: &'static str,
     icon_path: &'static str,
     on_click: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
 ) -> impl IntoElement {
-    pill(t)
-        .id(id)
-        .justify_center()
-        .cursor_pointer()
-        .hover(|s| s.bg(t.palette.foreground.opacity(0.12)))
-        .on_click(on_click)
-        .child(icon(icon_path, t.palette.foreground))
+    icon_button_state(t, id, icon_path, false, false).on_click(on_click)
 }
 
 pub fn big_icon_button(
