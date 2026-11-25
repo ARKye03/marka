@@ -7,7 +7,7 @@ use marka_settings::{Mode, NIGHT_TEMP_MAX, NIGHT_TEMP_MIN, NIGHT_TEMP_STEP, Sett
 use marka_system::backlight::SYS_ROOT;
 use marka_system::{Backlight, Coalescer, Logind, PowerProfiles, Profile};
 use marka_ui::slider::snap;
-use marka_ui::theme::{self, ThemeDef, discover, find_in};
+use marka_ui::theme::{self, ThemeDef};
 
 use crate::layout::Visible;
 use crate::live::{self, Live};
@@ -96,8 +96,7 @@ pub(crate) fn select_mode(cx: &mut App, mode: Mode) {
     let s = cx.global_mut::<Services>();
     s.settings.mode = mode;
     save(s);
-    let def = find_in(&discover(), &s.settings.theme);
-    theme::apply(cx, &def, mode);
+    theme::set_mode(cx, mode);
 }
 
 pub(crate) fn save_settings(cx: &mut App) {

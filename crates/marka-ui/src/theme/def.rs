@@ -182,12 +182,18 @@ fn resolve(id: &str, file: ThemeFile, base: Option<&ThemeDef>) -> ThemeDef {
 
     ThemeDef {
         id: id.to_string().into(),
-        name: file.name.unwrap_or_else(|| id.to_string()).into(),
-        font: file.font.map(Into::into),
+        name: non_blank(file.name)
+            .unwrap_or_else(|| id.to_string())
+            .into(),
+        font: non_blank(file.font).map(Into::into),
         shape: shape(file.shape.unwrap_or_default(), base.map(|b| b.shape)),
         light,
         dark,
     }
+}
+
+fn non_blank(s: Option<String>) -> Option<String> {
+    s.filter(|s| !s.trim().is_empty())
 }
 
 fn shape(f: ShapeFile, base: Option<Shape>) -> Shape {
@@ -402,6 +408,18 @@ mod tests {
     fn font_parsed() {
         let t = parse("x", "font = \"DM Sans\"").unwrap();
         assert_eq!(t.font.as_deref(), Some("DM Sans"));
+    }
+
+    #[test]
+    fn blank_name_falls_back_to_id() {
+        assert_eq!(parse("x", "name = \"\"").unwrap().name, "x");
+        assert_eq!(parse("x", "name = \"  \"").unwrap().name, "x");
+    }
+
+    #[test]
+    fn blank_font_is_unset() {
+        assert_eq!(parse("x", "font = \"\"").unwrap().font, None);
+        assert_eq!(parse("x", "font = \" \\t\"").unwrap().font, None);
     }
 
     #[test]

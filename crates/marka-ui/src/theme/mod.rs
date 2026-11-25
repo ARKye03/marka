@@ -32,6 +32,8 @@ pub struct Theme {
     pub palette: Palette,
     pub shape: Shape,
     pub font: Option<SharedString>,
+    light: Palette,
+    dark: Palette,
 }
 
 impl Global for Theme {}
@@ -44,6 +46,19 @@ impl Theme {
             palette: def.palette(mode),
             shape: def.shape,
             font: def.font.clone(),
+            light: def.light,
+            dark: def.dark,
+        }
+    }
+
+    pub fn with_mode(&self, mode: Mode) -> Self {
+        Self {
+            mode,
+            palette: match mode {
+                Mode::Light => self.light,
+                Mode::Dark => self.dark,
+            },
+            ..self.clone()
         }
     }
 }
@@ -63,6 +78,13 @@ pub fn apply(cx: &mut App, def: &ThemeDef, mode: Mode) {
     cx.refresh_windows();
 }
 
+/// Switches the active theme's mode without re-reading it from disk.
+pub fn set_mode(cx: &mut App, mode: Mode) {
+    let theme = cx.theme().with_mode(mode);
+    cx.set_global(theme);
+    cx.refresh_windows();
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -73,5 +95,16 @@ mod tests {
         let t = Theme::new(def, Mode::Light);
         assert_eq!(t.palette, def.light);
         assert_eq!(t.id, "mocha");
+    }
+
+    #[test]
+    fn with_mode_switches_palette_and_keeps_rest() {
+        let def = builtin();
+        let t = Theme::new(def, Mode::Light).with_mode(Mode::Dark);
+        assert_eq!(t.mode, Mode::Dark);
+        assert_eq!(t.palette, def.dark);
+        assert_eq!(t.id, "mocha");
+        assert_eq!(t.shape, def.shape);
+        assert_eq!(t.with_mode(Mode::Light), Theme::new(def, Mode::Light));
     }
 }
