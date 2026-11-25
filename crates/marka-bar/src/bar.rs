@@ -8,7 +8,7 @@ use gpui::{
 };
 use marka_ui::{
     theme::{self, BAR_HEIGHT, GAP, PILL_PAD},
-    widgets::{pill, stub_button},
+    widgets::{icon_button, pill, stub_button},
 };
 
 use crate::{clock::Clock, store::HyprStore, workspaces::Workspaces};
@@ -60,7 +60,10 @@ impl Render for Bar {
                     .items_center()
                     .justify_start()
                     .gap(px(GAP))
-                    .child(stub_button("apps", "icons/apps.svg"))
+                    .child(icon_button("apps", "icons/apps.svg", |_, _, cx| {
+                        // Deferred: the runner opens/closes a window, which shouldn't happen mid-dispatch of the bar's click.
+                        cx.defer(marka_runner::toggle)
+                    }))
                     .children(title.map(|t| {
                         pill().px_2().child(
                             div()

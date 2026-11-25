@@ -10,3 +10,4 @@ smol.workspace = true
 log.workspace = true
 marka-ui = { path = "../marka-ui" }
 marka-hyprland = { path = "../marka-hyprland" }
+marka-runner = { path = "../marka-runner" }

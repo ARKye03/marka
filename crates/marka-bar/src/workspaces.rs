@@ -1,8 +1,8 @@
 use std::time::Duration;
 
 use gpui::{
-    Animation, AnimationExt, App, Context, Entity, IntoElement, MouseButton, Render, ScrollDelta,
-    Window, div, ease_out_quint, prelude::*, px,
+    Animation, AnimationExt, App, Context, Entity, ExternalPaths, IntoElement, MouseButton, Render,
+    ScrollDelta, Window, div, ease_out_quint, prelude::*, px,
 };
 use marka_hyprland::{WORKSPACE_COUNT, dsp};
 use marka_ui::{
@@ -14,6 +14,16 @@ use crate::store::HyprStore;
 
 pub fn underline_x(index: usize) -> f32 {
     index as f32 * (WS_ITEM_W + WS_ITEM_GAP) - 5.0
+}
+
+/// Workspace index under `x`, measured from the row's left edge; gaps map to `None`.
+pub fn index_at(x: f32) -> Option<usize> {
+    if x < 0.0 {
+        return None;
+    }
+    let stride = WS_ITEM_W + WS_ITEM_GAP;
+    let i = (x / stride) as usize;
+    (i < WORKSPACE_COUNT && x - i as f32 * stride < WS_ITEM_W).then_some(i)
 }
 
 const UNDERLINE_W: f32 = WS_ITEM_W + 10.0;
@@ -40,12 +50,15 @@ pub struct Workspaces {
     from_x: f32,
     to_x: f32,
     generation: usize,
+    /// Workspace already asked to focus during the current file drag; cleared when focus changes.
+    drag_sent: Option<usize>,
 }
 
 impl Workspaces {
     pub fn new(store: Entity<HyprStore>, cx: &mut Context<Self>) -> Self {
         cx.observe(&store, |this, store, cx| {
             this.retarget(store.read(cx).state.focused_index());
+            this.drag_sent = None;
             cx.notify();
         })
         .detach();
@@ -57,6 +70,7 @@ impl Workspaces {
             from_x: x,
             to_x: x,
             generation: 0,
+            drag_sent: None,
         }
     }
 
@@ -116,10 +130,31 @@ impl Render for Workspaces {
         });
 
         let store = self.store.clone();
+        let drag_store = self.store.clone();
         let row = div()
             .flex()
             .gap(px(WS_ITEM_GAP))
             .children(items)
+            // Like Morghulis: hovering a dragged file over a workspace switches to it, so the
+            // file can be dropped into a window there.
+            .on_drag_move::<ExternalPaths>(cx.listener(
+                move |this, ev: &gpui::DragMoveEvent<ExternalPaths>, _, cx| {
+                    let pos = ev.event.position;
+                    let idx = ev
+                        .bounds
+                        .contains(&pos)
+                        .then(|| index_at(f32::from(pos.x - ev.bounds.origin.x)))
+                        .flatten();
+                    let Some(i) = idx else {
+                        return;
+                    };
+                    if this.focused == Some(i) || this.drag_sent == Some(i) {
+                        return;
+                    }
+                    this.drag_sent = Some(i);
+                    send(&drag_store, dsp::focus_workspace(i as i32 + 1), cx);
+                },
+            ))
             .on_scroll(move |ev, _, cx| {
                 if let Some(up) = scroll_up(&ev.delta) {
                     send(&store, dsp::focus_relative(up), cx);
@@ -154,5 +189,16 @@ mod tests {
     fn underline_positions() {
         assert_eq!(underline_x(0), -5.0);
         assert_eq!(underline_x(3), 3.0 * 37.0 - 5.0);
+    }
+
+    #[test]
+    fn index_at_maps_items_and_gaps() {
+        assert_eq!(index_at(-1.0), None);
+        assert_eq!(index_at(0.0), Some(0));
+        assert_eq!(index_at(31.9), Some(0));
+        assert_eq!(index_at(33.0), None); // gap
+        assert_eq!(index_at(37.0), Some(1));
+        assert_eq!(index_at(8.0 * 37.0 + 10.0), Some(8));
+        assert_eq!(index_at(9.0 * 37.0), None);
     }
 }

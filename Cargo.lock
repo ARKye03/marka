@@ -2877,6 +2877,7 @@ dependencies = [
  "gpui",
  "log",
  "marka-hyprland",
+ "marka-runner",
  "marka-ui",
  "smol",
 ]

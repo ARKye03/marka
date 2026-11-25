@@ -1,4 +1,4 @@
-use gpui::{Div, Hsla, IntoElement, Svg, div, prelude::*, px, svg};
+use gpui::{App, ClickEvent, Div, Hsla, IntoElement, Svg, Window, div, prelude::*, px, svg};
 
 use crate::theme;
 
@@ -26,5 +26,19 @@ pub fn stub_button(id: &'static str, icon_path: &'static str) -> impl IntoElemen
         .id(id)
         .justify_center()
         .hover(|s| s.bg(theme::fg().opacity(0.12)))
+        .child(icon(icon_path, theme::fg()))
+}
+
+pub fn icon_button(
+    id: &'static str,
+    icon_path: &'static str,
+    on_click: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
+) -> impl IntoElement {
+    pill()
+        .id(id)
+        .justify_center()
+        .cursor_pointer()
+        .hover(|s| s.bg(theme::fg().opacity(0.12)))
+        .on_click(on_click)
         .child(icon(icon_path, theme::fg()))
 }
