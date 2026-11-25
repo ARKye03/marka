@@ -12,6 +12,7 @@ name = "marka-clip"
 [dependencies]
 turso = "=0.9.0-pre.6"
 log.workspace = true
+sha2 = "0.10"
 
 [dev-dependencies]
 smol.workspace = true
