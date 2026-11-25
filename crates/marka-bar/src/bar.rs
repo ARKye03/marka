@@ -7,7 +7,7 @@ use gpui::{
     px,
 };
 use marka_ui::{
-    theme::{self, BAR_HEIGHT, GAP, PILL_PAD},
+    theme::{ActiveTheme, BAR_HEIGHT},
     widgets::{icon_button, pill, stub_button},
 };
 
@@ -37,6 +37,7 @@ impl Bar {
 
 impl Render for Bar {
     fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let t = cx.theme().clone();
         let title = self
             .store
             .read(cx)
@@ -49,9 +50,9 @@ impl Render for Bar {
             .size_full()
             .flex()
             .items_center()
-            .px(px(PILL_PAD))
-            .bg(theme::bg())
-            .text_color(theme::fg())
+            .px(px(t.shape.padding))
+            .bg(t.palette.background)
+            .text_color(t.palette.foreground)
             .text_sm()
             .child(
                 div()
@@ -59,19 +60,19 @@ impl Render for Bar {
                     .flex()
                     .items_center()
                     .justify_start()
-                    .gap(px(GAP))
-                    .child(icon_button("apps", "icons/apps.svg", |_, _, cx| {
+                    .gap(px(t.shape.gap))
+                    .child(icon_button(&t, "apps", "icons/apps.svg", |_, _, cx| {
                         // Deferred: the runner opens/closes a window, which shouldn't happen mid-dispatch of the bar's click.
                         cx.defer(marka_runner::toggle)
                     }))
-                    .children(title.map(|t| {
-                        pill().px_2().child(
+                    .children(title.map(|title| {
+                        pill(&t).px_2().child(
                             div()
                                 .max_w(px(TITLE_MAX_W))
                                 .overflow_hidden()
                                 .whitespace_nowrap()
                                 .text_ellipsis()
-                                .child(t),
+                                .child(title),
                         )
                     })),
             )
@@ -81,7 +82,7 @@ impl Render for Bar {
                     .flex()
                     .items_center()
                     .justify_center()
-                    .child(pill().child(self.workspaces.clone())),
+                    .child(pill(&t).child(self.workspaces.clone())),
             )
             .child(
                 div()
@@ -89,11 +90,11 @@ impl Render for Bar {
                     .flex()
                     .items_center()
                     .justify_end()
-                    .gap(px(GAP))
-                    .child(stub_button("tray", "icons/tray.svg"))
-                    .child(stub_button("volume", "icons/volume.svg"))
+                    .gap(px(t.shape.gap))
+                    .child(stub_button(&t, "tray", "icons/tray.svg"))
+                    .child(stub_button(&t, "volume", "icons/volume.svg"))
                     .child(self.clock.clone())
-                    .child(icon_button("power", "icons/power.svg", |_, _, cx| {
+                    .child(icon_button(&t, "power", "icons/power.svg", |_, _, cx| {
                         cx.defer(marka_quickmenu::toggle)
                     })),
             )

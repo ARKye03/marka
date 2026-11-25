@@ -2,9 +2,10 @@ use std::rc::Rc;
 
 use gpui::{App, ElementId, IntoElement, SharedString, Window, div, prelude::*, px};
 
-use crate::{theme, widgets::icon};
+use crate::{theme::Theme, widgets::icon};
 
 pub fn segmented<T: Copy + PartialEq + 'static>(
+    t: &Theme,
     id: impl Into<ElementId>,
     items: Vec<(T, &'static str, SharedString)>,
     selected: Option<T>,
@@ -14,13 +15,13 @@ pub fn segmented<T: Copy + PartialEq + 'static>(
     div()
         .id(id.into())
         .flex()
-        .gap(px(theme::PILL_PAD))
-        .p(px(theme::PILL_PAD))
-        .rounded(px(theme::PILL_RADIUS))
-        .border_1()
-        .border_color(theme::border())
-        .bg(theme::pill_bg())
-        .text_color(theme::fg())
+        .gap(px(t.shape.padding))
+        .p(px(t.shape.padding))
+        .rounded(px(t.shape.radius))
+        .border(px(t.shape.border_width))
+        .border_color(t.palette.border)
+        .bg(t.palette.surface)
+        .text_color(t.palette.foreground)
         .children(
             items
                 .into_iter()
@@ -28,6 +29,11 @@ pub fn segmented<T: Copy + PartialEq + 'static>(
                 .map(|(i, (value, path, label))| {
                     let on_select = on_select.clone();
                     let is_selected = selected == Some(value);
+                    let content = if is_selected {
+                        t.palette.primary_foreground
+                    } else {
+                        t.palette.foreground
+                    };
                     div()
                         .id(i)
                         .flex_1()
@@ -35,19 +41,20 @@ pub fn segmented<T: Copy + PartialEq + 'static>(
                         .flex()
                         .items_center()
                         .justify_center()
-                        .gap(px(theme::PILL_PAD))
-                        .py(px(theme::PILL_PAD))
-                        .rounded(px(theme::PILL_RADIUS - theme::PILL_PAD))
+                        .gap(px(t.shape.padding))
+                        .py(px(t.shape.padding))
+                        .rounded(px(t.shape.inner_radius()))
                         .cursor_pointer()
                         .map(|s| {
                             if is_selected {
-                                s.bg(theme::accent())
+                                s.bg(t.palette.primary)
                             } else {
-                                s.hover(|s| s.bg(theme::fg().opacity(0.12)))
+                                s.hover(|s| s.bg(t.palette.foreground.opacity(0.12)))
                             }
                         })
                         .on_click(move |_, window, cx| on_select(value, window, cx))
-                        .child(icon(path, theme::fg()))
+                        .text_color(content)
+                        .child(icon(path, content))
                         .child(div().text_sm().truncate().child(label))
                 }),
         )

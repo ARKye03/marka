@@ -8,7 +8,7 @@ use marka_system::{ChargeState, battery_line};
 use marka_ui::{
     segmented::segmented,
     session::{confirm_accepts, row_actions},
-    theme,
+    theme::{self, ActiveTheme},
     tile::{Tile, tile},
     widgets::{icon, icon_button},
 };
@@ -52,12 +52,14 @@ pub(crate) fn sub_page(page: Page, cx: &mut Context<QuickMenu>) -> Vec<AnyElemen
 }
 
 pub(crate) fn page_header(page: Page, cx: &mut Context<QuickMenu>) -> Div {
+    let t = cx.theme().clone();
     div()
         .h(px(HEADER_H))
         .flex()
         .items_center()
         .gap(px(theme::GAP))
         .child(icon_button(
+            &t,
             "back",
             "icons/chevron-left.svg",
             cx.listener(|this, _, _, cx| this.set_page(Page::Main, cx)),
@@ -66,16 +68,18 @@ pub(crate) fn page_header(page: Page, cx: &mut Context<QuickMenu>) -> Div {
 }
 
 fn header(cx: &mut Context<QuickMenu>) -> impl IntoElement {
+    let t = cx.theme().clone();
     div()
         .h(px(HEADER_H))
         .flex()
         .items_center()
         .justify_end()
         .gap(px(theme::GAP))
-        .child(icon_button("theme", "icons/sun.svg", |_, _, _| {
+        .child(icon_button(&t, "theme", "icons/sun.svg", |_, _, _| {
             log::debug!("stub: theme")
         }))
         .child(icon_button(
+            &t,
             "settings",
             "icons/settings.svg",
             cx.listener(|this, _, _, cx| this.set_page(Page::Settings, cx)),
@@ -186,6 +190,7 @@ fn hardware(menu: &QuickMenu, cx: &mut Context<QuickMenu>) -> Option<impl IntoEl
     if !(v.brightness || v.battery || v.profiles) {
         return None;
     }
+    let t = cx.theme().clone();
     let live = cx.global::<Services>().live.read(cx);
     let battery = live.battery.clone().filter(|_| v.battery);
     let profiles = live.profiles.clone().filter(|_| v.profiles);
@@ -220,6 +225,7 @@ fn hardware(menu: &QuickMenu, cx: &mut Context<QuickMenu>) -> Option<impl IntoEl
                 .map(|&pr| (pr, pr.icon(), SharedString::from(pr.label())))
                 .collect();
             let row = div().h(px(PROFILES_H)).flex().flex_col().child(segmented(
+                &t,
                 "profiles",
                 items,
                 p.active,
@@ -250,11 +256,13 @@ fn hardware(menu: &QuickMenu, cx: &mut Context<QuickMenu>) -> Option<impl IntoEl
 }
 
 fn session(menu: &QuickMenu, cx: &mut Context<QuickMenu>) -> impl IntoElement {
+    let t = cx.theme().clone();
     let right: Vec<AnyElement> = match menu.confirming {
         None => row_actions()
             .into_iter()
             .map(|a| {
                 icon_button(
+                    &t,
                     a.key(),
                     a.icon(),
                     cx.listener(move |this, _, window, cx| this.session_click(a, window, cx)),
@@ -265,12 +273,14 @@ fn session(menu: &QuickMenu, cx: &mut Context<QuickMenu>) -> impl IntoElement {
         Some(a) => vec![
             div().text_sm().child(a.confirm_prompt()).into_any_element(),
             icon_button(
+                &t,
                 "cancel",
                 "icons/close.svg",
                 cx.listener(|this, _, _, cx| this.cancel_confirm(cx)),
             )
             .into_any_element(),
             icon_button(
+                &t,
                 "confirm",
                 "icons/check.svg",
                 cx.listener(move |this, e: &ClickEvent, window, cx| {

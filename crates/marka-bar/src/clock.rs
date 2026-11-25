@@ -2,7 +2,7 @@ use std::{sync::Arc, time::Duration};
 
 use chrono::{DateTime, Local, Timelike};
 use gpui::{Context, FontFeatures, IntoElement, Render, SharedString, Task, Window, prelude::*};
-use marka_ui::{theme, widgets::pill};
+use marka_ui::{theme::ActiveTheme, widgets::pill};
 
 pub const CLOCK_FORMAT: &str = "%H:%M %b %d";
 
@@ -45,11 +45,12 @@ impl Clock {
 }
 
 impl Render for Clock {
-    fn render(&mut self, _window: &mut Window, _cx: &mut Context<Self>) -> impl IntoElement {
-        pill()
+    fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let t = cx.theme();
+        pill(t)
             .px_2()
             .font_features(FontFeatures(Arc::new(vec![("tnum".into(), 1)])))
-            .text_color(theme::fg())
+            .text_color(t.palette.foreground)
             .child(self.text.clone())
     }
 }

@@ -16,7 +16,10 @@ use gpui::{
 use image::{Frame, RgbaImage};
 use marka_apps::{LaunchCounts, Launcher, Ranker, icons};
 use marka_search::{ResultIcon, SearchResult};
-use marka_ui::{theme, widgets::pill};
+use marka_ui::{
+    theme::{self, ActiveTheme},
+    widgets::pill,
+};
 
 use crate::input::{Changed, TextInput};
 use crate::model::{ENTRY_H, HEADER_H, LIST_PAD, MAX_FILES, ROW_H, Row, RunnerModel, Section};
@@ -381,7 +384,8 @@ impl Render for Runner {
             }
         }
 
-        pill()
+        let t = cx.theme().clone();
+        pill(&t)
             .key_context(CONTEXT)
             .on_action(cx.listener(Self::select_prev))
             .on_action(cx.listener(Self::select_next))

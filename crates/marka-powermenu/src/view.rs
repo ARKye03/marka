@@ -12,7 +12,7 @@ use gpui::{
 use marka_system::{format_uptime, uptime, uptime::PROC_UPTIME};
 use marka_ui::{
     session::{confirm_accepts, menu_actions},
-    theme,
+    theme::{self, ActiveTheme, Theme},
     widgets::{big_icon_button, pill},
 };
 
@@ -159,7 +159,7 @@ impl PowerMenu {
         }
     }
 
-    fn buttons(&self, cx: &mut Context<Self>) -> Vec<AnyElement> {
+    fn buttons(&self, t: &Theme, cx: &mut Context<Self>) -> Vec<AnyElement> {
         let hl = self.state.highlight;
         match self.state.confirming {
             Some(action) => MenuState::confirm_buttons()
@@ -171,6 +171,7 @@ impl PowerMenu {
                         ConfirmChoice::Confirm => ("confirm", "icons/check.svg", action.label()),
                     };
                     big_icon_button(
+                        t,
                         id,
                         icon,
                         label.into(),
@@ -194,6 +195,7 @@ impl PowerMenu {
                 .enumerate()
                 .map(|(i, &a)| {
                     big_icon_button(
+                        t,
                         ("action", i),
                         a.icon(),
                         a.label().into(),
@@ -212,11 +214,12 @@ impl PowerMenu {
 
 impl Render for PowerMenu {
     fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let t = cx.theme().clone();
         let (title, color): (SharedString, _) = match self.state.confirming {
             Some(a) => (a.confirm_prompt().into(), theme::fg()),
             None => (self.uptime.clone(), theme::empty()),
         };
-        pill()
+        pill(&t)
             .track_focus(&self.focus)
             .key_context(CONTEXT)
             .on_action(cx.listener(|this, _: &Prev, w, cx| this.key(Key::Left, w, cx)))
@@ -240,7 +243,12 @@ impl Render for PowerMenu {
                     .text_color(color)
                     .child(title),
             )
-            .child(div().flex().gap(px(BUTTON_GAP)).children(self.buttons(cx)))
+            .child(
+                div()
+                    .flex()
+                    .gap(px(BUTTON_GAP))
+                    .children(self.buttons(&t, cx)),
+            )
     }
 }
 

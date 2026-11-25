@@ -2,7 +2,7 @@ use gpui::{
     App, ClickEvent, ElementId, IntoElement, RenderOnce, SharedString, Window, div, prelude::*, px,
 };
 
-use crate::{theme, widgets::icon};
+use crate::{theme::ActiveTheme, widgets::icon};
 
 pub const HEIGHT: f32 = 56.;
 
@@ -63,8 +63,14 @@ impl Tile {
 }
 
 impl RenderOnce for Tile {
-    fn render(self, _window: &mut Window, _cx: &mut App) -> impl IntoElement {
+    fn render(self, _window: &mut Window, cx: &mut App) -> impl IntoElement {
+        let t = cx.theme();
         let enabled = !self.disabled;
+        let content = if self.active {
+            t.palette.primary_foreground
+        } else {
+            t.palette.foreground
+        };
         let has_extras = self.on_extras.is_some();
 
         let mut main = div()
@@ -74,9 +80,9 @@ impl RenderOnce for Tile {
             .h_full()
             .flex()
             .items_center()
-            .gap(px(theme::GAP))
+            .gap(px(t.shape.gap))
             .px(px(12.))
-            .child(icon(self.icon, theme::fg()))
+            .child(icon(self.icon, content))
             .child(
                 div()
                     .flex()
@@ -88,7 +94,7 @@ impl RenderOnce for Tile {
         if enabled && let Some(handler) = self.on_toggle {
             main = main
                 .cursor_pointer()
-                .hover(|s| s.bg(theme::fg().opacity(0.12)))
+                .hover(|s| s.bg(t.palette.foreground.opacity(0.12)))
                 .on_click(handler);
         }
 
@@ -98,14 +104,14 @@ impl RenderOnce for Tile {
                 .h_full()
                 .flex()
                 .items_center()
-                .px(px(theme::GAP))
-                .border_l_1()
-                .border_color(theme::border())
-                .child(icon("icons/chevron-right.svg", theme::fg()));
+                .px(px(t.shape.gap))
+                .border_l(px(t.shape.border_width))
+                .border_color(t.palette.border)
+                .child(icon("icons/chevron-right.svg", content));
             if enabled && let Some(handler) = self.on_extras {
                 part = part
                     .cursor_pointer()
-                    .hover(|s| s.bg(theme::fg().opacity(0.12)))
+                    .hover(|s| s.bg(t.palette.foreground.opacity(0.12)))
                     .on_click(handler);
             }
             part
@@ -116,15 +122,15 @@ impl RenderOnce for Tile {
             .h(px(HEIGHT))
             .flex()
             .overflow_hidden()
-            .rounded(px(theme::PILL_RADIUS))
-            .border_1()
-            .border_color(theme::border())
+            .rounded(px(t.shape.radius))
+            .border(px(t.shape.border_width))
+            .border_color(t.palette.border)
             .bg(if self.active {
-                theme::accent()
+                t.palette.primary
             } else {
-                theme::pill_bg()
+                t.palette.surface
             })
-            .text_color(theme::fg())
+            .text_color(content)
             .when(self.disabled, |s| s.opacity(0.5))
             .child(main)
             .children(extras)

@@ -6,7 +6,7 @@ use gpui::{
     relative,
 };
 
-use crate::theme;
+use crate::theme::ActiveTheme;
 
 const TRACK_H: f32 = 6.;
 const THUMB: f32 = 16.;
@@ -124,6 +124,8 @@ impl Slider {
 
 impl Render for Slider {
     fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let t = cx.theme();
+        let (track_bg, fill, thumb) = (t.palette.surface, t.palette.primary, t.palette.foreground);
         let value = self.value;
         let dragging = self.dragging;
         let track = self.track.clone();
@@ -180,14 +182,8 @@ impl Render for Slider {
                     .w_full()
                     .h(px(TRACK_H))
                     .rounded_full()
-                    .bg(theme::pill_bg())
-                    .child(
-                        div()
-                            .h_full()
-                            .w(relative(value))
-                            .rounded_full()
-                            .bg(theme::accent()),
-                    )
+                    .bg(track_bg)
+                    .child(div().h_full().w(relative(value)).rounded_full().bg(fill))
                     .child(
                         div()
                             .absolute()
@@ -196,7 +192,7 @@ impl Render for Slider {
                             .ml(px(-THUMB / 2.))
                             .size(px(THUMB))
                             .rounded_full()
-                            .bg(theme::fg()),
+                            .bg(thumb),
                     )
                     .child(tracker),
             )

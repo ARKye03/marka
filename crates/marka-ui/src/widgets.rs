@@ -3,17 +3,17 @@ use gpui::{
     px, svg,
 };
 
-use crate::theme;
+use crate::theme::{self, Theme};
 
-pub fn pill() -> Div {
+pub fn pill(t: &Theme) -> Div {
     div()
         .flex()
         .items_center()
-        .rounded(px(theme::PILL_RADIUS))
-        .border_1()
-        .border_color(theme::border())
-        .bg(theme::pill_bg())
-        .p(px(theme::PILL_PAD))
+        .rounded(px(t.shape.radius))
+        .border(px(t.shape.border_width))
+        .border_color(t.palette.border)
+        .bg(t.palette.surface)
+        .p(px(t.shape.padding))
 }
 
 pub fn icon(path: &'static str, color: Hsla) -> Svg {
@@ -24,29 +24,31 @@ pub fn icon(path: &'static str, color: Hsla) -> Svg {
         .text_color(color)
 }
 
-pub fn stub_button(id: &'static str, icon_path: &'static str) -> impl IntoElement {
-    pill()
+pub fn stub_button(t: &Theme, id: &'static str, icon_path: &'static str) -> impl IntoElement {
+    pill(t)
         .id(id)
         .justify_center()
-        .hover(|s| s.bg(theme::fg().opacity(0.12)))
-        .child(icon(icon_path, theme::fg()))
+        .hover(|s| s.bg(t.palette.foreground.opacity(0.12)))
+        .child(icon(icon_path, t.palette.foreground))
 }
 
 pub fn icon_button(
+    t: &Theme,
     id: &'static str,
     icon_path: &'static str,
     on_click: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
 ) -> impl IntoElement {
-    pill()
+    pill(t)
         .id(id)
         .justify_center()
         .cursor_pointer()
-        .hover(|s| s.bg(theme::fg().opacity(0.12)))
+        .hover(|s| s.bg(t.palette.foreground.opacity(0.12)))
         .on_click(on_click)
-        .child(icon(icon_path, theme::fg()))
+        .child(icon(icon_path, t.palette.foreground))
 }
 
 pub fn big_icon_button(
+    t: &Theme,
     id: impl Into<ElementId>,
     icon_path: &'static str,
     label: SharedString,
@@ -58,7 +60,7 @@ pub fn big_icon_button(
         .flex()
         .flex_col()
         .items_center()
-        .gap(px(theme::PILL_PAD))
+        .gap(px(t.shape.padding))
         .cursor_pointer()
         .on_click(on_click)
         .child(
@@ -67,19 +69,24 @@ pub fn big_icon_button(
                 .flex()
                 .items_center()
                 .justify_center()
-                .rounded(px(theme::PILL_RADIUS))
-                .border_1()
+                .rounded(px(t.shape.radius))
+                .border(px(t.shape.border_width))
                 .map(|s| {
                     if highlighted {
-                        s.border_color(theme::accent())
-                            .bg(theme::accent().opacity(0.25))
+                        s.border_color(t.palette.primary)
+                            .bg(t.palette.primary.opacity(0.25))
                     } else {
-                        s.border_color(theme::border())
-                            .bg(theme::pill_bg())
-                            .hover(|s| s.bg(theme::fg().opacity(0.12)))
+                        s.border_color(t.palette.border)
+                            .bg(t.palette.surface)
+                            .hover(|s| s.bg(t.palette.foreground.opacity(0.12)))
                     }
                 })
-                .child(icon(icon_path, theme::fg()).size(px(64.))),
+                .child(icon(icon_path, t.palette.foreground).size(px(64.))),
         )
-        .child(div().text_sm().text_color(theme::fg()).child(label))
+        .child(
+            div()
+                .text_sm()
+                .text_color(t.palette.foreground)
+                .child(label),
+        )
 }

@@ -6,7 +6,7 @@ use gpui::{
 };
 use marka_hyprland::{WORKSPACE_COUNT, dsp};
 use marka_ui::{
-    theme::{self, UNDERLINE_H, WORKSPACE_ICONS, WS_ITEM_GAP, WS_ITEM_W},
+    theme::{ActiveTheme, UNDERLINE_H, WORKSPACE_ICONS, WS_ITEM_GAP, WS_ITEM_W},
     widgets::icon,
 };
 
@@ -96,6 +96,7 @@ impl Workspaces {
 
 impl Render for Workspaces {
     fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let palette = cx.theme().palette;
         let state = &self.store.read(cx).state;
         let focused_ws = state.focused_ws;
         let occupied = state.occupied;
@@ -103,11 +104,11 @@ impl Render for Workspaces {
         let items = (0..WORKSPACE_COUNT).map(|i| {
             let n = i as i32 + 1;
             let color = if self.focused == Some(i) {
-                theme::accent()
+                palette.primary
             } else if occupied[i] {
-                theme::occupied()
+                palette.occupied
             } else {
-                theme::empty()
+                palette.muted_foreground
             };
             let (left, middle, right) =
                 (self.store.clone(), self.store.clone(), self.store.clone());
@@ -169,7 +170,7 @@ impl Render for Workspaces {
                 .w(px(UNDERLINE_W))
                 .h(px(UNDERLINE_H))
                 .rounded_full()
-                .bg(theme::accent())
+                .bg(palette.primary)
                 .with_animation(
                     ("underline", self.generation),
                     Animation::new(Duration::from_millis(200)).with_easing(ease_out_quint()),
