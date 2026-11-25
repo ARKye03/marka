@@ -2,8 +2,9 @@ use std::time::Duration;
 
 use gpui::{
     AnyElement, App, AppContext as _, Bounds, ClickEvent, Context, FocusHandle, IntoElement,
-    KeyBinding, KeyDownEvent, Render, SharedString, Size, Subscription, Task, Window, WindowBackgroundAppearance,
-    WindowBounds, WindowHandle, WindowKind, WindowOptions, actions, div,
+    KeyBinding, KeyDownEvent, Render, SharedString, Size, Subscription, Task, Window,
+    WindowBackgroundAppearance, WindowBounds, WindowHandle, WindowKind, WindowOptions, actions,
+    div,
     layer_shell::{Anchor, KeyboardInteractivity, Layer, LayerShellOptions},
     point,
     prelude::*,

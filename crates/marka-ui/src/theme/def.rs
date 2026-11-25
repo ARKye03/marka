@@ -295,7 +295,10 @@ mod tests {
             assert!(f.font.is_none(), "{id}: font");
             let s = f.shape.unwrap_or_else(|| panic!("{id}: shape"));
             assert!(
-                s.radius.is_some() && s.padding.is_some() && s.gap.is_some() && s.border_width.is_some(),
+                s.radius.is_some()
+                    && s.padding.is_some()
+                    && s.gap.is_some()
+                    && s.border_width.is_some(),
                 "{id}: shape fields"
             );
             for (mode, p) in [("light", f.light), ("dark", f.dark)] {
@@ -325,7 +328,12 @@ mod tests {
         assert_eq!(t.font, None);
         assert_eq!(
             t.shape,
-            Shape { radius: 8., padding: 5., gap: 10., border_width: 1. }
+            Shape {
+                radius: 8.,
+                padding: 5.,
+                gap: 10.,
+                border_width: 1.
+            }
         );
         assert_eq!(t.dark.background, hsla(0x2d2521));
         assert_eq!(t.light.surface, hsla(0xebd6cb));
@@ -337,7 +345,10 @@ mod tests {
     #[test]
     fn missing_token_uses_builtin_same_mode() {
         let t = parse("x", "[dark]\nprimary = \"#ff0000\"").unwrap();
-        assert_eq!(t.dark.primary, Hsla::from(Rgba::try_from("#ff0000").unwrap()));
+        assert_eq!(
+            t.dark.primary,
+            Hsla::from(Rgba::try_from("#ff0000").unwrap())
+        );
         assert_eq!(t.dark.primary, red());
         assert_eq!(t.dark.background, builtin().dark.background);
     }
@@ -374,7 +385,10 @@ mod tests {
     #[test]
     fn occupied_explicit_and_default() {
         let t = parse("x", "[dark]\nprimary = \"#ff0000\"\noccupied = \"#00ff00\"").unwrap();
-        assert_eq!(t.dark.occupied, Hsla::from(Rgba::try_from("#00ff00").unwrap()));
+        assert_eq!(
+            t.dark.occupied,
+            Hsla::from(Rgba::try_from("#00ff00").unwrap())
+        );
         let t = parse("x", "[dark]\nprimary = \"#ff0000\"").unwrap();
         assert_eq!(t.dark.occupied, red().opacity(0.5));
     }
@@ -399,7 +413,12 @@ mod tests {
         .unwrap();
         assert_eq!(
             t.shape,
-            Shape { radius: 24., padding: 16., gap: 0., border_width: 4. }
+            Shape {
+                radius: 24.,
+                padding: 16.,
+                gap: 0.,
+                border_width: 4.
+            }
         );
         assert_eq!(t.shape.inner_radius(), 8.);
     }
@@ -419,7 +438,12 @@ mod tests {
 
     #[test]
     fn inner_radius_never_negative() {
-        let s = Shape { radius: 2., padding: 5., gap: 10., border_width: 1. };
+        let s = Shape {
+            radius: 2.,
+            padding: 5.,
+            gap: 10.,
+            border_width: 1.,
+        };
         assert_eq!(s.inner_radius(), 0.);
     }
 
