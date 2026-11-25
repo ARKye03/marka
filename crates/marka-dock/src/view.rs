@@ -5,9 +5,10 @@ use std::time::{Duration, Instant};
 
 use gpui::{
     Animation, AnimationExt, AnyElement, App, AppContext as _, Bounds, ClickEvent, Context, Div,
-    ElementId, Entity, Hsla, IntoElement, MouseButton, MouseUpEvent, Pixels, Render, ScrollEvent,
-    SharedString, Size, Subscription, Task, Window, WindowBackgroundAppearance, WindowBounds,
-    WindowHandle, WindowId, WindowKind, WindowOptions, div, ease_out_quint, img,
+    ElementId, Entity, Hsla, IntoElement, MouseButton, MouseMoveEvent, MouseUpEvent, Pixels,
+    PlatformInput, Render, ScrollEvent, SharedString, Size, Subscription, Task, Window,
+    WindowBackgroundAppearance, WindowBounds, WindowHandle, WindowId, WindowKind, WindowOptions,
+    div, ease_out_quint, img,
     layer_shell::{KeyboardInteractivity, Layer, LayerShellOptions},
     point,
     prelude::*,
@@ -55,6 +56,7 @@ pub(crate) struct Dock {
     /// Hidden fraction of the content: 0 shown, 1 slid off the edge.
     slide: Slide,
     pointer_inside: bool,
+    window_hovered: bool,
     hide_task: Option<Task<()>>,
     menu: Option<WindowHandle<DockMenu>>,
     /// Item bounds in window coordinates from the last prepaint, divider excluded.
@@ -94,6 +96,7 @@ impl Dock {
             reveal: Reveal::default(),
             slide: Slide::at_rest(0., Instant::now()),
             pointer_inside: false,
+            window_hovered: false,
             hide_task: None,
             menu: None,
             item_bounds: Rc::default(),
@@ -404,6 +407,10 @@ impl Dock {
 
 impl Render for Dock {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let hovered = window.is_window_hovered();
+        if std::mem::replace(&mut self.window_hovered, hovered) && !hovered {
+            clear_stale_pointer(window, cx);
+        }
         let t = cx.theme().clone();
         let store = self.store.read(cx);
         if is_empty_dock(&store.items) {
@@ -511,6 +518,24 @@ impl Render for Dock {
             .child(content)
             .into_any_element()
     }
+}
+
+/// On Wayland the pointer leaving the surface does not reset GPUI's last
+/// mouse position, so the next repaint hit-tests it again: hover flips back on
+/// (cancelling autohide) and tooltips fire and stick. A move outside the
+/// window clears all of it.
+fn clear_stale_pointer(window: &mut Window, cx: &mut App) {
+    window.defer(cx, |window, cx| {
+        let modifiers = window.modifiers();
+        window.dispatch_event(
+            PlatformInput::MouseMove(MouseMoveEvent {
+                position: point(px(-1.), px(-1.)),
+                pressed_button: None,
+                modifiers,
+            }),
+            cx,
+        );
+    });
 }
 
 struct Cell {
