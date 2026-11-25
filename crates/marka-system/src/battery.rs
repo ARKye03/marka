@@ -32,7 +32,7 @@ pub struct BatteryInfo {
 }
 
 fn format_duration(secs: i64) -> String {
-    let minutes = (secs + 30) / 60;
+    let minutes = (secs.saturating_add(30) / 60).max(1);
     match (minutes / 60, minutes % 60) {
         (0, m) => format!("{m} min"),
         (h, 0) => format!("{h} h"),
@@ -156,6 +156,20 @@ mod tests {
             battery_line(&b(ChargeState::Discharging, 83.0, 0, 0)),
             "83%"
         );
+    }
+
+    #[test]
+    fn short_estimate_reads_one_minute() {
+        assert_eq!(format_duration(10), "1 min");
+        assert_eq!(
+            battery_line(&b(ChargeState::Discharging, 5.0, 10, 0)),
+            "5% · 1 min left"
+        );
+    }
+
+    #[test]
+    fn huge_estimate_does_not_overflow() {
+        assert!(format_duration(i64::MAX).contains(" h"));
     }
 
     #[test]
