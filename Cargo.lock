@@ -2949,6 +2949,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "marka-system"
+version = "0.1.0"
+dependencies = [
+ "log",
+ "tempfile",
+ "zbus 5.19.0",
+]
+
+[[package]]
 name = "marka-ui"
 version = "0.1.0"
 dependencies = [
