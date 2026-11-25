@@ -11,6 +11,7 @@ use crate::theme;
 const TRACK_H: f32 = 6.;
 const THUMB: f32 = 16.;
 const SCROLL_STEP: f32 = 0.05;
+const PX_PER_NOTCH: f32 = 24.;
 
 pub fn value_at(x: f32, width: f32) -> f32 {
     if width <= 0. {
@@ -29,6 +30,19 @@ pub fn snap(v: f32, min: f32, max: f32, step: f32) -> f32 {
     (steps * step / range).clamp(0., 1.)
 }
 
+/// Adds a scroll `delta` (in notches) to `remainder`, returning whole steps and the new
+/// remainder. A direction change drops the old remainder.
+fn accumulate(remainder: f32, delta: f32) -> (i32, f32) {
+    let base = if remainder * delta < 0. {
+        0.
+    } else {
+        remainder
+    };
+    let total = base + delta;
+    let steps = total.trunc();
+    (steps as i32, total - steps)
+}
+
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum SliderEvent {
     Changed(f32),
@@ -38,6 +52,7 @@ pub enum SliderEvent {
 pub struct Slider {
     value: f32,
     dragging: bool,
+    scroll_rem: f32,
     track: Rc<Cell<Bounds<Pixels>>>,
 }
 
@@ -48,6 +63,7 @@ impl Slider {
         Self {
             value: value.clamp(0., 1.),
             dragging: false,
+            scroll_rem: 0.,
             track: Rc::default(),
         }
     }
@@ -86,14 +102,19 @@ impl Slider {
     }
 
     fn scroll(&mut self, event: &ScrollEvent, cx: &mut Context<Self>) {
-        let dy = match event.delta {
-            ScrollDelta::Lines(p) => p.y,
-            ScrollDelta::Pixels(p) => f32::from(p.y),
-        };
-        if self.dragging || dy == 0. {
+        if self.dragging {
             return;
         }
-        let v = (self.value + SCROLL_STEP * dy.signum()).clamp(0., 1.);
+        let notches = match event.delta {
+            ScrollDelta::Lines(p) => p.y,
+            ScrollDelta::Pixels(p) => f32::from(p.y) / PX_PER_NOTCH,
+        };
+        let (steps, rem) = accumulate(self.scroll_rem, notches);
+        self.scroll_rem = rem;
+        if steps == 0 {
+            return;
+        }
+        let v = (self.value + SCROLL_STEP * steps as f32).clamp(0., 1.);
         self.value = v;
         cx.emit(SliderEvent::Changed(v));
         cx.emit(SliderEvent::Released(v));
@@ -192,5 +213,38 @@ mod tests {
         assert_eq!(value_at(50., 200.), 0.25);
         assert_eq!(value_at(999., 200.), 1.);
         assert_eq!(snap(0.37, 2500., 6500., 100.), (4000. - 2500.) / 4000.);
+    }
+
+    fn feed(deltas: &[f32]) -> (i32, f32) {
+        deltas.iter().fold((0, 0.), |(total, rem), &d| {
+            let (steps, rem) = accumulate(rem, d);
+            (total + steps, rem)
+        })
+    }
+
+    #[test]
+    fn small_pixel_deltas_sum_to_few_steps() {
+        let px = 3. / PX_PER_NOTCH;
+        assert_eq!(feed(&[px; 30]).0, 3);
+        assert_eq!(feed(&[-px; 30]).0, -3);
+    }
+
+    #[test]
+    fn sign_reversal_resets_remainder() {
+        let (steps, rem) = accumulate(0.75, -0.5);
+        assert_eq!((steps, rem), (0, -0.5));
+        assert_eq!(accumulate(-0.75, -0.5), (-1, -0.25));
+    }
+
+    #[test]
+    fn fractional_lines_accumulate() {
+        assert_eq!(feed(&[0.25; 3]), (0, 0.75));
+        assert_eq!(feed(&[0.25; 4]), (1, 0.));
+    }
+
+    #[test]
+    fn whole_notch_is_one_step() {
+        assert_eq!(accumulate(0., 1.), (1, 0.));
+        assert_eq!(accumulate(0., -1.), (-1, 0.));
     }
 }
