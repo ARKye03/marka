@@ -101,9 +101,9 @@ fn tiles(cx: &mut Context<QuickMenu>) -> impl IntoElement {
         "icons/night.svg",
         "Night Light".into(),
         night_status(settings.night_light, gamma).into(),
-        settings.night_light,
+        night_active(settings.night_light, gamma),
     )
-    .disabled(night_unavailable(settings.night_light, gamma))
+    .disabled(night_disabled(settings.night_light, gamma))
     .on_toggle(cx.listener(|_, _, _, cx| {
         services::update_settings(cx, |s, gamma| {
             s.night_light = !s.night_light;
@@ -145,16 +145,21 @@ fn dnd_status(dnd: bool) -> &'static str {
 }
 
 /// Only `Unavailable` is final; `Starting` counts as usable so the tile doesn't flash.
-fn night_unavailable(on: bool, gamma: Status) -> bool {
-    !on && gamma == Status::Unavailable
-}
-
 fn night_status(on: bool, gamma: Status) -> &'static str {
-    match (on, night_unavailable(on, gamma)) {
-        (_, true) => "Unavailable",
+    match (on, gamma) {
+        (_, Status::Unavailable) => "Unavailable",
         (true, _) => "On",
         (false, _) => "Off",
     }
+}
+
+fn night_active(on: bool, gamma: Status) -> bool {
+    on && gamma != Status::Unavailable
+}
+
+/// Off stays reachable while unavailable; on is blocked so nothing is persisted that can't apply.
+fn night_disabled(on: bool, gamma: Status) -> bool {
+    !on && gamma == Status::Unavailable
 }
 
 fn cell(t: Tile) -> Div {
@@ -353,12 +358,29 @@ mod tests {
     #[test]
     fn night_status_text() {
         assert_eq!(night_status(true, Status::Ready), "On");
+        assert_eq!(night_status(true, Status::Starting), "On");
         assert_eq!(night_status(false, Status::Starting), "Off");
+        assert_eq!(night_status(false, Status::Ready), "Off");
         assert_eq!(night_status(false, Status::Unavailable), "Unavailable");
-        assert!(night_unavailable(false, Status::Unavailable));
-        // Turning it off must stay possible even when the compositor refused gamma.
-        assert_eq!(night_status(true, Status::Unavailable), "On");
-        assert!(!night_unavailable(true, Status::Unavailable));
+        assert_eq!(night_status(true, Status::Unavailable), "Unavailable");
+    }
+
+    #[test]
+    fn night_active_only_when_applied() {
+        assert!(night_active(true, Status::Ready));
+        assert!(night_active(true, Status::Starting));
+        assert!(!night_active(true, Status::Unavailable));
+        assert!(!night_active(false, Status::Ready));
+    }
+
+    #[test]
+    fn night_toggle_enabled() {
+        // Turning it off must stay possible even when another client holds gamma.
+        assert!(!night_disabled(true, Status::Unavailable));
+        // Turning it on is blocked so `night_light: true` isn't persisted while unavailable.
+        assert!(night_disabled(false, Status::Unavailable));
+        assert!(!night_disabled(false, Status::Ready));
+        assert!(!night_disabled(false, Status::Starting));
     }
 
     #[test]
