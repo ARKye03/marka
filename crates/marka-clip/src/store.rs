@@ -11,6 +11,20 @@ pub struct Query {
     pub limit: u32,
 }
 
+/// Retention caps over unpinned entries; pinned entries never count toward either.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Limits {
+    pub max_entries: usize,
+    pub max_total_bytes: u64,
+}
+
+impl Limits {
+    pub const DEFAULT: Limits = Limits {
+        max_entries: 200,
+        max_total_bytes: 256 * 1024 * 1024,
+    };
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Inserted {
     pub id: i64,
@@ -28,6 +42,8 @@ pub trait Store {
     fn set_pinned(&self, id: i64, pinned: bool) -> impl Future<Output = Result<bool>> + Send;
     fn delete(&self, id: i64) -> impl Future<Output = Result<bool>> + Send;
     fn clear(&self, keep_pinned: bool) -> impl Future<Output = Result<u64>> + Send;
+    /// Deletes the oldest unpinned entries until both limits hold; returns how many went.
+    fn evict(&self, limits: &Limits) -> impl Future<Output = Result<u64>> + Send;
     fn count(&self) -> impl Future<Output = Result<u64>> + Send;
     fn recording(&self) -> impl Future<Output = Result<bool>> + Send;
     fn set_recording(&self, on: bool) -> impl Future<Output = Result<()>> + Send;
@@ -248,6 +264,34 @@ impl Store for TursoStore {
 
     async fn clear(&self, keep_pinned: bool) -> Result<u64> {
         self.delete_where(if keep_pinned { "pinned = 0" } else { "1 = 1" })
+            .await
+    }
+
+    async fn evict(&self, limits: &Limits) -> Result<u64> {
+        let rows = self
+            .db
+            .query(
+                "SELECT id, size FROM entries WHERE pinned = 0 ORDER BY created_at ASC, id ASC",
+                (),
+            )
+            .await?;
+        let mut count = rows.len();
+        let mut total = rows.iter().try_fold(0u64, |acc, r| {
+            Ok::<_, Error>(acc.saturating_add(int(r, 1)?.max(0) as u64))
+        })?;
+        let mut doomed = Vec::new();
+        for r in &rows {
+            if count <= limits.max_entries && total <= limits.max_total_bytes {
+                break;
+            }
+            doomed.push(int(r, 0)?.to_string());
+            count -= 1;
+            total = total.saturating_sub(int(r, 1)?.max(0) as u64);
+        }
+        if doomed.is_empty() {
+            return Ok(0);
+        }
+        self.delete_where(&format!("pinned = 0 AND id IN ({})", doomed.join(",")))
             .await
     }
 
@@ -705,6 +749,116 @@ mod tests {
             assert_eq!(s.count().await.unwrap(), 0);
             assert_eq!(raw_count(&s, "items").await, 0);
             assert!(s.insert(&text("x"), 2).await.unwrap().fresh);
+        });
+    }
+
+    fn limits(max_entries: usize, max_total_bytes: u64) -> Limits {
+        Limits {
+            max_entries,
+            max_total_bytes,
+        }
+    }
+
+    #[test]
+    fn default_limits() {
+        assert_eq!(Limits::DEFAULT.max_entries, 200);
+        assert_eq!(Limits::DEFAULT.max_total_bytes, 256 * 1024 * 1024);
+    }
+
+    #[test]
+    fn evict_by_count_oldest_first() {
+        smol::block_on(async {
+            let s = store().await;
+            let a = s.insert(&text("a"), 10).await.unwrap().id;
+            let b = s.insert(&text("b"), 30).await.unwrap().id;
+            let c = s.insert(&text("c"), 20).await.unwrap().id;
+            let d = s.insert(&text("d"), 40).await.unwrap().id;
+            assert_eq!(s.evict(&limits(2, u64::MAX)).await.unwrap(), 2);
+            assert_eq!(ids(&s.list(&q(None, None)).await.unwrap()), vec![d, b]);
+            assert_eq!(raw_count(&s, "items").await, 2);
+            assert!(s.snapshot(a).await.unwrap().is_none());
+            assert!(s.snapshot(c).await.unwrap().is_none());
+            assert!(s.list(&q(Some("a"), None)).await.unwrap().is_empty());
+        });
+    }
+
+    #[test]
+    fn evict_ties_break_by_id() {
+        smol::block_on(async {
+            let s = store().await;
+            let a = s.insert(&text("a"), 5).await.unwrap().id;
+            let b = s.insert(&text("b"), 5).await.unwrap().id;
+            let c = s.insert(&text("c"), 5).await.unwrap().id;
+            assert_eq!(s.evict(&limits(1, u64::MAX)).await.unwrap(), 2);
+            assert_eq!(ids(&s.list(&q(None, None)).await.unwrap()), vec![c]);
+            assert!(a < b && b < c);
+        });
+    }
+
+    #[test]
+    fn evict_by_bytes() {
+        smol::block_on(async {
+            let s = store().await;
+            let a = s.insert(&image(&[0; 40]), 1).await.unwrap().id;
+            let b = s.insert(&image(&[1; 40]), 2).await.unwrap().id;
+            let c = s.insert(&image(&[2; 40]), 3).await.unwrap().id;
+            assert_eq!(s.evict(&limits(100, 100)).await.unwrap(), 1);
+            assert_eq!(ids(&s.list(&q(None, None)).await.unwrap()), vec![c, b]);
+            assert!(s.snapshot(a).await.unwrap().is_none());
+            assert_eq!(s.evict(&limits(100, 79)).await.unwrap(), 1);
+            assert_eq!(ids(&s.list(&q(None, None)).await.unwrap()), vec![c]);
+            assert_eq!(s.evict(&limits(100, 0)).await.unwrap(), 1);
+            assert_eq!(s.count().await.unwrap(), 0);
+            assert_eq!(raw_count(&s, "items").await, 0);
+        });
+    }
+
+    #[test]
+    fn evict_until_both_limits_hold() {
+        smol::block_on(async {
+            let s = store().await;
+            s.insert(&image(&[0; 10]), 1).await.unwrap();
+            s.insert(&image(&[1; 10]), 2).await.unwrap();
+            let c = s.insert(&image(&[2; 90]), 3).await.unwrap().id;
+            let d = s.insert(&image(&[3; 10]), 4).await.unwrap().id;
+            assert_eq!(s.evict(&limits(3, 100)).await.unwrap(), 2);
+            assert_eq!(ids(&s.list(&q(None, None)).await.unwrap()), vec![d, c]);
+        });
+    }
+
+    #[test]
+    fn evict_spares_pinned() {
+        smol::block_on(async {
+            let s = store().await;
+            let p1 = s.insert(&image(&[9; 500]), 1).await.unwrap().id;
+            let p2 = s.insert(&text("p2"), 2).await.unwrap().id;
+            let a = s.insert(&image(&[0; 10]), 3).await.unwrap().id;
+            let b = s.insert(&image(&[1; 10]), 4).await.unwrap().id;
+            let c = s.insert(&image(&[2; 10]), 5).await.unwrap().id;
+            s.set_pinned(p1, true).await.unwrap();
+            s.set_pinned(p2, true).await.unwrap();
+            assert_eq!(s.evict(&limits(2, 20)).await.unwrap(), 1);
+            let list = s.list(&q(None, None)).await.unwrap();
+            assert_eq!(ids(&list), vec![p2, p1, c, b]);
+            assert!(s.snapshot(a).await.unwrap().is_none());
+            assert_eq!(s.evict(&limits(0, 0)).await.unwrap(), 2);
+            assert_eq!(ids(&s.list(&q(None, None)).await.unwrap()), vec![p2, p1]);
+            assert!(s.snapshot(p1).await.unwrap().is_some());
+            assert_eq!(raw_count(&s, "items").await, 2);
+        });
+    }
+
+    #[test]
+    fn evict_noop_within_limits() {
+        smol::block_on(async {
+            let s = store().await;
+            s.insert(&text("a"), 1).await.unwrap();
+            s.insert(&image(&[0; 10]), 2).await.unwrap();
+            assert_eq!(s.evict(&limits(2, 11)).await.unwrap(), 0);
+            assert_eq!(s.evict(&Limits::DEFAULT).await.unwrap(), 0);
+            assert_eq!(s.count().await.unwrap(), 2);
+            let empty = store().await;
+            assert_eq!(empty.evict(&limits(0, 0)).await.unwrap(), 0);
         });
     }
 
