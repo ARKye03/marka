@@ -1,5 +1,5 @@
 use std::io;
-use std::os::fd::{AsFd, OwnedFd};
+use std::os::fd::{AsFd, BorrowedFd, OwnedFd};
 use std::panic::{self, AssertUnwindSafe};
 use std::sync::mpsc::{self, Receiver, Sender, TryRecvError};
 use std::sync::{Arc, Mutex};
@@ -9,25 +9,17 @@ use std::time::{Duration, Instant};
 use rustix::event::{PollFd, PollFlags, poll};
 use rustix::io::Errno;
 use rustix::pipe::{PipeFlags, pipe_with};
-use wayland_client::backend::WaylandError;
+use wayland_client::backend::{ObjectId, WaylandError};
 use wayland_client::protocol::wl_registry::{self, WlRegistry};
 use wayland_client::protocol::wl_seat::{self, WlSeat};
-use wayland_client::{ConnectError, Connection, Dispatch, Proxy, QueueHandle, event_created_child};
-use wayland_protocols::ext::data_control::v1::client::ext_data_control_device_v1::{
-    self, ExtDataControlDeviceV1,
-};
-use wayland_protocols::ext::data_control::v1::client::ext_data_control_manager_v1::{
-    self, ExtDataControlManagerV1,
-};
-use wayland_protocols::ext::data_control::v1::client::ext_data_control_offer_v1::{
-    self, ExtDataControlOfferV1,
-};
-use wayland_protocols::ext::data_control::v1::client::ext_data_control_source_v1::{
-    self, ExtDataControlSourceV1,
-};
+use wayland_client::{ConnectError, Connection, Dispatch, Proxy, QueueHandle};
 
 use crate::offer::{Class, ReadError, classify, read_bounded, write_all_timeout};
-use crate::{Item, MAX_ENTRY_BYTES, OWN_MIME, Snapshot};
+use crate::{Item, MAX_ENTRY_BYTES, Snapshot};
+
+mod ext;
+mod proto;
+mod wlr;
 
 const RECEIVE_TIMEOUT: Duration = Duration::from_secs(1);
 
@@ -143,12 +135,51 @@ fn launch(
     }
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Backend {
+    Ext,
+    Wlr,
+}
+
+impl Backend {
+    fn interface(self) -> &'static str {
+        match self {
+            Backend::Ext => ext::interface(),
+            Backend::Wlr => wlr::interface(),
+        }
+    }
+
+    fn bind(
+        self,
+        registry: &WlRegistry,
+        name: u32,
+        seat: &WlSeat,
+        qh: &QueueHandle<State>,
+    ) -> Box<dyn proto::Control> {
+        match self {
+            Backend::Ext => ext::bind(registry, name, seat, qh),
+            Backend::Wlr => wlr::bind(registry, name, seat, qh),
+        }
+    }
+}
+
+/// ext-data-control is preferred; wlr-data-control is the fallback.
+fn pick_backend(globals: &[&str]) -> Option<Backend> {
+    [Backend::Ext, Backend::Wlr]
+        .into_iter()
+        .find(|b| globals.contains(&b.interface()))
+}
+
+/// MIME types an offer advertised, collected before its selection event.
+type OfferMimes = Mutex<Vec<String>>;
+
 struct State {
     on_event: Emitter,
     seat: Option<WlSeat>,
-    manager: Option<ExtDataControlManagerV1>,
-    device: Option<ExtDataControlDeviceV1>,
-    source: Option<ExtDataControlSourceV1>,
+    // Data-control managers only.
+    globals: Vec<(u32, String)>,
+    control: Option<Box<dyn proto::Control>>,
+    source: Option<ObjectId>,
     finished: bool,
 }
 
@@ -163,17 +194,27 @@ impl State {
     }
 
     fn set_selection(&mut self, snapshot: Arc<Snapshot>, qh: &QueueHandle<Self>) {
-        let (Some(manager), Some(device)) = (&self.manager, &self.device) else {
-            return;
-        };
-        let source = manager.create_data_source(qh, snapshot.clone());
-        for item in &snapshot.items {
-            source.offer(item.mime.clone());
+        if let Some(control) = &self.control {
+            // The previous source is destroyed when its `cancelled` arrives.
+            self.source = Some(control.set_selection(snapshot, qh));
         }
-        source.offer(OWN_MIME.into());
-        device.set_selection(Some(&source));
-        // The previous source is destroyed when its `cancelled` arrives.
-        self.source = Some(source);
+    }
+
+    /// The preferred data-control manager and its global name.
+    fn manager(&self) -> Option<(Backend, u32)> {
+        let interfaces: Vec<&str> = self.globals.iter().map(|(_, i)| i.as_str()).collect();
+        let backend = pick_backend(&interfaces)?;
+        let (name, _) = self
+            .globals
+            .iter()
+            .find(|(_, i)| i == backend.interface())?;
+        Some((backend, *name))
+    }
+
+    fn cancelled(&mut self, source: ObjectId) {
+        if self.source.as_ref() == Some(&source) {
+            self.source = None;
+        }
     }
 }
 
@@ -191,12 +232,12 @@ fn run(rx: Receiver<Arc<Snapshot>>, wake: OwnedFd, on_event: Emitter) {
     };
     let mut queue = conn.new_event_queue();
     let qh = queue.handle();
-    let _registry = conn.display().get_registry(&qh, ());
+    let registry = conn.display().get_registry(&qh, ());
     let mut state = State {
         on_event,
         seat: None,
-        manager: None,
-        device: None,
+        globals: Vec::new(),
+        control: None,
         source: None,
         finished: false,
     };
@@ -207,12 +248,16 @@ fn run(rx: Receiver<Arc<Snapshot>>, wake: OwnedFd, on_event: Emitter) {
         // A seat-less moment is transient: `Lost` lets the daemon restart instead of giving up.
         return state.lost("no wl_seat", "compositor advertised none");
     };
-    // Task 6: fall back to zwlr_data_control_manager_v1 here before giving up.
-    let Some(manager) = &state.manager else {
-        log::warn!("clip: compositor lacks ext_data_control_manager_v1");
+    let Some((backend, name)) = state.manager() else {
+        log::warn!(
+            "clip: compositor lacks {} and {}",
+            Backend::Ext.interface(),
+            Backend::Wlr.interface()
+        );
         return state.emit(Event::Status(Status::Unavailable(Unavailable::NoProtocol)));
     };
-    state.device = Some(manager.get_data_device(seat, &qh, ()));
+    log::info!("clip: using {}", backend.interface());
+    state.control = Some(backend.bind(&registry, name, seat, &qh));
     state.emit(Event::Status(Status::Ready));
 
     loop {
@@ -283,23 +328,29 @@ fn is_would_block(e: &WaylandError) -> bool {
     matches!(e, WaylandError::Io(io) if io.kind() == std::io::ErrorKind::WouldBlock)
 }
 
-fn capture(conn: &Connection, offer: &ExtDataControlOfferV1) -> Selection {
-    let Some(mimes) = offer
-        .data::<Mutex<Vec<String>>>()
-        .and_then(|m| m.lock().ok().map(|m| m.clone()))
-    else {
+/// Classifies the offer's MIMEs before any `receive`.
+fn capture(
+    conn: &Connection,
+    mimes: Option<&OfferMimes>,
+    receive: impl Fn(String, BorrowedFd<'_>),
+) -> Selection {
+    let Some(mimes) = mimes.and_then(|m| m.lock().ok().map(|m| m.clone())) else {
         return Selection::Skipped;
     };
     match classify(&mimes) {
         Class::Own => Selection::Own,
         Class::Secret | Class::Nothing => Selection::Skipped,
-        Class::Mimes(mimes) => receive_all(conn, offer, mimes),
+        Class::Mimes(mimes) => receive_all(conn, receive, mimes),
     }
 }
 
 /// Reads every MIME within one shared deadline; failed, empty or late MIMEs are dropped,
 /// but exceeding `MAX_ENTRY_BYTES` skips the whole entry.
-fn receive_all(conn: &Connection, offer: &ExtDataControlOfferV1, mimes: Vec<String>) -> Selection {
+fn receive_all(
+    conn: &Connection,
+    receive: impl Fn(String, BorrowedFd<'_>),
+    mimes: Vec<String>,
+) -> Selection {
     let deadline = Instant::now() + RECEIVE_TIMEOUT;
     let mut items = Vec::new();
     let mut total = 0;
@@ -316,7 +367,7 @@ fn receive_all(conn: &Connection, offer: &ExtDataControlOfferV1, mimes: Vec<Stri
                 break;
             }
         };
-        offer.receive(mime.clone(), write.as_fd());
+        receive(mime.clone(), write.as_fd());
         // Our copy of the write end must close, or the read never sees EOF.
         drop(write);
         if let Err(e) = conn.flush()
@@ -345,6 +396,27 @@ fn send_timeout(len: usize) -> Duration {
     Duration::from_secs((1 + len as u64 / (1 << 20)).min(10))
 }
 
+/// Answers a paste of our source on a short-lived thread.
+fn serve(snapshot: &Arc<Snapshot>, mime_type: String, fd: OwnedFd) {
+    // OWN_MIME and unknown MIMEs get an immediate EOF by dropping `fd`.
+    let Some(index) = snapshot.items.iter().position(|i| i.mime == mime_type) else {
+        return;
+    };
+    let snapshot = snapshot.clone();
+    let timeout = send_timeout(snapshot.items[index].data.len());
+    let spawned = thread::Builder::new()
+        .name("marka-clip-send".into())
+        .spawn(move || {
+            let data = &snapshot.items[index].data;
+            if let Err(e) = write_all_timeout(fd, data, timeout) {
+                log::debug!("clip: send {mime_type} failed: {e}");
+            }
+        });
+    if let Err(e) = spawned {
+        log::warn!("clip: send thread spawn failed: {e}");
+    }
+}
+
 impl Dispatch<WlRegistry, ()> for State {
     fn event(
         state: &mut Self,
@@ -360,8 +432,8 @@ impl Dispatch<WlRegistry, ()> for State {
         {
             if interface == WlSeat::interface().name && state.seat.is_none() {
                 state.seat = Some(registry.bind(name, 1, qh, ()));
-            } else if interface == ExtDataControlManagerV1::interface().name {
-                state.manager = Some(registry.bind(name, 1, qh, ()));
+            } else if pick_backend(&[&interface]).is_some() {
+                state.globals.push((name, interface));
             }
         }
     }
@@ -376,110 +448,6 @@ impl Dispatch<WlSeat, ()> for State {
         _: &Connection,
         _: &QueueHandle<Self>,
     ) {
-    }
-}
-
-impl Dispatch<ExtDataControlManagerV1, ()> for State {
-    fn event(
-        _: &mut Self,
-        _: &ExtDataControlManagerV1,
-        _: ext_data_control_manager_v1::Event,
-        _: &(),
-        _: &Connection,
-        _: &QueueHandle<Self>,
-    ) {
-    }
-}
-
-impl Dispatch<ExtDataControlDeviceV1, ()> for State {
-    fn event(
-        state: &mut Self,
-        device: &ExtDataControlDeviceV1,
-        event: ext_data_control_device_v1::Event,
-        _: &(),
-        conn: &Connection,
-        _: &QueueHandle<Self>,
-    ) {
-        match event {
-            ext_data_control_device_v1::Event::Selection { id: Some(offer) } => {
-                let selection = capture(conn, &offer);
-                offer.destroy();
-                state.emit(Event::Selection(selection));
-            }
-            ext_data_control_device_v1::Event::Selection { id: None } => {
-                state.emit(Event::Selection(Selection::Empty));
-            }
-            ext_data_control_device_v1::Event::PrimarySelection { id: Some(offer) } => {
-                offer.destroy();
-            }
-            ext_data_control_device_v1::Event::Finished => {
-                device.destroy();
-                state.finished = true;
-            }
-            _ => {}
-        }
-    }
-
-    event_created_child!(State, ExtDataControlDeviceV1, [
-        ext_data_control_device_v1::EVT_DATA_OFFER_OPCODE => (ExtDataControlOfferV1, Mutex::new(Vec::<String>::new())),
-    ]);
-}
-
-impl Dispatch<ExtDataControlOfferV1, Mutex<Vec<String>>> for State {
-    fn event(
-        _: &mut Self,
-        _: &ExtDataControlOfferV1,
-        event: ext_data_control_offer_v1::Event,
-        mimes: &Mutex<Vec<String>>,
-        _: &Connection,
-        _: &QueueHandle<Self>,
-    ) {
-        if let ext_data_control_offer_v1::Event::Offer { mime_type } = event
-            && let Ok(mut mimes) = mimes.lock()
-        {
-            mimes.push(mime_type);
-        }
-    }
-}
-
-impl Dispatch<ExtDataControlSourceV1, Arc<Snapshot>> for State {
-    fn event(
-        state: &mut Self,
-        source: &ExtDataControlSourceV1,
-        event: ext_data_control_source_v1::Event,
-        snapshot: &Arc<Snapshot>,
-        _: &Connection,
-        _: &QueueHandle<Self>,
-    ) {
-        match event {
-            ext_data_control_source_v1::Event::Send { mime_type, fd } => {
-                // OWN_MIME and unknown MIMEs get an immediate EOF by dropping `fd`.
-                let Some(index) = snapshot.items.iter().position(|i| i.mime == mime_type) else {
-                    return;
-                };
-                let snapshot = snapshot.clone();
-                let timeout = send_timeout(snapshot.items[index].data.len());
-                let spawned =
-                    thread::Builder::new()
-                        .name("marka-clip-send".into())
-                        .spawn(move || {
-                            let data = &snapshot.items[index].data;
-                            if let Err(e) = write_all_timeout(fd, data, timeout) {
-                                log::debug!("clip: send {mime_type} failed: {e}");
-                            }
-                        });
-                if let Err(e) = spawned {
-                    log::warn!("clip: send thread spawn failed: {e}");
-                }
-            }
-            ext_data_control_source_v1::Event::Cancelled => {
-                if state.source.as_ref() == Some(source) {
-                    state.source = None;
-                }
-                source.destroy();
-            }
-            _ => {}
-        }
     }
 }
 
@@ -528,5 +496,28 @@ mod tests {
         let (emitter, events) = recorder();
         assert!(launch(emitter, inline, |e| e.emit(READY)));
         assert_eq!(*events.lock().unwrap(), vec![READY]);
+    }
+
+    #[test]
+    fn pick_backend_prefers_ext() {
+        let globals = [
+            "wl_seat",
+            wlr::interface(),
+            ext::interface(),
+            "wl_compositor",
+        ];
+        assert_eq!(pick_backend(&globals), Some(Backend::Ext));
+    }
+
+    #[test]
+    fn pick_backend_falls_back_to_wlr() {
+        let globals = ["wl_seat", wlr::interface(), "wl_compositor"];
+        assert_eq!(pick_backend(&globals), Some(Backend::Wlr));
+    }
+
+    #[test]
+    fn pick_backend_none() {
+        assert_eq!(pick_backend(&["wl_seat", "wl_compositor"]), None);
+        assert_eq!(pick_backend(&[]), None);
     }
 }
