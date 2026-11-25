@@ -1,3 +1,6 @@
+// Wired into services/live in the next task.
+#[allow(dead_code)]
+mod caffeine;
 mod layout;
 mod live;
 mod night;
