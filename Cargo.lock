@@ -3131,6 +3131,20 @@ dependencies = [
 ]
 
 [[package]]
+name = "marka-dock"
+version = "0.1.0"
+dependencies = [
+ "gpui",
+ "log",
+ "marka-apps",
+ "marka-hyprland",
+ "marka-runner",
+ "marka-settings",
+ "marka-ui",
+ "smol",
+]
+
+[[package]]
 name = "marka-gamma"
 version = "0.1.0"
 dependencies = [
