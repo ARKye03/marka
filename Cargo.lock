@@ -2852,6 +2852,7 @@ dependencies = [
  "marka-powermenu",
  "marka-quickmenu",
  "marka-runner",
+ "marka-settings",
  "marka-ui",
  "smol",
 ]
