@@ -1,4 +1,6 @@
+use std::io;
 use std::os::fd::{AsFd, OwnedFd};
+use std::panic::{self, AssertUnwindSafe};
 use std::sync::mpsc::{self, Receiver, Sender, TryRecvError};
 use std::sync::{Arc, Mutex};
 use std::thread;
@@ -68,22 +70,20 @@ pub struct Wayland {
 impl Wayland {
     pub fn spawn(on_event: impl Fn(Event) + Send + 'static) -> Wayland {
         let (tx, rx) = mpsc::channel();
+        let emitter = Emitter(Arc::new(Mutex::new(Box::new(on_event))));
         let wake = match pipe_with(PipeFlags::CLOEXEC | PipeFlags::NONBLOCK) {
             Ok((r, w)) => {
-                let spawned = thread::Builder::new()
-                    .name("marka-clip-wayland".into())
-                    .spawn(move || run(rx, r, Box::new(on_event)));
-                match spawned {
-                    Ok(_) => Some(w),
-                    Err(e) => {
-                        log::warn!("clip: thread spawn failed: {e}");
-                        None
-                    }
-                }
+                let spawn = |task| {
+                    thread::Builder::new()
+                        .name("marka-clip-wayland".into())
+                        .spawn(task)
+                        .map(drop)
+                };
+                launch(emitter, spawn, move |e| run(rx, r, e)).then_some(w)
             }
             Err(e) => {
                 log::warn!("clip: pipe failed: {e}");
-                on_event(Event::Status(Status::Unavailable(Unavailable::Lost)));
+                emitter.lost();
                 None
             }
         };
@@ -100,10 +100,51 @@ impl Wayland {
     }
 }
 
-type OnEvent = Box<dyn Fn(Event) + Send>;
+/// Shared so the spawner and the thread's panic guard can both report a dead backend.
+#[derive(Clone)]
+struct Emitter(Arc<Mutex<Callback>>);
+
+type Callback = Box<dyn Fn(Event) + Send>;
+
+impl Emitter {
+    fn emit(&self, e: Event) {
+        let f = self.0.lock().unwrap_or_else(|p| p.into_inner());
+        f(e);
+    }
+
+    fn lost(&self) {
+        self.emit(Event::Status(Status::Unavailable(Unavailable::Lost)));
+    }
+}
+
+type Task = Box<dyn FnOnce() + Send>;
+
+/// Runs `body` through `spawn`; a failed spawn or a panic in `body` reports `Lost`.
+fn launch(
+    emitter: Emitter,
+    spawn: impl FnOnce(Task) -> io::Result<()>,
+    body: impl FnOnce(Emitter) + Send + 'static,
+) -> bool {
+    let inner = emitter.clone();
+    let task: Task = Box::new(move || {
+        let guard = inner.clone();
+        if panic::catch_unwind(AssertUnwindSafe(|| body(inner))).is_err() {
+            log::warn!("clip: wayland thread panicked");
+            guard.lost();
+        }
+    });
+    match spawn(task) {
+        Ok(()) => true,
+        Err(e) => {
+            log::warn!("clip: thread spawn failed: {e}");
+            emitter.lost();
+            false
+        }
+    }
+}
 
 struct State {
-    on_event: OnEvent,
+    on_event: Emitter,
     seat: Option<WlSeat>,
     manager: Option<ExtDataControlManagerV1>,
     device: Option<ExtDataControlDeviceV1>,
@@ -113,12 +154,12 @@ struct State {
 
 impl State {
     fn emit(&self, e: Event) {
-        (self.on_event)(e);
+        self.on_event.emit(e);
     }
 
     fn lost(&self, what: &str, e: impl std::fmt::Display) {
         log::warn!("clip: {what}: {e}");
-        self.emit(Event::Status(Status::Unavailable(Unavailable::Lost)));
+        self.on_event.lost();
     }
 
     fn set_selection(&mut self, snapshot: Arc<Snapshot>, qh: &QueueHandle<Self>) {
@@ -136,7 +177,7 @@ impl State {
     }
 }
 
-fn run(rx: Receiver<Arc<Snapshot>>, wake: OwnedFd, on_event: OnEvent) {
+fn run(rx: Receiver<Arc<Snapshot>>, wake: OwnedFd, on_event: Emitter) {
     let conn = match Connection::connect_to_env() {
         Ok(c) => c,
         Err(e) => {
@@ -145,7 +186,7 @@ fn run(rx: Receiver<Arc<Snapshot>>, wake: OwnedFd, on_event: OnEvent) {
                 ConnectError::NoCompositor => Unavailable::NoDisplay,
                 _ => Unavailable::Lost,
             };
-            return on_event(Event::Status(Status::Unavailable(u)));
+            return on_event.emit(Event::Status(Status::Unavailable(u)));
         }
     };
     let mut queue = conn.new_event_queue();
@@ -163,8 +204,8 @@ fn run(rx: Receiver<Arc<Snapshot>>, wake: OwnedFd, on_event: OnEvent) {
         return state.lost("initial roundtrip failed", e);
     }
     let Some(seat) = &state.seat else {
-        log::warn!("clip: no wl_seat");
-        return state.emit(Event::Status(Status::Unavailable(Unavailable::NoProtocol)));
+        // A seat-less moment is transient: `Lost` lets the daemon restart instead of giving up.
+        return state.lost("no wl_seat", "compositor advertised none");
     };
     // Task 6: fall back to zwlr_data_control_manager_v1 here before giving up.
     let Some(manager) = &state.manager else {
@@ -439,5 +480,53 @@ impl Dispatch<ExtDataControlSourceV1, Arc<Snapshot>> for State {
             }
             _ => {}
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const LOST: Event = Event::Status(Status::Unavailable(Unavailable::Lost));
+    const READY: Event = Event::Status(Status::Ready);
+
+    fn recorder() -> (Emitter, Arc<Mutex<Vec<Event>>>) {
+        let events = Arc::new(Mutex::new(Vec::new()));
+        let sink = events.clone();
+        let f: Callback = Box::new(move |e| sink.lock().unwrap().push(e));
+        (Emitter(Arc::new(Mutex::new(f))), events)
+    }
+
+    fn inline(task: Task) -> io::Result<()> {
+        task();
+        Ok(())
+    }
+
+    #[test]
+    fn launch_reports_spawn_failure() {
+        let (emitter, events) = recorder();
+        assert!(!launch(
+            emitter,
+            |_| Err(io::Error::other("no threads")),
+            |_| {}
+        ));
+        assert_eq!(*events.lock().unwrap(), vec![LOST]);
+    }
+
+    #[test]
+    fn launch_reports_panic() {
+        let (emitter, events) = recorder();
+        assert!(launch(emitter, inline, |e| {
+            e.emit(READY);
+            panic!("boom");
+        }));
+        assert_eq!(*events.lock().unwrap(), vec![READY, LOST]);
+    }
+
+    #[test]
+    fn launch_runs_body_quietly() {
+        let (emitter, events) = recorder();
+        assert!(launch(emitter, inline, |e| e.emit(READY)));
+        assert_eq!(*events.lock().unwrap(), vec![READY]);
     }
 }
