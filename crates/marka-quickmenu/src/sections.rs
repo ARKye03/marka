@@ -1,6 +1,8 @@
 use std::path::PathBuf;
 
-use gpui::{AnyElement, Context, Div, IntoElement, SharedString, div, img, prelude::*, px};
+use gpui::{
+    AnyElement, ClickEvent, Context, Div, IntoElement, SharedString, div, img, prelude::*, px,
+};
 use marka_system::Profile;
 use marka_ui::{
     segmented::segmented,
@@ -165,7 +167,11 @@ fn session(menu: &QuickMenu, cx: &mut Context<QuickMenu>) -> impl IntoElement {
             icon_button(
                 "confirm",
                 "icons/check.svg",
-                cx.listener(move |this, _, window, cx| this.run(a, window, cx)),
+                cx.listener(move |this, e: &ClickEvent, window, cx| {
+                    if confirm_accepts(e.click_count()) {
+                        this.run(a, window, cx);
+                    }
+                }),
             )
             .into_any_element(),
         ],
@@ -236,4 +242,21 @@ fn initials(user: &str) -> SharedString {
 
 fn divider() -> Div {
     div().h(px(1.)).bg(theme::border())
+}
+
+/// A repeat click is the tail of the click that armed the confirm (✓ sits where Shut down was).
+fn confirm_accepts(click_count: usize) -> bool {
+    click_count <= 1
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn confirm_ignores_repeat_clicks() {
+        assert!(confirm_accepts(1));
+        assert!(!confirm_accepts(2));
+        assert!(!confirm_accepts(3));
+    }
 }
