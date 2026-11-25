@@ -15,8 +15,18 @@ hl.layer_rule({ name = "marka-powermenu", match = { namespace = "marka.powermenu
 
 ## Window dispatch (Hyprland 0.57.2)
 
-Used by the dock via `hyprctl dispatch '<lua>'`; each prints `ok` and acts. Addresses keep the `0x` prefix.
+The dock writes `dispatch <lua>` to the Hyprland request socket; each replies `ok` and acts. Addresses keep the `0x` prefix.
 
 - Focus: `hl.dsp.focus({window="address:0xADDR"})`
 - Close: `hl.dsp.window.close({window="address:0xADDR"})`
 - Unknown address: focus prints a `window not found` warning; close still prints `ok` and does nothing (the active window is untouched).
+
+## Dock settings
+
+`dock` keys in `$XDG_STATE_HOME/marka/settings.json` (default `~/.local/state/marka/settings.json`):
+
+- `position`: `left` | `bottom` | `right` (default `bottom`). Read at startup only.
+- `visibility`: `always` | `autohide` (default `always`). Read at startup only.
+- `pinned`: desktop IDs in order, e.g. `["firefox.desktop"]`. Absent seeds the defaults once; `[]` means no pins.
+- Edit the file while marka is stopped: the running process overwrites it on its next pin or quick menu write.
+- An unknown or wrongly typed value resets only that key. An unparsable file is copied to `settings.json.bak` and defaults are used.

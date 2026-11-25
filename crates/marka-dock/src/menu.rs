@@ -32,7 +32,8 @@ pub(crate) enum MenuEntry {
     Window {
         addr: String,
         title: SharedString,
-        workspace: i32,
+        /// `None` for special workspaces (negative ids).
+        workspace: Option<i32>,
     },
     NewWindow,
     Action(AppAction),
@@ -51,7 +52,7 @@ pub(crate) fn menu_entries(item: &DockItem) -> Vec<MenuEntry> {
         .map(|w| MenuEntry::Window {
             addr: w.addr.clone(),
             title: w.title.clone().into(),
-            workspace: w.workspace,
+            workspace: (w.workspace >= 0).then_some(w.workspace),
         })
         .collect();
 
@@ -303,7 +304,7 @@ impl DockMenu {
                 } else {
                     title.clone()
                 };
-                (title, Some(*workspace))
+                (title, *workspace)
             }
             MenuEntry::NewWindow => ("New Window".into(), None),
             MenuEntry::Action(a) => (a.name.clone().into(), None),
@@ -416,7 +417,7 @@ mod tests {
         MenuEntry::Window {
             addr: addr.into(),
             title: format!("title {addr}").into(),
-            workspace: 2,
+            workspace: Some(2),
         }
     }
 
@@ -507,5 +508,19 @@ mod tests {
             menu_margin(Position::Right, 540., display, menu, 70., 4.);
         assert_eq!(anchor, Anchor::RIGHT | Anchor::TOP);
         assert_eq!((top, right, left), (px(490.), px(74.), px(0.)));
+    }
+
+    #[test]
+    fn special_workspace_has_no_label() {
+        let mut w = window("w1", 1);
+        w.workspace = -98;
+        let entries = menu_entries(&item(None, false, vec![w]));
+        assert!(matches!(
+            entries[0],
+            MenuEntry::Window {
+                workspace: None,
+                ..
+            }
+        ));
     }
 }
