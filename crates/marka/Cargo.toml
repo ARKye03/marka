@@ -17,3 +17,4 @@ marka-bar = { path = "../marka-bar" }
 marka-ui = { path = "../marka-ui" }
 marka-ipc = { path = "../marka-ipc" }
 marka-runner = { version = "0.1.0", path = "../marka-runner" }
+marka-powermenu = { path = "../marka-powermenu" }

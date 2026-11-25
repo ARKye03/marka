@@ -1,0 +1,246 @@
+use std::time::Duration;
+
+use gpui::{
+    AnyElement, App, AppContext as _, Bounds, Context, FocusHandle, IntoElement, KeyBinding,
+    KeyDownEvent, Render, SharedString, Size, Task, Window, WindowBackgroundAppearance,
+    WindowBounds, WindowHandle, WindowKind, WindowOptions, actions, div,
+    layer_shell::{Anchor, KeyboardInteractivity, Layer, LayerShellOptions},
+    point,
+    prelude::*,
+    px, size,
+};
+use marka_system::{format_uptime, uptime, uptime::PROC_UPTIME};
+use marka_ui::{
+    session::menu_actions,
+    theme,
+    widgets::{big_icon_button, pill},
+};
+
+use crate::state::{ConfirmChoice, Key, MenuState, Outcome};
+use crate::{Services, run_action};
+
+actions!(powermenu, [Prev, Next, Activate, Back]);
+
+const CONTEXT: &str = "PowerMenu";
+const BUTTON: f32 = 96.;
+const BUTTON_GAP: f32 = theme::GAP * 2.;
+const PAD: f32 = theme::GAP * 2.;
+const LINE_H: f32 = 20.;
+const BORDER: f32 = 1.;
+const MARGIN_BOTTOM: f32 = 20.;
+
+pub(crate) fn bind_keys(cx: &mut App) {
+    let ctx = Some(CONTEXT);
+    cx.bind_keys([
+        KeyBinding::new("left", Prev, ctx),
+        KeyBinding::new("right", Next, ctx),
+        KeyBinding::new("enter", Activate, ctx),
+        KeyBinding::new("space", Activate, ctx),
+        KeyBinding::new("escape", Back, ctx),
+    ]);
+}
+
+pub(crate) fn open_menu(cx: &mut App) -> gpui::Result<WindowHandle<PowerMenu>> {
+    let state = MenuState::new(menu_actions(cx.global::<Services>().can_hibernate));
+    cx.open_window(
+        WindowOptions {
+            titlebar: None,
+            window_bounds: Some(WindowBounds::Windowed(Bounds {
+                origin: point(px(0.), px(0.)),
+                size: panel_size(state.actions.len()),
+            })),
+            app_id: Some("marka".to_string()),
+            window_background: WindowBackgroundAppearance::Transparent,
+            kind: WindowKind::LayerShell(LayerShellOptions {
+                namespace: "marka.powermenu".into(),
+                layer: Layer::Overlay,
+                anchor: Anchor::BOTTOM,
+                margin: Some((px(0.), px(0.), px(MARGIN_BOTTOM), px(0.))),
+                exclusive_zone: None,
+                keyboard_interactivity: KeyboardInteractivity::Exclusive,
+                ..Default::default()
+            }),
+            ..Default::default()
+        },
+        |window, cx| cx.new(|cx| PowerMenu::new(state, window, cx)),
+    )
+}
+
+fn panel_size(buttons: usize) -> Size<gpui::Pixels> {
+    let n = buttons.max(1) as f32;
+    let w = n * BUTTON + (n - 1.) * BUTTON_GAP + 2. * (PAD + BORDER);
+    let h = LINE_H + theme::GAP + BUTTON + theme::PILL_PAD + LINE_H + 2. * (PAD + BORDER);
+    size(px(w), px(h))
+}
+
+fn read_uptime() -> Option<Duration> {
+    uptime(&std::fs::read_to_string(PROC_UPTIME).ok()?)
+}
+
+pub struct PowerMenu {
+    state: MenuState,
+    focus: FocusHandle,
+    uptime: SharedString,
+    size: Size<gpui::Pixels>,
+    _tick: Task<()>,
+}
+
+impl PowerMenu {
+    fn new(state: MenuState, window: &mut Window, cx: &mut Context<Self>) -> Self {
+        let focus = cx.focus_handle();
+        window.focus(&focus, cx);
+        let up = read_uptime();
+        // Wakes on each uptime minute boundary, re-reading /proc/uptime.
+        let tick = cx.spawn(async move |this, cx| {
+            let mut last = up;
+            loop {
+                let wait = last.map_or(60, |d| 60 - d.as_secs() % 60);
+                cx.background_executor()
+                    .timer(Duration::from_secs(wait))
+                    .await;
+                last = read_uptime();
+                let text: SharedString = last.map(format_uptime).unwrap_or_default().into();
+                let updated = this.update(cx, |menu, cx| {
+                    menu.uptime = text;
+                    cx.notify();
+                });
+                if updated.is_err() {
+                    break;
+                }
+            }
+        });
+        Self {
+            size: panel_size(state.actions.len()),
+            state,
+            focus,
+            uptime: up.map(format_uptime).unwrap_or_default().into(),
+            _tick: tick,
+        }
+    }
+
+    fn key(&mut self, k: Key, window: &mut Window, cx: &mut Context<Self>) {
+        let outcome = self.state.key(k);
+        self.apply(outcome, window, cx);
+    }
+
+    fn apply(&mut self, outcome: Outcome, window: &mut Window, cx: &mut Context<Self>) {
+        match outcome {
+            Outcome::None => {
+                let buttons = match self.state.confirming {
+                    Some(_) => MenuState::confirm_buttons().len(),
+                    None => self.state.actions.len(),
+                };
+                let s = panel_size(buttons);
+                if s != self.size {
+                    self.size = s;
+                    window.resize(s);
+                }
+                cx.notify();
+            }
+            Outcome::Close => close_window(window, cx),
+            Outcome::Run(a) => {
+                close_window(window, cx);
+                cx.defer(move |cx| run_action(a, cx));
+            }
+        }
+    }
+
+    fn on_key_down(&mut self, ev: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
+        let m = &ev.keystroke.modifiers;
+        if m.control || m.alt || m.platform || m.function {
+            return;
+        }
+        let mut chars = ev.keystroke.key.chars();
+        if let (Some(c), None) = (chars.next(), chars.next())
+            && c.is_ascii_alphabetic()
+        {
+            cx.stop_propagation();
+            self.key(Key::Char(c), window, cx);
+        }
+    }
+
+    fn buttons(&self, cx: &mut Context<Self>) -> Vec<AnyElement> {
+        let hl = self.state.highlight;
+        match self.state.confirming {
+            Some(action) => MenuState::confirm_buttons()
+                .into_iter()
+                .enumerate()
+                .map(|(i, choice)| {
+                    let (id, icon, label) = match choice {
+                        ConfirmChoice::Cancel => ("cancel", "icons/close.svg", "Cancel"),
+                        ConfirmChoice::Confirm => ("confirm", "icons/check.svg", action.label()),
+                    };
+                    big_icon_button(
+                        id,
+                        icon,
+                        label.into(),
+                        i == hl,
+                        cx.listener(move |this, _, window, cx| {
+                            this.state.highlight = i;
+                            this.key(Key::Enter, window, cx);
+                        }),
+                    )
+                    .into_any_element()
+                })
+                .collect(),
+            None => self
+                .state
+                .actions
+                .iter()
+                .enumerate()
+                .map(|(i, &a)| {
+                    big_icon_button(
+                        ("action", i),
+                        a.icon(),
+                        a.label().into(),
+                        i == hl,
+                        cx.listener(move |this, _, window, cx| {
+                            let outcome = this.state.click(a);
+                            this.apply(outcome, window, cx);
+                        }),
+                    )
+                    .into_any_element()
+                })
+                .collect(),
+        }
+    }
+}
+
+impl Render for PowerMenu {
+    fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let (title, color): (SharedString, _) = match self.state.confirming {
+            Some(a) => (a.confirm_prompt().into(), theme::fg()),
+            None => (self.uptime.clone(), theme::empty()),
+        };
+        pill()
+            .track_focus(&self.focus)
+            .key_context(CONTEXT)
+            .on_action(cx.listener(|this, _: &Prev, w, cx| this.key(Key::Left, w, cx)))
+            .on_action(cx.listener(|this, _: &Next, w, cx| this.key(Key::Right, w, cx)))
+            .on_action(cx.listener(|this, _: &Activate, w, cx| this.key(Key::Enter, w, cx)))
+            .on_action(cx.listener(|this, _: &Back, w, cx| this.key(Key::Escape, w, cx)))
+            .on_key_down(cx.listener(Self::on_key_down))
+            .size_full()
+            .p(px(PAD))
+            .flex_col()
+            .items_center()
+            .justify_center()
+            .gap(px(theme::GAP))
+            .text_color(theme::fg())
+            .child(
+                div()
+                    .h(px(LINE_H))
+                    .flex()
+                    .items_center()
+                    .text_sm()
+                    .text_color(color)
+                    .child(title),
+            )
+            .child(div().flex().gap(px(BUTTON_GAP)).children(self.buttons(cx)))
+    }
+}
+
+fn close_window(window: &mut Window, cx: &mut App) {
+    window.remove_window();
+    cx.global_mut::<Services>().window = None;
+}

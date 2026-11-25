@@ -2849,6 +2849,7 @@ dependencies = [
  "log",
  "marka-bar",
  "marka-ipc",
+ "marka-powermenu",
  "marka-runner",
  "marka-ui",
  "smol",
@@ -2913,6 +2914,17 @@ dependencies = [
 [[package]]
 name = "marka-math"
 version = "0.1.0"
+
+[[package]]
+name = "marka-powermenu"
+version = "0.1.0"
+dependencies = [
+ "gpui",
+ "log",
+ "marka-system",
+ "marka-ui",
+ "smol",
+]
 
 [[package]]
 name = "marka-runner"

@@ -55,6 +55,7 @@ fn run_shell() {
         .run(move |cx| {
             open_bar(cx).expect("open bar");
             marka_runner::init(cx);
+            marka_powermenu::init(cx);
 
             let (tx, rx) = smol::channel::unbounded();
             cx.background_spawn(async move {
@@ -79,6 +80,7 @@ fn handle(cmd: Command, cx: &mut App) {
             log::debug!(target: "marka_runner::perf", "toggle {window} received");
             match window.as_str() {
                 "runner" => marka_runner::toggle(cx),
+                "powermenu" => marka_powermenu::toggle(cx),
                 _ => log::error!("unknown window {window}"),
             }
         }

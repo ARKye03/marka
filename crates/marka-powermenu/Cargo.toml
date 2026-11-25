@@ -1,0 +1,11 @@
+[package]
+name = "marka-powermenu"
+version = "0.1.0"
+edition.workspace = true
+
+[dependencies]
+gpui.workspace = true
+smol.workspace = true
+log.workspace = true
+marka-ui = { path = "../marka-ui" }
+marka-system = { path = "../marka-system" }
