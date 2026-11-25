@@ -2953,6 +2953,7 @@ name = "marka-system"
 version = "0.1.0"
 dependencies = [
  "log",
+ "smol",
  "tempfile",
  "zbus 5.19.0",
 ]
