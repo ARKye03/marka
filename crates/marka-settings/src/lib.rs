@@ -45,7 +45,7 @@ pub enum Visibility {
     Autohide,
 }
 
-#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct DockSettings {
     #[serde(deserialize_with = "lenient")]
@@ -53,6 +53,27 @@ pub struct DockSettings {
     #[serde(deserialize_with = "lenient")]
     pub visibility: Visibility,
     pub pinned: Option<Vec<String>>,
+    #[serde(deserialize_with = "lenient_true")]
+    pub animate: bool,
+}
+
+impl Default for DockSettings {
+    fn default() -> Self {
+        Self {
+            position: Position::default(),
+            visibility: Visibility::default(),
+            pinned: None,
+            animate: true,
+        }
+    }
+}
+
+fn lenient_true<'de, D: serde::Deserializer<'de>>(d: D) -> Result<bool, D::Error> {
+    let raw = serde_json::Value::deserialize(d)?;
+    Ok(raw.as_bool().unwrap_or_else(|| {
+        log::warn!("settings: dock.animate must be true or false, got {raw}");
+        true
+    }))
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -289,6 +310,21 @@ mod tests {
         assert_eq!(s.dock.position, Position::Bottom);
         assert_eq!(s.dock.visibility, Visibility::Always);
         assert_eq!(s.dock.pinned, None);
+    }
+
+    #[test]
+    fn dock_animate() {
+        let d = tempfile::tempdir().unwrap();
+        let p = d.path().join("s.json");
+        assert!(Settings::load(&p).dock.animate);
+        std::fs::write(&p, r#"{"dock":{"pinned":[]}}"#).unwrap();
+        assert!(Settings::load(&p).dock.animate);
+        std::fs::write(&p, r#"{"dock":{"animate":false}}"#).unwrap();
+        assert!(!Settings::load(&p).dock.animate);
+        std::fs::write(&p, r#"{"theme":"nord","dock":{"animate":"no"}}"#).unwrap();
+        let s = Settings::load(&p);
+        assert!(s.dock.animate);
+        assert_eq!(s.theme, "nord");
     }
 
     #[test]

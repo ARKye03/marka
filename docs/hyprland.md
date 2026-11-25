@@ -27,6 +27,7 @@ The dock writes `dispatch <lua>` to the Hyprland request socket; each replies `o
 
 - `position`: `left` | `bottom` | `right` (default `bottom`). Read at startup only.
 - `visibility`: `always` | `autohide` (default `always`). Read at startup only.
+- `animate`: `true` | `false` (default `true`). `false` turns off the autohide slide, icon hover zoom and launch pulse. Read at startup only.
 - `pinned`: desktop IDs in order, e.g. `["firefox.desktop"]`. Absent seeds the defaults once; `[]` means no pins.
 - Edit the file while marka is stopped: the running process overwrites it on its next pin or quick menu write.
 - An unknown or wrongly typed value resets only that key. An unparsable file is copied to `settings.json.bak` and defaults are used.

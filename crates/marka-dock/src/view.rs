@@ -25,7 +25,7 @@ use crate::geometry::{
 };
 use crate::menu::{self, DockMenu};
 use crate::model::{AppKey, DockItem, ScrollAccum, is_empty_dock};
-use crate::reveal::{HIDE_DELAY_MS, Reveal, Slide};
+use crate::reveal::{HIDE_DELAY_MS, Reveal, SHOW_DELAY_MS, Slide};
 use crate::store::DockStore;
 
 const GENERIC_ICON: &str = "icons/apps.svg";
@@ -57,6 +57,8 @@ pub(crate) struct Dock {
     slide: Slide,
     pointer_inside: bool,
     window_hovered: bool,
+    animate: bool,
+    show_task: Option<Task<()>>,
     hide_task: Option<Task<()>>,
     menu: Option<WindowHandle<DockMenu>>,
     /// Item bounds in window coordinates from the last prepaint, divider excluded.
@@ -70,6 +72,7 @@ impl Dock {
         store: Entity<DockStore>,
         position: Position,
         visibility: Visibility,
+        animate: bool,
         applied: Surface,
         window: &mut Window,
         cx: &mut Context<Self>,
@@ -97,6 +100,8 @@ impl Dock {
             slide: Slide::at_rest(0., Instant::now()),
             pointer_inside: false,
             window_hovered: false,
+            animate,
+            show_task: None,
             hide_task: None,
             menu: None,
             item_bounds: Rc::default(),
@@ -145,15 +150,27 @@ impl Dock {
             self.reveal.set_drag(false);
         }
         if !inside {
+            self.show_task = None;
             self.schedule_hide(window, cx);
             return;
         }
         self.hide_task = None;
-        if self.reveal.enter() {
-            self.slide.retarget(0., Instant::now());
-            self.apply_region(window);
-            cx.notify();
+        if self.reveal.shown() {
+            self.reveal.enter();
+            return;
         }
+        self.show_task = Some(cx.spawn_in(window, async move |this, cx| {
+            cx.background_executor()
+                .timer(Duration::from_millis(SHOW_DELAY_MS))
+                .await;
+            let _ = this.update_in(cx, |this, window, cx| {
+                if this.pointer_inside && this.reveal.enter() {
+                    this.slide.retarget(0., Instant::now());
+                    this.apply_region(window);
+                    cx.notify();
+                }
+            });
+        }));
     }
 
     fn schedule_hide(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -293,7 +310,11 @@ impl Dock {
 
     fn item(&self, ix: usize, item: Cell, t: &Theme, cx: &mut Context<Self>) -> AnyElement {
         let icon = icon_element(item.entry.as_deref(), t.palette.foreground);
-        let icon = if self.hovered.as_ref() == Some(&item.key) {
+        let hovered = self.hovered.as_ref() == Some(&item.key);
+        let icon = if !self.animate {
+            icon.size(px(if hovered { SLOT } else { ICON }))
+                .into_any_element()
+        } else if hovered {
             scale_animation(icon, "grow", ICON, SLOT)
         } else if self.unhovered.as_ref() == Some(&item.key) {
             scale_animation(icon, "shrink", SLOT, ICON)
@@ -308,7 +329,9 @@ impl Dock {
             .items_center()
             .justify_center()
             .child(icon);
-        let slot = if item.pending {
+        let slot = if item.pending && !self.animate {
+            slot.opacity(0.6).into_any_element()
+        } else if item.pending {
             slot.with_animation(
                 "pulse",
                 Animation::new(PULSE)
@@ -488,7 +511,7 @@ impl Render for Dock {
         }
 
         let now = Instant::now();
-        if cx.reduce_motion() {
+        if !self.animate || cx.reduce_motion() {
             self.slide.snap(now);
         }
         if !self.slide.done(now) {
@@ -655,7 +678,7 @@ fn scale_animation(icon: Div, id: &'static str, from: f32, to: f32) -> AnyElemen
 
 pub(crate) fn open(cx: &mut App) {
     let dock = settings_store::settings(cx).dock.clone();
-    let (position, visibility) = (dock.position, dock.visibility);
+    let (position, visibility, animate) = (dock.position, dock.visibility, dock.animate);
     let store = cx.new(DockStore::new);
     let applied = surface(&store.read(cx).items, position, visibility, cx);
     let shape = cx.theme().shape;
@@ -680,7 +703,9 @@ pub(crate) fn open(cx: &mut App) {
             }),
             ..Default::default()
         },
-        |window, cx| cx.new(|cx| Dock::new(store, position, visibility, applied, window, cx)),
+        |window, cx| {
+            cx.new(|cx| Dock::new(store, position, visibility, animate, applied, window, cx))
+        },
     );
     if let Err(e) = opened {
         log::error!("dock: cannot open window: {e}");

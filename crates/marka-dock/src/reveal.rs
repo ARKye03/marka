@@ -1,9 +1,11 @@
 use std::time::{Duration, Instant};
 
-use gpui::ease_out_quint;
+use gpui::ease_in_out;
 
-pub(crate) const SHOW_MS: u64 = 200;
-pub(crate) const HIDE_DELAY_MS: u64 = 500;
+pub(crate) const SLIDE_MS: u64 = 320;
+/// Pointer must dwell on the edge this long before the dock slides in.
+pub(crate) const SHOW_DELAY_MS: u64 = 150;
+pub(crate) const HIDE_DELAY_MS: u64 = 800;
 
 /// Autohide state. Each `leave` returns an epoch; a later `enter` or `leave`
 /// makes it stale so its delayed `hide_if` does nothing.
@@ -63,7 +65,7 @@ pub(crate) struct Slide {
 }
 
 impl Slide {
-    const DURATION: Duration = Duration::from_millis(SHOW_MS);
+    const DURATION: Duration = Duration::from_millis(SLIDE_MS);
 
     pub(crate) fn at_rest(hidden: f32, now: Instant) -> Self {
         Self {
@@ -91,7 +93,7 @@ impl Slide {
     }
 
     pub(crate) fn value(&self, now: Instant) -> f32 {
-        self.from + (self.to - self.from) * ease_out_quint()(self.progress(now))
+        self.from + (self.to - self.from) * ease_in_out(self.progress(now))
     }
 
     pub(crate) fn done(&self, now: Instant) -> bool {
