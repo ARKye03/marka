@@ -9,7 +9,7 @@ use gpui::{
     ShapedLine, SharedString, Style, TextRun, UTF16Selection, UnderlineStyle, Window, actions, div,
     fill, point, prelude::*, px, relative, size,
 };
-use marka_ui::theme;
+use marka_ui::theme::ActiveTheme;
 use unicode_segmentation::*;
 
 actions!(
@@ -539,6 +539,7 @@ impl Element for TextElement {
         window: &mut Window,
         cx: &mut App,
     ) -> Self::PrepaintState {
+        let palette = cx.theme().palette;
         let input = self.input.read(cx);
         let content = input.content.clone();
         let selected_range = input.selected_range.clone();
@@ -546,7 +547,7 @@ impl Element for TextElement {
         let style = window.text_style();
 
         let (display_text, text_color) = if content.is_empty() {
-            (input.placeholder.clone(), theme::empty())
+            (input.placeholder.clone(), palette.muted_foreground)
         } else {
             (content, style.color)
         };
@@ -600,7 +601,7 @@ impl Element for TextElement {
                         point(bounds.left() + cursor_pos, bounds.top()),
                         size(px(2.), bounds.bottom() - bounds.top()),
                     ),
-                    theme::accent(),
+                    palette.primary,
                 )),
             )
         } else {
@@ -616,7 +617,7 @@ impl Element for TextElement {
                             bounds.bottom(),
                         ),
                     ),
-                    theme::accent().opacity(0.35),
+                    palette.primary.opacity(0.35),
                 )),
                 None,
             )

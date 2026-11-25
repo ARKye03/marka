@@ -1,20 +1,20 @@
 use std::path::PathBuf;
 
 use gpui::{
-    AnyElement, ClickEvent, Context, Div, IntoElement, SharedString, div, img, prelude::*, px,
+    AnyElement, ClickEvent, Context, Div, Hsla, IntoElement, SharedString, div, img, prelude::*, px,
 };
 use marka_gamma::Status;
 use marka_system::{ChargeState, battery_line};
 use marka_ui::{
     segmented::segmented,
     session::{confirm_accepts, row_actions},
-    theme::{self, ActiveTheme},
+    theme::{ActiveTheme, Palette},
     tile::{Tile, tile},
     widgets::{icon, icon_button},
 };
 
 use crate::layout::{
-    BATTERY_H, BRIGHTNESS_H, DEGRADED_H, DIVIDER_H, HEADER_H, PROFILES_H, SESSION_H, TILES_H,
+    BATTERY_H, BRIGHTNESS_H, DEGRADED_H, DIVIDER_H, SESSION_H, header_h, profiles_h, tiles_h,
 };
 use crate::page::Page;
 use crate::services::{self, Services};
@@ -23,20 +23,22 @@ use crate::view::QuickMenu;
 const AVATAR: f32 = 30.;
 
 pub(crate) fn main_page(menu: &QuickMenu, cx: &mut Context<QuickMenu>) -> Vec<AnyElement> {
+    let border = cx.theme().palette.border;
     let mut rows = vec![
         header(cx).into_any_element(),
         tiles(cx).into_any_element(),
-        divider().into_any_element(),
+        divider(border).into_any_element(),
     ];
     if let Some(hw) = hardware(menu, cx) {
         rows.push(hw.into_any_element());
-        rows.push(divider().into_any_element());
+        rows.push(divider(border).into_any_element());
     }
     rows.push(session(menu, cx).into_any_element());
     rows
 }
 
 pub(crate) fn sub_page(page: Page, cx: &mut Context<QuickMenu>) -> Vec<AnyElement> {
+    let muted = cx.theme().palette.muted_foreground;
     vec![
         page_header(page, cx).into_any_element(),
         div()
@@ -45,7 +47,7 @@ pub(crate) fn sub_page(page: Page, cx: &mut Context<QuickMenu>) -> Vec<AnyElemen
             .items_center()
             .justify_center()
             .text_sm()
-            .text_color(theme::empty())
+            .text_color(muted)
             .child("Coming soon")
             .into_any_element(),
     ]
@@ -54,10 +56,10 @@ pub(crate) fn sub_page(page: Page, cx: &mut Context<QuickMenu>) -> Vec<AnyElemen
 pub(crate) fn page_header(page: Page, cx: &mut Context<QuickMenu>) -> Div {
     let t = cx.theme().clone();
     div()
-        .h(px(HEADER_H))
+        .h(px(header_h(&t.shape)))
         .flex()
         .items_center()
-        .gap(px(theme::GAP))
+        .gap(px(t.shape.gap))
         .child(icon_button(
             &t,
             "back",
@@ -70,11 +72,11 @@ pub(crate) fn page_header(page: Page, cx: &mut Context<QuickMenu>) -> Div {
 fn header(cx: &mut Context<QuickMenu>) -> impl IntoElement {
     let t = cx.theme().clone();
     div()
-        .h(px(HEADER_H))
+        .h(px(header_h(&t.shape)))
         .flex()
         .items_center()
         .justify_end()
-        .gap(px(theme::GAP))
+        .gap(px(t.shape.gap))
         .child(icon_button(&t, "theme", "icons/sun.svg", |_, _, _| {
             log::debug!("stub: theme")
         }))
@@ -87,6 +89,7 @@ fn header(cx: &mut Context<QuickMenu>) -> impl IntoElement {
 }
 
 fn tiles(cx: &mut Context<QuickMenu>) -> impl IntoElement {
+    let shape = cx.theme().shape;
     let settings = services::settings(cx);
     let gamma = services::gamma_status(cx);
     let dnd = tile(
@@ -134,13 +137,13 @@ fn tiles(cx: &mut Context<QuickMenu>) -> impl IntoElement {
     .map(cell);
     let mut rows = Vec::new();
     while let (Some(a), Some(b)) = (cells.next(), cells.next()) {
-        rows.push(div().flex().gap(px(theme::GAP)).child(a).child(b));
+        rows.push(div().flex().gap(px(shape.gap)).child(a).child(b));
     }
     div()
-        .h(px(TILES_H))
+        .h(px(tiles_h(&shape)))
         .flex()
         .flex_col()
-        .gap(px(theme::GAP))
+        .gap(px(shape.gap))
         .children(rows)
 }
 
@@ -199,8 +202,8 @@ fn hardware(menu: &QuickMenu, cx: &mut Context<QuickMenu>) -> Option<impl IntoEl
             .h(px(BRIGHTNESS_H))
             .flex()
             .items_center()
-            .gap(px(theme::GAP))
-            .child(icon("icons/brightness.svg", theme::fg()))
+            .gap(px(t.shape.gap))
+            .child(icon("icons/brightness.svg", t.palette.foreground))
             .child(div().flex_1().child(menu.brightness.clone()))
     });
     let battery = battery.map(|b| {
@@ -212,9 +215,9 @@ fn hardware(menu: &QuickMenu, cx: &mut Context<QuickMenu>) -> Option<impl IntoEl
             .h(px(BATTERY_H))
             .flex()
             .items_center()
-            .gap(px(theme::GAP))
+            .gap(px(t.shape.gap))
             .text_sm()
-            .child(icon(icon_path, theme::fg()))
+            .child(icon(icon_path, t.palette.foreground))
             .child(battery_line(&b))
     });
     let (profiles, degraded) = match profiles {
@@ -224,18 +227,18 @@ fn hardware(menu: &QuickMenu, cx: &mut Context<QuickMenu>) -> Option<impl IntoEl
                 .iter()
                 .map(|&pr| (pr, pr.icon(), SharedString::from(pr.label())))
                 .collect();
-            let row = div().h(px(PROFILES_H)).flex().flex_col().child(segmented(
-                &t,
-                "profiles",
-                items,
-                p.active,
-                |pr, _, cx| services::set_profile(pr, cx),
-            ));
+            let row = div()
+                .h(px(profiles_h(&t.shape)))
+                .flex()
+                .flex_col()
+                .child(segmented(&t, "profiles", items, p.active, |pr, _, cx| {
+                    services::set_profile(pr, cx)
+                }));
             let degraded = p.degraded.filter(|_| v.degraded).map(|text| {
                 div()
                     .h(px(DEGRADED_H))
                     .text_xs()
-                    .text_color(theme::empty())
+                    .text_color(t.palette.muted_foreground)
                     .truncate()
                     .child(text)
             });
@@ -247,7 +250,7 @@ fn hardware(menu: &QuickMenu, cx: &mut Context<QuickMenu>) -> Option<impl IntoEl
         div()
             .flex()
             .flex_col()
-            .gap(px(theme::GAP))
+            .gap(px(t.shape.gap))
             .children(brightness)
             .children(battery)
             .children(profiles)
@@ -271,7 +274,11 @@ fn session(menu: &QuickMenu, cx: &mut Context<QuickMenu>) -> impl IntoElement {
             })
             .collect(),
         Some(a) => vec![
-            div().text_sm().child(a.confirm_prompt()).into_any_element(),
+            div()
+                .text_sm()
+                .text_color(t.palette.destructive)
+                .child(a.confirm_prompt())
+                .into_any_element(),
             icon_button(
                 &t,
                 "cancel",
@@ -296,8 +303,8 @@ fn session(menu: &QuickMenu, cx: &mut Context<QuickMenu>) -> impl IntoElement {
         .h(px(SESSION_H))
         .flex()
         .items_center()
-        .gap(px(theme::GAP))
-        .child(avatar(menu.avatar.clone(), initials(&menu.user)))
+        .gap(px(t.shape.gap))
+        .child(avatar(menu.avatar.clone(), initials(&menu.user), t.palette))
         .child(
             div()
                 .flex_1()
@@ -308,7 +315,7 @@ fn session(menu: &QuickMenu, cx: &mut Context<QuickMenu>) -> impl IntoElement {
                 .child(
                     div()
                         .text_xs()
-                        .text_color(theme::empty())
+                        .text_color(t.palette.muted_foreground)
                         .truncate()
                         .child(menu.uptime.clone()),
                 ),
@@ -317,26 +324,26 @@ fn session(menu: &QuickMenu, cx: &mut Context<QuickMenu>) -> impl IntoElement {
             div()
                 .flex()
                 .items_center()
-                .gap(px(theme::PILL_PAD))
+                .gap(px(t.shape.padding))
                 .children(right),
         )
 }
 
-fn avatar(path: Option<PathBuf>, initials: SharedString) -> AnyElement {
+fn avatar(path: Option<PathBuf>, initials: SharedString, p: Palette) -> AnyElement {
     let Some(path) = path else {
-        return initials_circle(initials).into_any_element();
+        return initials_circle(initials, p).into_any_element();
     };
     let (a, b) = (initials.clone(), initials);
     img(path)
         .size(px(AVATAR))
         .flex_none()
         .rounded_full()
-        .with_fallback(move || initials_circle(a.clone()).into_any_element())
-        .with_loading(move || initials_circle(b.clone()).into_any_element())
+        .with_fallback(move || initials_circle(a.clone(), p).into_any_element())
+        .with_loading(move || initials_circle(b.clone(), p).into_any_element())
         .into_any_element()
 }
 
-fn initials_circle(initials: SharedString) -> Div {
+fn initials_circle(initials: SharedString, p: Palette) -> Div {
     div()
         .size(px(AVATAR))
         .flex_none()
@@ -344,7 +351,8 @@ fn initials_circle(initials: SharedString) -> Div {
         .items_center()
         .justify_center()
         .rounded_full()
-        .bg(theme::accent())
+        .bg(p.primary)
+        .text_color(p.primary_foreground)
         .text_sm()
         .child(initials)
 }
@@ -357,8 +365,8 @@ fn initials(user: &str) -> SharedString {
         .into()
 }
 
-fn divider() -> Div {
-    div().h(px(DIVIDER_H)).bg(theme::border())
+fn divider(color: Hsla) -> Div {
+    div().h(px(DIVIDER_H)).bg(color)
 }
 
 #[cfg(test)]

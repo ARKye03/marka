@@ -4,7 +4,7 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use gpui::{
-    AnyElement, App, AppContext as _, Bounds, ClipboardItem, Context, Entity, Focusable,
+    AnyElement, App, AppContext as _, Bounds, ClipboardItem, Context, Entity, Focusable, Hsla,
     IntoElement, KeyBinding, Render, RenderImage, ScrollHandle, SharedString, Subscription, Task,
     Window, WindowBackgroundAppearance, WindowBounds, WindowHandle, WindowKind, WindowOptions,
     actions, div, img,
@@ -17,7 +17,7 @@ use image::{Frame, RgbaImage};
 use marka_apps::{LaunchCounts, Launcher, Ranker, icons};
 use marka_search::{ResultIcon, SearchResult};
 use marka_ui::{
-    theme::{self, ActiveTheme},
+    theme::{ActiveTheme, Theme},
     widgets::pill,
 };
 
@@ -29,7 +29,6 @@ actions!(runner, [SelectPrev, SelectNext, Activate, Close, Clear]);
 
 const CONTEXT: &str = "Runner";
 const WIDTH: f32 = 600.;
-const BORDER: f32 = 1.;
 const ICON_SIZE: f32 = 32.;
 const DEBOUNCE: Duration = Duration::from_millis(150);
 const PLACEHOLDER: &str = "Search apps, files, or type math";
@@ -191,7 +190,7 @@ impl Runner {
     }
 
     fn after_change(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let h = self.model.panel_height() + 2. * BORDER;
+        let h = self.model.panel_height() + 2. * cx.theme().shape.border_width;
         if h != self.height {
             self.height = h;
             window.resize(size(px(WIDTH), px(h)));
@@ -283,6 +282,13 @@ impl Runner {
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let selected = ix == self.model.selected_index();
+        let theme = cx.theme();
+        let (p, shape) = (theme.palette, theme.shape);
+        let (text, dim) = if selected {
+            (p.primary_foreground, p.primary_foreground.opacity(0.75))
+        } else {
+            (p.foreground, p.muted_foreground)
+        };
         let (icon, name, secondary): (AnyElement, SharedString, Option<SharedString>) = match row {
             Row::Math { value } => (
                 div().size(px(ICON_SIZE)).flex_none().into_any_element(),
@@ -293,6 +299,7 @@ impl Runner {
                 row_icon(
                     app.icon.clone().map_or(RowIcon::Fallback, RowIcon::Path),
                     APP_ICON,
+                    text,
                 ),
                 app.name.clone().into(),
                 app.generic_name
@@ -307,15 +314,11 @@ impl Runner {
                         .cloned()
                         .unwrap_or(RowIcon::Fallback),
                     FILE_ICON,
+                    text,
                 ),
                 file.name.clone().into(),
                 Some(file.description.clone().into()).filter(|s: &SharedString| !s.is_empty()),
             ),
-        };
-        let dim = if selected {
-            theme::fg().opacity(0.75)
-        } else {
-            theme::empty()
         };
         div()
             .id(ix)
@@ -323,11 +326,12 @@ impl Runner {
             .flex_none()
             .flex()
             .items_center()
-            .gap(px(theme::GAP))
-            .px(px(theme::GAP))
-            .rounded(px(theme::PILL_RADIUS))
-            .when(selected, |d| d.bg(theme::accent()))
-            .when(!selected, |d| d.hover(|s| s.bg(theme::fg().opacity(0.08))))
+            .gap(px(shape.gap))
+            .px(px(shape.gap))
+            .rounded(px(shape.radius))
+            .text_color(text)
+            .when(selected, |d| d.bg(p.primary))
+            .when(!selected, |d| d.hover(|s| s.bg(p.foreground.opacity(0.08))))
             .on_click(cx.listener(move |this, _, window, cx| this.activate_row(ix, window, cx)))
             .child(icon)
             .child(
@@ -373,18 +377,18 @@ impl Render for Runner {
             );
         }
 
+        let t = cx.theme().clone();
         let sections = self.model.sections();
         let mut list: Vec<AnyElement> =
             Vec::with_capacity(self.model.rows().len() + sections.len());
         for (section, range) in &sections {
-            list.push(section_header(*section));
+            list.push(section_header(*section, &t));
             for ix in range.clone() {
                 let row = &self.model.rows()[ix];
                 list.push(self.render_row(ix, row, ix - range.start, cx));
             }
         }
 
-        let t = cx.theme().clone();
         pill(&t)
             .key_context(CONTEXT)
             .on_action(cx.listener(Self::select_prev))
@@ -397,14 +401,14 @@ impl Render for Runner {
             .flex_col()
             .items_stretch()
             .overflow_hidden()
-            .text_color(theme::fg())
+            .text_color(t.palette.foreground)
             .child(
                 div()
                     .h(px(ENTRY_H))
                     .flex_none()
                     .flex()
                     .items_center()
-                    .px(px(theme::GAP * 1.5))
+                    .px(px(t.shape.gap * 1.5))
                     .text_lg()
                     .child(self.input.clone()),
             )
@@ -430,7 +434,7 @@ impl Render for Runner {
     }
 }
 
-fn section_header(section: Section) -> AnyElement {
+fn section_header(section: Section, t: &Theme) -> AnyElement {
     let label = match section {
         Section::Math => "MATH",
         Section::Apps => "APPLICATIONS",
@@ -441,20 +445,20 @@ fn section_header(section: Section) -> AnyElement {
         .flex_none()
         .flex()
         .items_center()
-        .px(px(theme::GAP))
+        .px(px(t.shape.gap))
         .text_xs()
-        .text_color(theme::empty())
+        .text_color(t.palette.muted_foreground)
         .child(label)
         .into_any_element()
 }
 
-fn row_icon(icon: RowIcon, fallback: &'static str) -> AnyElement {
+fn row_icon(icon: RowIcon, fallback: &'static str, color: Hsla) -> AnyElement {
     let generic = move || {
         svg()
             .path(fallback)
             .size(px(ICON_SIZE))
             .flex_none()
-            .text_color(theme::fg())
+            .text_color(color)
             .into_any_element()
     };
     match icon {

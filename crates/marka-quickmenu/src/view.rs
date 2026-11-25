@@ -14,10 +14,10 @@ use marka_system::{format_uptime, uptime, uptime::PROC_UPTIME};
 use marka_ui::{
     session::Action,
     slider::{Slider, SliderEvent},
-    theme,
+    theme::{ActiveTheme, Shape},
 };
 
-use crate::layout::{BORDER, LINE, Visible, main_height};
+use crate::layout::{LINE, Visible, main_height};
 use crate::page::Page;
 use crate::services::{self, Services};
 use crate::{night, sections};
@@ -33,12 +33,13 @@ pub(crate) fn bind_keys(cx: &mut App) {
 
 pub(crate) fn open_menu(cx: &mut App) -> gpui::Result<WindowHandle<QuickMenu>> {
     let visible = services::visible(cx);
+    let shape = cx.theme().shape;
     cx.open_window(
         WindowOptions {
             titlebar: None,
             window_bounds: Some(WindowBounds::Windowed(Bounds {
                 origin: point(px(0.), px(0.)),
-                size: panel_size(visible),
+                size: panel_size(visible, &shape),
             })),
             app_id: Some("marka".to_string()),
             window_background: WindowBackgroundAppearance::Transparent,
@@ -46,7 +47,7 @@ pub(crate) fn open_menu(cx: &mut App) -> gpui::Result<WindowHandle<QuickMenu>> {
                 namespace: "marka.quickmenu".into(),
                 layer: Layer::Top,
                 anchor: Anchor::TOP | Anchor::RIGHT,
-                margin: Some((px(theme::GAP), px(theme::GAP), px(0.), px(0.))),
+                margin: Some((px(shape.gap), px(shape.gap), px(0.), px(0.))),
                 exclusive_zone: None,
                 keyboard_interactivity: KeyboardInteractivity::OnDemand,
                 ..Default::default()
@@ -57,8 +58,8 @@ pub(crate) fn open_menu(cx: &mut App) -> gpui::Result<WindowHandle<QuickMenu>> {
     )
 }
 
-fn panel_size(v: Visible) -> gpui::Size<gpui::Pixels> {
-    size(px(WIDTH), px(main_height(v)))
+fn panel_size(v: Visible, s: &Shape) -> gpui::Size<gpui::Pixels> {
+    size(px(WIDTH), px(main_height(v, s)))
 }
 
 fn read_uptime() -> Option<Duration> {
@@ -117,7 +118,7 @@ impl QuickMenu {
                 if v != this.visible {
                     this.visible = v;
                     // Unverified live: layer-shell resize after the first configure.
-                    window.resize(panel_size(v));
+                    window.resize(panel_size(v, &cx.theme().shape));
                 }
                 cx.notify();
             }),
@@ -191,17 +192,19 @@ impl Render for QuickMenu {
             Page::NightLight => night::page(self, cx),
             page => sections::sub_page(page, cx),
         };
+        let t = cx.theme();
+        let (p, s) = (t.palette, t.shape);
         div()
             .size_full()
             .flex()
             .flex_col()
-            .gap(px(theme::GAP))
-            .p(px(theme::GAP))
-            .rounded(px(theme::PILL_RADIUS))
-            .border(px(BORDER))
-            .border_color(theme::border())
-            .bg(theme::bg())
-            .text_color(theme::fg())
+            .gap(px(s.gap))
+            .p(px(s.gap))
+            .rounded(px(s.radius))
+            .border(px(s.border_width))
+            .border_color(p.border)
+            .bg(p.background)
+            .text_color(p.foreground)
             .line_height(px(LINE))
             .track_focus(&self.focus)
             .key_context(CONTEXT)

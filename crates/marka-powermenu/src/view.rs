@@ -12,7 +12,7 @@ use gpui::{
 use marka_system::{format_uptime, uptime, uptime::PROC_UPTIME};
 use marka_ui::{
     session::{confirm_accepts, menu_actions},
-    theme::{self, ActiveTheme, Theme},
+    theme::{ActiveTheme, Shape, Theme},
     widgets::{big_icon_button, pill},
 };
 
@@ -23,10 +23,7 @@ actions!(powermenu, [Prev, Next, Activate, Back]);
 
 const CONTEXT: &str = "PowerMenu";
 const BUTTON: f32 = 96.;
-const BUTTON_GAP: f32 = theme::GAP * 2.;
-const PAD: f32 = theme::GAP * 2.;
 const LINE_H: f32 = 20.;
-const BORDER: f32 = 1.;
 const MARGIN_BOTTOM: f32 = 20.;
 
 pub(crate) fn bind_keys(cx: &mut App) {
@@ -42,12 +39,13 @@ pub(crate) fn bind_keys(cx: &mut App) {
 
 pub(crate) fn open_menu(cx: &mut App) -> gpui::Result<WindowHandle<PowerMenu>> {
     let state = MenuState::new(menu_actions(cx.global::<Services>().can_hibernate));
+    let shape = cx.theme().shape;
     cx.open_window(
         WindowOptions {
             titlebar: None,
             window_bounds: Some(WindowBounds::Windowed(Bounds {
                 origin: point(px(0.), px(0.)),
-                size: panel_size(state.actions.len()),
+                size: panel_size(state.actions.len(), &shape),
             })),
             app_id: Some("marka".to_string()),
             window_background: WindowBackgroundAppearance::Transparent,
@@ -66,11 +64,19 @@ pub(crate) fn open_menu(cx: &mut App) -> gpui::Result<WindowHandle<PowerMenu>> {
     )
 }
 
-fn panel_size(buttons: usize) -> Size<gpui::Pixels> {
+fn panel_size(buttons: usize, s: &Shape) -> Size<gpui::Pixels> {
     let n = buttons.max(1) as f32;
-    let w = n * BUTTON + (n - 1.) * BUTTON_GAP + 2. * (PAD + BORDER);
-    let h = LINE_H + theme::GAP + BUTTON + theme::PILL_PAD + LINE_H + 2. * (PAD + BORDER);
+    let w = n * BUTTON + (n - 1.) * button_gap(s) + 2. * (pad(s) + s.border_width);
+    let h = LINE_H + s.gap + BUTTON + s.padding + LINE_H + 2. * (pad(s) + s.border_width);
     size(px(w), px(h))
+}
+
+fn button_gap(s: &Shape) -> f32 {
+    2. * s.gap
+}
+
+fn pad(s: &Shape) -> f32 {
+    2. * s.gap
 }
 
 fn read_uptime() -> Option<Duration> {
@@ -110,7 +116,7 @@ impl PowerMenu {
             }
         });
         Self {
-            size: panel_size(state.actions.len()),
+            size: panel_size(state.actions.len(), &cx.theme().shape),
             state,
             focus,
             uptime: up.map(format_uptime).unwrap_or_default().into(),
@@ -130,7 +136,7 @@ impl PowerMenu {
                     Some(_) => MenuState::confirm_buttons().len(),
                     None => self.state.actions.len(),
                 };
-                let s = panel_size(buttons);
+                let s = panel_size(buttons, &cx.theme().shape);
                 if s != self.size {
                     self.size = s;
                     window.resize(s);
@@ -216,8 +222,8 @@ impl Render for PowerMenu {
     fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let t = cx.theme().clone();
         let (title, color): (SharedString, _) = match self.state.confirming {
-            Some(a) => (a.confirm_prompt().into(), theme::fg()),
-            None => (self.uptime.clone(), theme::empty()),
+            Some(a) => (a.confirm_prompt().into(), t.palette.destructive),
+            None => (self.uptime.clone(), t.palette.muted_foreground),
         };
         pill(&t)
             .track_focus(&self.focus)
@@ -228,12 +234,12 @@ impl Render for PowerMenu {
             .on_action(cx.listener(|this, _: &Back, w, cx| this.key(Key::Escape, w, cx)))
             .on_key_down(cx.listener(Self::on_key_down))
             .size_full()
-            .p(px(PAD))
+            .p(px(pad(&t.shape)))
             .flex_col()
             .items_center()
             .justify_center()
-            .gap(px(theme::GAP))
-            .text_color(theme::fg())
+            .gap(px(t.shape.gap))
+            .text_color(t.palette.foreground)
             .child(
                 div()
                     .h(px(LINE_H))
@@ -246,7 +252,7 @@ impl Render for PowerMenu {
             .child(
                 div()
                     .flex()
-                    .gap(px(BUTTON_GAP))
+                    .gap(px(button_gap(&t.shape)))
                     .children(self.buttons(&t, cx)),
             )
     }
@@ -255,4 +261,17 @@ impl Render for PowerMenu {
 fn close_window(window: &mut Window, cx: &mut App) {
     window.remove_window();
     cx.global_mut::<Services>().window = None;
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use marka_ui::theme::builtin;
+
+    #[test]
+    fn panel_size_for_five_buttons() {
+        // 5*96 + 4*20 + 2*(20+1) = 602; 20 + 10 + 96 + 5 + 20 + 2*(20+1) = 193
+        let s = panel_size(5, &builtin().shape);
+        assert_eq!(s, size(px(602.), px(193.)));
+    }
 }
