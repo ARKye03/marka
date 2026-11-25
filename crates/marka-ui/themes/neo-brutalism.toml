@@ -1,0 +1,27 @@
+name = "Neo Brutalism"
+
+[shape]
+radius = 0
+padding = 5
+gap = 10
+border-width = 1
+
+[light]
+background = "#ffffff"
+surface = "#ffff00"
+foreground = "#000000"
+muted-foreground = "#333333"
+primary = "#ff3333"
+primary-foreground = "#ffffff"
+border = "#000000"
+destructive = "#000000"
+
+[dark]
+background = "#000000"
+surface = "#333333"
+foreground = "#ffffff"
+muted-foreground = "#cccccc"
+primary = "#ff6666"
+primary-foreground = "#000000"
+border = "#ffffff"
+destructive = "#ffffff"

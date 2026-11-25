@@ -1,0 +1,27 @@
+name = "Candyland"
+
+[shape]
+radius = 8
+padding = 5
+gap = 10
+border-width = 1
+
+[light]
+background = "#f7f9fa"
+surface = "#87ceeb"
+foreground = "#333333"
+muted-foreground = "#6e6e6e"
+primary = "#ffc0cb"
+primary-foreground = "#000000"
+border = "#d4d4d4"
+destructive = "#ef4444"
+
+[dark]
+background = "#1a1d23"
+surface = "#2f3436"
+foreground = "#e5e5e5"
+muted-foreground = "#a3a3a3"
+primary = "#ff99cc"
+primary-foreground = "#000000"
+border = "#444444"
+destructive = "#ef4444"

@@ -1,0 +1,27 @@
+name = "Claude"
+
+[shape]
+radius = 8
+padding = 5
+gap = 10
+border-width = 1
+
+[light]
+background = "#faf9f5"
+surface = "#e9e6dc"
+foreground = "#3d3929"
+muted-foreground = "#83827d"
+primary = "#c96442"
+primary-foreground = "#ffffff"
+border = "#dad9d4"
+destructive = "#141413"
+
+[dark]
+background = "#262624"
+surface = "#faf9f5"
+foreground = "#c3c0b6"
+muted-foreground = "#b7b5a9"
+primary = "#d97757"
+primary-foreground = "#ffffff"
+border = "#3e3e38"
+destructive = "#ef4444"

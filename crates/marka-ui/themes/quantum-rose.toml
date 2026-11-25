@@ -1,0 +1,27 @@
+name = "Quantum Rose"
+
+[shape]
+radius = 8
+padding = 5
+gap = 10
+border-width = 1
+
+[light]
+background = "#fff0f8"
+surface = "#ffd6ff"
+foreground = "#91185c"
+muted-foreground = "#c04283"
+primary = "#e6067a"
+primary-foreground = "#ffffff"
+border = "#ffc7e6"
+destructive = "#d13869"
+
+[dark]
+background = "#1a0922"
+surface = "#2a1435"
+foreground = "#ffb3ff"
+muted-foreground = "#d67ad6"
+primary = "#ff6bef"
+primary-foreground = "#180518"
+border = "#4a1b5f"
+destructive = "#ff2876"

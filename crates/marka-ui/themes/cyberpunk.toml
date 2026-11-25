@@ -1,0 +1,27 @@
+name = "Cyberpunk"
+
+[shape]
+radius = 8
+padding = 5
+gap = 10
+border-width = 1
+
+[light]
+background = "#f8f9fa"
+surface = "#f0f0ff"
+foreground = "#0c0c1d"
+muted-foreground = "#0c0c1d"
+primary = "#ff00c8"
+primary-foreground = "#ffffff"
+border = "#dfe6e9"
+destructive = "#ff3d00"
+
+[dark]
+background = "#0c0c1d"
+surface = "#1e1e3f"
+foreground = "#eceff4"
+muted-foreground = "#8085a6"
+primary = "#ff00c8"
+primary-foreground = "#ffffff"
+border = "#2e2e5e"
+destructive = "#ff3d00"

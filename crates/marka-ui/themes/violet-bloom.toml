@@ -1,0 +1,27 @@
+name = "Violet Bloom"
+
+[shape]
+radius = 22
+padding = 5
+gap = 10
+border-width = 1
+
+[light]
+background = "#fdfdfd"
+surface = "#edf0f4"
+foreground = "#000000"
+muted-foreground = "#525252"
+primary = "#7033ff"
+primary-foreground = "#ffffff"
+border = "#e7e7ee"
+destructive = "#e54b4f"
+
+[dark]
+background = "#1a1b1e"
+surface = "#222327"
+foreground = "#f0f0f0"
+muted-foreground = "#a0a0a0"
+primary = "#8c5cff"
+primary-foreground = "#ffffff"
+border = "#33353a"
+destructive = "#f87171"

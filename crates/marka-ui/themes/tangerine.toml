@@ -1,0 +1,27 @@
+name = "Tangerine"
+
+[shape]
+radius = 12
+padding = 5
+gap = 10
+border-width = 1
+
+[light]
+background = "#e8ebed"
+surface = "#ffffff"
+foreground = "#333333"
+muted-foreground = "#6b7280"
+primary = "#e05d38"
+primary-foreground = "#ffffff"
+border = "#dcdfe2"
+destructive = "#ef4444"
+
+[dark]
+background = "#1c2433"
+surface = "#2a3040"
+foreground = "#e5e5e5"
+muted-foreground = "#a3a3a3"
+primary = "#e05d38"
+primary-foreground = "#ffffff"
+border = "#3d4354"
+destructive = "#ef4444"

@@ -1,0 +1,27 @@
+name = "Bold Tech"
+
+[shape]
+radius = 10
+padding = 5
+gap = 10
+border-width = 1
+
+[light]
+background = "#ffffff"
+surface = "#f3f0ff"
+foreground = "#312e81"
+muted-foreground = "#7c3aed"
+primary = "#8b5cf6"
+primary-foreground = "#ffffff"
+border = "#e0e7ff"
+destructive = "#ef4444"
+
+[dark]
+background = "#0f172a"
+surface = "#1e1b4b"
+foreground = "#e0e7ff"
+muted-foreground = "#c4b5fd"
+primary = "#8b5cf6"
+primary-foreground = "#ffffff"
+border = "#2e1065"
+destructive = "#ef4444"

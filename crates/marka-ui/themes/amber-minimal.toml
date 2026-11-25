@@ -1,0 +1,27 @@
+name = "Amber Minimal"
+
+[shape]
+radius = 6
+padding = 5
+gap = 10
+border-width = 1
+
+[light]
+background = "#ffffff"
+surface = "#f3f4f6"
+foreground = "#262626"
+muted-foreground = "#6b7280"
+primary = "#f59e0b"
+primary-foreground = "#000000"
+border = "#e5e7eb"
+destructive = "#ef4444"
+
+[dark]
+background = "#171717"
+surface = "#262626"
+foreground = "#e5e5e5"
+muted-foreground = "#a3a3a3"
+primary = "#f59e0b"
+primary-foreground = "#000000"
+border = "#404040"
+destructive = "#ef4444"

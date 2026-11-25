@@ -120,7 +120,7 @@ mod tests {
     #[test]
     fn missing_dir_gives_builtins_only() {
         let d = tempfile::tempdir().unwrap();
-        assert_eq!(discover_in(&d.path().join("nope")).len(), 3);
+        assert_eq!(discover_in(&d.path().join("nope")).len(), builtins().len());
     }
 
     #[test]
@@ -130,10 +130,12 @@ mod tests {
         fs::create_dir(d.path().join("sub.toml")).unwrap();
         fs::write(d.path().join("broken.toml"), "[[[").unwrap();
         fs::write(d.path().join("nord.toml"), "[dark]\nprimary = \"#88c0d0\"").unwrap();
-        assert_eq!(
-            ids(&discover_in(d.path())),
-            ["catppuccin", "mocha", "modern-minimal", "nord"]
-        );
+        let mut want: Vec<_> = builtins().iter().map(|t| t.id.to_string()).collect();
+        want.push("nord".into());
+        want.sort();
+        let mut got = ids(&discover_in(d.path()));
+        got.sort();
+        assert_eq!(got, want);
     }
 
     #[test]
@@ -146,7 +148,7 @@ mod tests {
             )
             .unwrap();
             let list = discover_in(d.path());
-            assert_eq!(list.len(), 3);
+            assert_eq!(list.len(), builtins().len());
             let t = list.iter().find(|t| t.id == id).unwrap();
             assert_eq!(t.dark.primary, red());
             assert_eq!(list.iter().filter(|t| t.id == id).count(), 1);
@@ -162,10 +164,11 @@ mod tests {
             .iter()
             .map(|t| t.name.to_string())
             .collect();
-        assert_eq!(
-            names,
-            ["alpha", "Catppuccin", "Mocha", "Modern Minimal", "Zed"]
-        );
+        let mut want: Vec<String> = builtins().iter().map(|t| t.name.to_string()).collect();
+        want.extend(["alpha".into(), "Zed".into()]);
+        want.sort_by_key(|n| n.to_lowercase());
+        assert_eq!(names, want);
+        assert_eq!(names[0], "alpha");
     }
 
     #[test]

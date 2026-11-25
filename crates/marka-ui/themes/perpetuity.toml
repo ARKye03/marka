@@ -1,0 +1,27 @@
+name = "Perpetuity"
+
+[shape]
+radius = 2
+padding = 5
+gap = 10
+border-width = 1
+
+[light]
+background = "#e8f0f0"
+surface = "#f2f7f7"
+foreground = "#0a4a55"
+muted-foreground = "#427a7e"
+primary = "#06858e"
+primary-foreground = "#ffffff"
+border = "#cde0e2"
+destructive = "#d13838"
+
+[dark]
+background = "#0a1a20"
+surface = "#0c2025"
+foreground = "#4de8e8"
+muted-foreground = "#36a5a5"
+primary = "#4de8e8"
+primary-foreground = "#0a1a20"
+border = "#164955"
+destructive = "#e83c3c"

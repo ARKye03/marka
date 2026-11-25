@@ -1,0 +1,27 @@
+name = "Graphite"
+
+[shape]
+radius = 6
+padding = 5
+gap = 10
+border-width = 1
+
+[light]
+background = "#f0f0f0"
+surface = "#e0e0e0"
+foreground = "#333333"
+muted-foreground = "#666666"
+primary = "#606060"
+primary-foreground = "#ffffff"
+border = "#d0d0d0"
+destructive = "#cc3333"
+
+[dark]
+background = "#1a1a1a"
+surface = "#202020"
+foreground = "#d9d9d9"
+muted-foreground = "#808080"
+primary = "#a0a0a0"
+primary-foreground = "#1a1a1a"
+border = "#353535"
+destructive = "#e06666"

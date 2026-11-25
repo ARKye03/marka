@@ -1,0 +1,27 @@
+name = "Clean Slate"
+
+[shape]
+radius = 8
+padding = 5
+gap = 10
+border-width = 1
+
+[light]
+background = "#f8fafc"
+surface = "#e5e7eb"
+foreground = "#1e293b"
+muted-foreground = "#6b7280"
+primary = "#6366f1"
+primary-foreground = "#ffffff"
+border = "#d1d5db"
+destructive = "#ef4444"
+
+[dark]
+background = "#0f172a"
+surface = "#1e293b"
+foreground = "#e2e8f0"
+muted-foreground = "#9ca3af"
+primary = "#818cf8"
+primary-foreground = "#0f172a"
+border = "#4b5563"
+destructive = "#ef4444"

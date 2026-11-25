@@ -1,0 +1,27 @@
+name = "Elegant Luxury"
+
+[shape]
+radius = 6
+padding = 5
+gap = 10
+border-width = 1
+
+[light]
+background = "#faf7f5"
+surface = "#fdf2d6"
+foreground = "#1a1a1a"
+muted-foreground = "#57534e"
+primary = "#9b2c2c"
+primary-foreground = "#ffffff"
+border = "#f5e8d2"
+destructive = "#991b1b"
+
+[dark]
+background = "#1c1917"
+surface = "#292524"
+foreground = "#f5f5f4"
+muted-foreground = "#d6d3d1"
+primary = "#b91c1c"
+primary-foreground = "#faf7f5"
+border = "#44403c"
+destructive = "#ef4444"

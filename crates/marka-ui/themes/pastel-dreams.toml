@@ -1,0 +1,27 @@
+name = "Pastel Dreams"
+
+[shape]
+radius = 24
+padding = 5
+gap = 10
+border-width = 1
+
+[light]
+background = "#f7f3f9"
+surface = "#ffffff"
+foreground = "#374151"
+muted-foreground = "#6b7280"
+primary = "#a78bfa"
+primary-foreground = "#ffffff"
+border = "#e9d8fd"
+destructive = "#fca5a5"
+
+[dark]
+background = "#1c1917"
+surface = "#2d2535"
+foreground = "#e0e7ff"
+muted-foreground = "#9ca3af"
+primary = "#c0aafd"
+primary-foreground = "#1c1917"
+border = "#3f324a"
+destructive = "#fca5a5"

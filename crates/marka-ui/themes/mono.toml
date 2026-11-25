@@ -1,0 +1,27 @@
+name = "Mono"
+
+[shape]
+radius = 0
+padding = 5
+gap = 10
+border-width = 1
+
+[light]
+background = "#ffffff"
+surface = "#f5f5f5"
+foreground = "#0a0a0a"
+muted-foreground = "#717171"
+primary = "#737373"
+primary-foreground = "#fafafa"
+border = "#e5e5e5"
+destructive = "#e7000b"
+
+[dark]
+background = "#0a0a0a"
+surface = "#191919"
+foreground = "#fafafa"
+muted-foreground = "#a1a1a1"
+primary = "#737373"
+primary-foreground = "#fafafa"
+border = "#383838"
+destructive = "#ff6467"

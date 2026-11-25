@@ -1,0 +1,27 @@
+name = "Ocean Breeze"
+
+[shape]
+radius = 8
+padding = 5
+gap = 10
+border-width = 1
+
+[light]
+background = "#f0f8ff"
+surface = "#ffffff"
+foreground = "#374151"
+muted-foreground = "#6b7280"
+primary = "#22c55e"
+primary-foreground = "#ffffff"
+border = "#e5e7eb"
+destructive = "#ef4444"
+
+[dark]
+background = "#0f172a"
+surface = "#1e293b"
+foreground = "#d1d5db"
+muted-foreground = "#6b7280"
+primary = "#34d399"
+primary-foreground = "#0f172a"
+border = "#4b5563"
+destructive = "#ef4444"

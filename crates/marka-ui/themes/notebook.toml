@@ -1,0 +1,27 @@
+name = "Notebook"
+
+[shape]
+radius = 10
+padding = 5
+gap = 10
+border-width = 1
+
+[light]
+background = "#f9f9f9"
+surface = "#dedede"
+foreground = "#3a3a3a"
+muted-foreground = "#505050"
+primary = "#606060"
+primary-foreground = "#f0f0f0"
+border = "#747272"
+destructive = "#c87a7a"
+
+[dark]
+background = "#2b2b2b"
+surface = "#333333"
+foreground = "#dcdcdc"
+muted-foreground = "#a0a0a0"
+primary = "#b0b0b0"
+primary-foreground = "#2b2b2b"
+border = "#4f4f4f"
+destructive = "#d9afaf"

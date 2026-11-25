@@ -1,0 +1,27 @@
+name = "Kodama Grove"
+
+[shape]
+radius = 7
+padding = 5
+gap = 10
+border-width = 1
+
+[light]
+background = "#e4d7b0"
+surface = "#decea0"
+foreground = "#5c4b3e"
+muted-foreground = "#85766a"
+primary = "#8d9d4f"
+primary-foreground = "#fdfbf6"
+border = "#b19681"
+destructive = "#d98b7e"
+
+[dark]
+background = "#3a3529"
+surface = "#413c33"
+foreground = "#ede4d4"
+muted-foreground = "#a8a096"
+primary = "#8a9f7b"
+primary-foreground = "#2a2521"
+border = "#5a5345"
+destructive = "#b5766a"

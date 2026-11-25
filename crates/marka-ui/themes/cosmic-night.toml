@@ -1,0 +1,27 @@
+name = "Cosmic Night"
+
+[shape]
+radius = 8
+padding = 5
+gap = 10
+border-width = 1
+
+[light]
+background = "#f5f5ff"
+surface = "#ffffff"
+foreground = "#2a2a4a"
+muted-foreground = "#6c6c8a"
+primary = "#6e56cf"
+primary-foreground = "#ffffff"
+border = "#e0e0f0"
+destructive = "#ff5470"
+
+[dark]
+background = "#0f0f1a"
+surface = "#1a1a2e"
+foreground = "#e2e2f5"
+muted-foreground = "#a0a0c0"
+primary = "#a48fff"
+primary-foreground = "#0f0f1a"
+border = "#303052"
+destructive = "#ff5470"

@@ -1,0 +1,27 @@
+name = "Mocha Mousse"
+
+[shape]
+radius = 8
+padding = 5
+gap = 10
+border-width = 1
+
+[light]
+background = "#f1f0e5"
+surface = "#baab92"
+foreground = "#56453f"
+muted-foreground = "#8a655a"
+primary = "#a37764"
+primary-foreground = "#ffffff"
+border = "#baab92"
+destructive = "#1f1a17"
+
+[dark]
+background = "#2d2521"
+surface = "#3c332e"
+foreground = "#f1f0e5"
+muted-foreground = "#c5aa9b"
+primary = "#c39e88"
+primary-foreground = "#2d2521"
+border = "#56453f"
+destructive = "#e57373"

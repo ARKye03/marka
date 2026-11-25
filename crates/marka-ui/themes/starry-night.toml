@@ -1,0 +1,27 @@
+name = "Starry Night"
+
+[shape]
+radius = 8
+padding = 5
+gap = 10
+border-width = 1
+
+[light]
+background = "#f5f7fa"
+surface = "#e3eaf2"
+foreground = "#1a2238"
+muted-foreground = "#3a5ba0"
+primary = "#3a5ba0"
+primary-foreground = "#fffbe6"
+border = "#b0b8c1"
+destructive = "#2d1e2f"
+
+[dark]
+background = "#181a24"
+surface = "#23243a"
+foreground = "#e6eaf3"
+muted-foreground = "#7a88a1"
+primary = "#3a5ba0"
+primary-foreground = "#ffe066"
+border = "#2d2e3e"
+destructive = "#a04a6c"

@@ -1,0 +1,27 @@
+name = "Amethyst Haze"
+
+[shape]
+radius = 8
+padding = 5
+gap = 10
+border-width = 1
+
+[light]
+background = "#f8f7fa"
+surface = "#ffffff"
+foreground = "#3d3c4f"
+muted-foreground = "#6b6880"
+primary = "#8a79ab"
+primary-foreground = "#f8f7fa"
+border = "#cec9d9"
+destructive = "#d95c5c"
+
+[dark]
+background = "#1a1823"
+surface = "#232030"
+foreground = "#e0ddef"
+muted-foreground = "#a09aad"
+primary = "#a995c9"
+primary-foreground = "#1a1823"
+border = "#302c40"
+destructive = "#e57373"

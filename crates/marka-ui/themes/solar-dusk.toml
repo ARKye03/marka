@@ -1,0 +1,27 @@
+name = "Solar Dusk"
+
+[shape]
+radius = 5
+padding = 5
+gap = 10
+border-width = 1
+
+[light]
+background = "#fdfbf7"
+surface = "#f8f4ee"
+foreground = "#4a3b33"
+muted-foreground = "#78716c"
+primary = "#b45309"
+primary-foreground = "#ffffff"
+border = "#e4d9bc"
+destructive = "#991b1b"
+
+[dark]
+background = "#1c1917"
+surface = "#292524"
+foreground = "#f5f5f4"
+muted-foreground = "#a8a29e"
+primary = "#f97316"
+primary-foreground = "#ffffff"
+border = "#44403c"
+destructive = "#dc2626"

@@ -1,0 +1,27 @@
+name = "Bubblegum"
+
+[shape]
+radius = 6
+padding = 5
+gap = 10
+border-width = 1
+
+[light]
+background = "#f6e6ee"
+surface = "#fdedc9"
+foreground = "#5b5b5b"
+muted-foreground = "#7a7a7a"
+primary = "#d04f99"
+primary-foreground = "#ffffff"
+border = "#d04f99"
+destructive = "#f96f70"
+
+[dark]
+background = "#12242e"
+surface = "#1c2e38"
+foreground = "#f3e3ea"
+muted-foreground = "#e4a2b1"
+primary = "#fbe2a7"
+primary-foreground = "#12242e"
+border = "#324859"
+destructive = "#e35ea4"

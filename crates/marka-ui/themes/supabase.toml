@@ -1,0 +1,27 @@
+name = "Supabase"
+
+[shape]
+radius = 8
+padding = 5
+gap = 10
+border-width = 1
+
+[light]
+background = "#fcfcfc"
+surface = "#ededed"
+foreground = "#171717"
+muted-foreground = "#202020"
+primary = "#72e3ad"
+primary-foreground = "#1e2723"
+border = "#dfdfdf"
+destructive = "#ca3214"
+
+[dark]
+background = "#121212"
+surface = "#171717"
+foreground = "#e2e8f0"
+muted-foreground = "#a2a2a2"
+primary = "#006239"
+primary-foreground = "#dde8e3"
+border = "#292929"
+destructive = "#541c15"

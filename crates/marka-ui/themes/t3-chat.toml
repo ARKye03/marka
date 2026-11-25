@@ -1,0 +1,27 @@
+name = "T3 Chat"
+
+[shape]
+radius = 8
+padding = 5
+gap = 10
+border-width = 1
+
+[light]
+background = "#faf5fa"
+surface = "#f1c4e6"
+foreground = "#501854"
+muted-foreground = "#834588"
+primary = "#a84370"
+primary-foreground = "#ffffff"
+border = "#efbdeb"
+destructive = "#ab4347"
+
+[dark]
+background = "#221d27"
+surface = "#2c2632"
+foreground = "#d2c4de"
+muted-foreground = "#c2b6cf"
+primary = "#a3004c"
+primary-foreground = "#efc0d8"
+border = "#3b3237"
+destructive = "#301015"

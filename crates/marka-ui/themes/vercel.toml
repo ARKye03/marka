@@ -1,0 +1,27 @@
+name = "Vercel"
+
+[shape]
+radius = 8
+padding = 5
+gap = 10
+border-width = 1
+
+[light]
+background = "#fcfcfc"
+surface = "#ebebeb"
+foreground = "#000000"
+muted-foreground = "#525252"
+primary = "#000000"
+primary-foreground = "#ffffff"
+border = "#e4e4e4"
+destructive = "#e54b4f"
+
+[dark]
+background = "#000000"
+surface = "#090909"
+foreground = "#ffffff"
+muted-foreground = "#a4a4a4"
+primary = "#ffffff"
+primary-foreground = "#000000"
+border = "#242424"
+destructive = "#ff5b5b"

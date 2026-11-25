@@ -1,0 +1,27 @@
+name = "Retro Arcade"
+
+[shape]
+radius = 4
+padding = 5
+gap = 10
+border-width = 1
+
+[light]
+background = "#fdf6e3"
+surface = "#eee8d5"
+foreground = "#073642"
+muted-foreground = "#073642"
+primary = "#d33682"
+primary-foreground = "#ffffff"
+border = "#839496"
+destructive = "#dc322f"
+
+[dark]
+background = "#002b36"
+surface = "#073642"
+foreground = "#93a1a1"
+muted-foreground = "#93a1a1"
+primary = "#d33682"
+primary-foreground = "#ffffff"
+border = "#586e75"
+destructive = "#dc322f"

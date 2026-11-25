@@ -1,0 +1,27 @@
+name = "Darkmatter"
+
+[shape]
+radius = 12
+padding = 5
+gap = 10
+border-width = 1
+
+[light]
+background = "#ffffff"
+surface = "#527575"
+foreground = "#111827"
+muted-foreground = "#6b7280"
+primary = "#d87943"
+primary-foreground = "#ffffff"
+border = "#e5e7eb"
+destructive = "#ef4444"
+
+[dark]
+background = "#121113"
+surface = "#5f8787"
+foreground = "#c1c1c1"
+muted-foreground = "#888888"
+primary = "#e78a53"
+primary-foreground = "#121113"
+border = "#222222"
+destructive = "#5f8787"

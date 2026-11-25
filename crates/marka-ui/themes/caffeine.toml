@@ -1,0 +1,27 @@
+name = "Caffeine"
+
+[shape]
+radius = 8
+padding = 5
+gap = 10
+border-width = 1
+
+[light]
+background = "#f9f9f9"
+surface = "#ffdfb5"
+foreground = "#202020"
+muted-foreground = "#646464"
+primary = "#644a40"
+primary-foreground = "#ffffff"
+border = "#d8d8d8"
+destructive = "#e54d2e"
+
+[dark]
+background = "#111111"
+surface = "#191919"
+foreground = "#eeeeee"
+muted-foreground = "#b4b4b4"
+primary = "#ffe0c2"
+primary-foreground = "#081a1b"
+border = "#201e18"
+destructive = "#e54d2e"

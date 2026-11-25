@@ -1,0 +1,27 @@
+name = "Vintage Paper"
+
+[shape]
+radius = 4
+padding = 5
+gap = 10
+border-width = 1
+
+[light]
+background = "#f5f1e6"
+surface = "#fffcf5"
+foreground = "#4a3f35"
+muted-foreground = "#7d6b56"
+primary = "#a67c52"
+primary-foreground = "#ffffff"
+border = "#dbd0ba"
+destructive = "#b54a35"
+
+[dark]
+background = "#2d2621"
+surface = "#3a322c"
+foreground = "#ece5d8"
+muted-foreground = "#c5bcac"
+primary = "#c0a080"
+primary-foreground = "#2d2621"
+border = "#4a4039"
+destructive = "#b54a35"

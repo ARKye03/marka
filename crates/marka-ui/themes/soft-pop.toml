@@ -1,0 +1,27 @@
+name = "Soft Pop"
+
+[shape]
+radius = 16
+padding = 5
+gap = 10
+border-width = 1
+
+[light]
+background = "#f7f9f3"
+surface = "#ffffff"
+foreground = "#000000"
+muted-foreground = "#333333"
+primary = "#4f46e5"
+primary-foreground = "#ffffff"
+border = "#000000"
+destructive = "#ef4444"
+
+[dark]
+background = "#000000"
+surface = "#1a212b"
+foreground = "#ffffff"
+muted-foreground = "#cccccc"
+primary = "#818cf8"
+primary-foreground = "#000000"
+border = "#545454"
+destructive = "#f87171"

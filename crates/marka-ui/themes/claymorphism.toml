@@ -1,0 +1,27 @@
+name = "Claymorphism"
+
+[shape]
+radius = 20
+padding = 5
+gap = 10
+border-width = 1
+
+[light]
+background = "#e7e5e4"
+surface = "#f5f5f4"
+foreground = "#1e293b"
+muted-foreground = "#6b7280"
+primary = "#6366f1"
+primary-foreground = "#ffffff"
+border = "#d6d3d1"
+destructive = "#ef4444"
+
+[dark]
+background = "#1e1b18"
+surface = "#2c2825"
+foreground = "#e2e8f0"
+muted-foreground = "#9ca3af"
+primary = "#818cf8"
+primary-foreground = "#1e1b18"
+border = "#3a3633"
+destructive = "#ef4444"

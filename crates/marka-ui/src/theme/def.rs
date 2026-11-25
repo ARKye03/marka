@@ -82,9 +82,58 @@ struct PaletteFile {
     occupied: Option<String>,
 }
 
-const MOCHA: &str = include_str!("../../themes/mocha.toml");
-const CATPPUCCIN: &str = include_str!("../../themes/catppuccin.toml");
-const MODERN_MINIMAL: &str = include_str!("../../themes/modern-minimal.toml");
+macro_rules! sources {
+    ($($id:literal),+ $(,)?) => {
+        &[$(($id, include_str!(concat!("../../themes/", $id, ".toml")))),+]
+    };
+}
+
+// `mocha` must stay first: it is the default and the fallback for user themes.
+const SOURCES: &[(&str, &str)] = sources![
+    "mocha",
+    "catppuccin",
+    "modern-minimal",
+    "amber-minimal",
+    "amethyst-haze",
+    "bold-tech",
+    "bubblegum",
+    "caffeine",
+    "candyland",
+    "claude",
+    "claymorphism",
+    "clean-slate",
+    "cosmic-night",
+    "cyberpunk",
+    "darkmatter",
+    "doom-64",
+    "elegant-luxury",
+    "graphite",
+    "kodama-grove",
+    "midnight-bloom",
+    "mocha-mousse",
+    "mono",
+    "nature",
+    "neo-brutalism",
+    "northern-lights",
+    "notebook",
+    "ocean-breeze",
+    "pastel-dreams",
+    "perpetuity",
+    "quantum-rose",
+    "retro-arcade",
+    "sage-garden",
+    "soft-pop",
+    "solar-dusk",
+    "starry-night",
+    "sunset-horizon",
+    "supabase",
+    "t3-chat",
+    "tangerine",
+    "twitter",
+    "vercel",
+    "vintage-paper",
+    "violet-bloom",
+];
 
 pub fn builtin() -> &'static ThemeDef {
     &builtins()[0]
@@ -93,17 +142,13 @@ pub fn builtin() -> &'static ThemeDef {
 pub fn builtins() -> &'static [ThemeDef] {
     static ALL: OnceLock<Vec<ThemeDef>> = OnceLock::new();
     ALL.get_or_init(|| {
-        [
-            ("mocha", MOCHA),
-            ("catppuccin", CATPPUCCIN),
-            ("modern-minimal", MODERN_MINIMAL),
-        ]
-        .into_iter()
-        .map(|(id, src)| {
-            let file = toml::from_str(src).expect("built-in theme is valid toml");
-            resolve(id, file, None)
-        })
-        .collect()
+        SOURCES
+            .iter()
+            .map(|(id, src)| {
+                let file = toml::from_str(src).expect("built-in theme is valid toml");
+                resolve(id, file, None)
+            })
+            .collect()
     })
 }
 
@@ -212,14 +257,64 @@ mod tests {
     #[test]
     fn builtins_complete() {
         let all = builtins();
+        assert_eq!(all.len(), 43);
         let ids: Vec<&str> = all.iter().map(|t| t.id.as_ref()).collect();
-        assert_eq!(ids, ["mocha", "catppuccin", "modern-minimal"]);
+        assert_eq!(ids[..3], ["mocha", "catppuccin", "modern-minimal"]);
+        let mut rest = ids[3..].to_vec();
+        rest.sort_unstable();
+        assert_eq!(ids[3..], rest);
         let cat = &all[1];
         let mm = &all[2];
         assert_eq!(cat.dark.surface, hsla(0x1e1e2e));
         assert_eq!(mm.light.surface, hsla(0xf3f4f6));
         assert_eq!(cat.shape.radius, 6.);
         assert_eq!(mm.shape.radius, 6.);
+    }
+
+    #[test]
+    fn builtin_ids_unique_and_match_files() {
+        let mut ids: Vec<&str> = SOURCES.iter().map(|(id, _)| *id).collect();
+        ids.sort_unstable();
+        assert!(ids.windows(2).all(|w| w[0] != w[1]), "duplicate id");
+        let dir = concat!(env!("CARGO_MANIFEST_DIR"), "/themes");
+        let mut stems: Vec<String> = std::fs::read_dir(dir)
+            .unwrap()
+            .map(|e| e.unwrap().path())
+            .filter(|p| p.extension().is_some_and(|e| e == "toml"))
+            .map(|p| p.file_stem().unwrap().to_str().unwrap().to_string())
+            .collect();
+        stems.sort_unstable();
+        assert_eq!(stems, ids);
+    }
+
+    #[test]
+    fn builtins_define_every_token() {
+        for (id, src) in SOURCES {
+            let f: ThemeFile = toml::from_str(src).unwrap();
+            assert!(f.name.is_some(), "{id}: name");
+            assert!(f.font.is_none(), "{id}: font");
+            let s = f.shape.unwrap_or_else(|| panic!("{id}: shape"));
+            assert!(
+                s.radius.is_some() && s.padding.is_some() && s.gap.is_some() && s.border_width.is_some(),
+                "{id}: shape fields"
+            );
+            for (mode, p) in [("light", f.light), ("dark", f.dark)] {
+                let p = p.unwrap_or_else(|| panic!("{id}: {mode}"));
+                for (tok, v) in [
+                    ("background", &p.background),
+                    ("surface", &p.surface),
+                    ("foreground", &p.foreground),
+                    ("muted-foreground", &p.muted_foreground),
+                    ("primary", &p.primary),
+                    ("primary-foreground", &p.primary_foreground),
+                    ("border", &p.border),
+                    ("destructive", &p.destructive),
+                ] {
+                    let v = v.as_deref().unwrap_or_else(|| panic!("{id}: {mode}.{tok}"));
+                    assert!(Rgba::try_from(v).is_ok(), "{id}: {mode}.{tok} invalid");
+                }
+            }
+        }
     }
 
     #[test]

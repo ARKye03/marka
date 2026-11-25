@@ -1,0 +1,27 @@
+name = "Nature"
+
+[shape]
+radius = 8
+padding = 5
+gap = 10
+border-width = 1
+
+[light]
+background = "#f8f5f0"
+surface = "#e8f5e9"
+foreground = "#3e2723"
+muted-foreground = "#6d4c41"
+primary = "#2e7d32"
+primary-foreground = "#ffffff"
+border = "#e0d6c9"
+destructive = "#c62828"
+
+[dark]
+background = "#1c2a1f"
+surface = "#2d3a2e"
+foreground = "#f0ebe5"
+muted-foreground = "#d7cfc4"
+primary = "#4caf50"
+primary-foreground = "#0a1f0c"
+border = "#3e4a3d"
+destructive = "#c62828"

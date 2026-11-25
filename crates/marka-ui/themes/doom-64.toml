@@ -1,0 +1,27 @@
+name = "Doom 64"
+
+[shape]
+radius = 0
+padding = 5
+gap = 10
+border-width = 1
+
+[light]
+background = "#cccccc"
+surface = "#b0b0b0"
+foreground = "#1f1f1f"
+muted-foreground = "#4a4a4a"
+primary = "#b71c1c"
+primary-foreground = "#ffffff"
+border = "#505050"
+destructive = "#ff6f00"
+
+[dark]
+background = "#1a1a1a"
+surface = "#2a2a2a"
+foreground = "#e0e0e0"
+muted-foreground = "#a0a0a0"
+primary = "#e53935"
+primary-foreground = "#ffffff"
+border = "#4a4a4a"
+destructive = "#ffa000"
