@@ -12,6 +12,13 @@ trait Manager {
     fn suspend(&self, interactive: bool) -> zbus::Result<()>;
     fn hibernate(&self, interactive: bool) -> zbus::Result<()>;
     fn can_hibernate(&self) -> zbus::Result<String>;
+    fn inhibit(
+        &self,
+        what: &str,
+        who: &str,
+        why: &str,
+        mode: &str,
+    ) -> zbus::Result<zbus::zvariant::OwnedFd>;
 }
 
 #[zbus::proxy(
@@ -24,6 +31,11 @@ trait Session {
     fn lock(&self) -> zbus::Result<()>;
     fn terminate(&self) -> zbus::Result<()>;
     fn set_brightness(&self, subsystem: &str, name: &str, value: u32) -> zbus::Result<()>;
+}
+
+/// Holds a logind inhibitor lock; dropping it releases the lock.
+pub struct Inhibitor {
+    _fd: zbus::zvariant::OwnedFd,
 }
 
 pub struct Logind {
@@ -62,6 +74,15 @@ impl Logind {
         Ok(answer == "yes")
     }
 
+    pub async fn inhibit_idle(&self, who: &str, why: &str) -> zbus::Result<Inhibitor> {
+        log::info!("logind: inhibit idle");
+        let fd = ManagerProxy::new(&self.conn)
+            .await?
+            .inhibit("idle", who, why, "block")
+            .await?;
+        Ok(Inhibitor { _fd: fd })
+    }
+
     pub async fn lock(&self) -> zbus::Result<()> {
         log::info!("logind: lock");
         SessionProxy::new(&self.conn).await?.lock().await
@@ -82,5 +103,20 @@ impl Logind {
             .await?
             .set_brightness(subsystem, name, value)
             .await
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    #[ignore = "needs system logind"]
+    fn inhibit_idle_acquires_and_releases() {
+        smol::block_on(async {
+            let logind = Logind::connect().await.unwrap();
+            let lock = logind.inhibit_idle("Marka test", "test").await;
+            assert!(lock.is_ok());
+        });
     }
 }

@@ -8,6 +8,6 @@ pub mod uptime;
 pub use backlight::Backlight;
 pub use battery::{Battery, BatteryInfo, ChargeState, battery_line};
 pub use coalesce::Coalescer;
-pub use logind::Logind;
+pub use logind::{Inhibitor, Logind};
 pub use profiles::{PowerProfiles, Profile, ProfilesInfo, degraded_message};
 pub use uptime::{format_uptime, uptime};
