@@ -14,7 +14,7 @@ use marka_system::{format_uptime, uptime, uptime::PROC_UPTIME};
 use marka_ui::{
     session::Action,
     slider::{Slider, SliderEvent},
-    theme::{ActiveTheme, Shape},
+    theme::{ActiveTheme, Shape, Theme},
 };
 
 use crate::layout::{LINE, Visible, main_height};
@@ -75,8 +75,9 @@ pub(crate) struct QuickMenu {
     pub(crate) avatar: Option<PathBuf>,
     pub(crate) uptime: SharedString,
     pub(crate) visible: Visible,
+    size: gpui::Size<gpui::Pixels>,
     focus: FocusHandle,
-    _subscriptions: [Subscription; 3],
+    _subscriptions: [Subscription; 4],
     _tick: Task<()>,
 }
 
@@ -118,8 +119,12 @@ impl QuickMenu {
                 if v != this.visible {
                     this.visible = v;
                     // Unverified live: layer-shell resize after the first configure.
-                    window.resize(panel_size(v, &cx.theme().shape));
+                    this.refit(window, cx);
                 }
+                cx.notify();
+            }),
+            cx.observe_global_in::<Theme>(window, |this, window, cx| {
+                this.refit(window, cx);
                 cx.notify();
             }),
         ];
@@ -153,9 +158,18 @@ impl QuickMenu {
                 .filter(|p| p.exists()),
             uptime: up.map(format_uptime).unwrap_or_default().into(),
             visible,
+            size: panel_size(visible, &cx.theme().shape),
             focus,
             _subscriptions: subscriptions,
             _tick: tick,
+        }
+    }
+
+    fn refit(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let s = panel_size(self.visible, &cx.theme().shape);
+        if s != self.size {
+            self.size = s;
+            window.resize(s);
         }
     }
 
@@ -194,6 +208,7 @@ impl Render for QuickMenu {
         };
         let t = cx.theme();
         let (p, s) = (t.palette, t.shape);
+        let font = t.font.clone();
         div()
             .size_full()
             .flex()
@@ -206,6 +221,7 @@ impl Render for QuickMenu {
             .bg(p.background)
             .text_color(p.foreground)
             .line_height(px(LINE))
+            .when_some(font, |d, f| d.font_family(f))
             .track_focus(&self.focus)
             .key_context(CONTEXT)
             .on_action(cx.listener(|this, _: &Close, window, cx| {

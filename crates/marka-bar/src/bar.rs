@@ -54,6 +54,7 @@ impl Render for Bar {
             .bg(t.palette.background)
             .text_color(t.palette.foreground)
             .text_sm()
+            .when_some(t.font.clone(), |d, f| d.font_family(f))
             .child(
                 div()
                     .flex_1()

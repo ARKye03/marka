@@ -99,7 +99,7 @@ pub struct Runner {
     height: f32,
     opened_at: Option<Instant>,
     edited_at: Option<Instant>,
-    _input_changed: Subscription,
+    _subscriptions: [Subscription; 2],
 }
 
 impl Runner {
@@ -108,6 +108,9 @@ impl Runner {
         let sub = cx.subscribe_in(&input, window, |this, _, _: &Changed, window, cx| {
             this.edited_at = Some(Instant::now());
             this.requery(window, cx);
+        });
+        let theme_sub = cx.observe_global_in::<Theme>(window, |this, window, cx| {
+            this.after_change(window, cx);
         });
         window.focus(&input.focus_handle(cx), cx);
         let mut this = Self {
@@ -120,7 +123,7 @@ impl Runner {
             height: ENTRY_H,
             opened_at: Some(received),
             edited_at: None,
-            _input_changed: sub,
+            _subscriptions: [sub, theme_sub],
         };
         this.requery(window, cx);
         this
@@ -402,6 +405,7 @@ impl Render for Runner {
             .items_stretch()
             .overflow_hidden()
             .text_color(t.palette.foreground)
+            .when_some(t.font.clone(), |d, f| d.font_family(f))
             .child(
                 div()
                     .h(px(ENTRY_H))

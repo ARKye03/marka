@@ -2,7 +2,7 @@ use std::time::Duration;
 
 use gpui::{
     AnyElement, App, AppContext as _, Bounds, ClickEvent, Context, FocusHandle, IntoElement,
-    KeyBinding, KeyDownEvent, Render, SharedString, Size, Task, Window, WindowBackgroundAppearance,
+    KeyBinding, KeyDownEvent, Render, SharedString, Size, Subscription, Task, Window, WindowBackgroundAppearance,
     WindowBounds, WindowHandle, WindowKind, WindowOptions, actions, div,
     layer_shell::{Anchor, KeyboardInteractivity, Layer, LayerShellOptions},
     point,
@@ -88,6 +88,7 @@ pub struct PowerMenu {
     focus: FocusHandle,
     uptime: SharedString,
     size: Size<gpui::Pixels>,
+    _theme: Subscription,
     _tick: Task<()>,
 }
 
@@ -96,6 +97,10 @@ impl PowerMenu {
         let focus = cx.focus_handle();
         window.focus(&focus, cx);
         let up = read_uptime();
+        let theme_sub = cx.observe_global_in::<Theme>(window, |this, window, cx| {
+            this.refit(window, cx);
+            cx.notify();
+        });
         // Wakes on each uptime minute boundary, re-reading /proc/uptime.
         let tick = cx.spawn(async move |this, cx| {
             let mut last = up;
@@ -120,6 +125,7 @@ impl PowerMenu {
             state,
             focus,
             uptime: up.map(format_uptime).unwrap_or_default().into(),
+            _theme: theme_sub,
             _tick: tick,
         }
     }
@@ -132,15 +138,7 @@ impl PowerMenu {
     fn apply(&mut self, outcome: Outcome, window: &mut Window, cx: &mut Context<Self>) {
         match outcome {
             Outcome::None => {
-                let buttons = match self.state.confirming {
-                    Some(_) => MenuState::confirm_buttons().len(),
-                    None => self.state.actions.len(),
-                };
-                let s = panel_size(buttons, &cx.theme().shape);
-                if s != self.size {
-                    self.size = s;
-                    window.resize(s);
-                }
+                self.refit(window, cx);
                 cx.notify();
             }
             Outcome::Close => close_window(window, cx),
@@ -148,6 +146,18 @@ impl PowerMenu {
                 close_window(window, cx);
                 cx.defer(move |cx| run_action(a, cx));
             }
+        }
+    }
+
+    fn refit(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let buttons = match self.state.confirming {
+            Some(_) => MenuState::confirm_buttons().len(),
+            None => self.state.actions.len(),
+        };
+        let s = panel_size(buttons, &cx.theme().shape);
+        if s != self.size {
+            self.size = s;
+            window.resize(s);
         }
     }
 
@@ -240,6 +250,7 @@ impl Render for PowerMenu {
             .justify_center()
             .gap(px(t.shape.gap))
             .text_color(t.palette.foreground)
+            .when_some(t.font.clone(), |d, f| d.font_family(f))
             .child(
                 div()
                     .h(px(LINE_H))
