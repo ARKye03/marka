@@ -1,9 +1,9 @@
 use std::path::PathBuf;
 
 use gpui::{
-    App, AppContext as _, Bounds, Context, Entity, FocusHandle, IntoElement, KeyBinding, Pixels,
-    Render, SharedString, Window, WindowBackgroundAppearance, WindowBounds, WindowHandle,
-    WindowKind, WindowOptions, actions, div,
+    App, AppContext as _, Bounds, Context, Entity, FocusHandle, IntoElement, KeyBinding, Render,
+    SharedString, Window, WindowBackgroundAppearance, WindowBounds, WindowHandle, WindowKind,
+    WindowOptions, actions, div,
     layer_shell::{Anchor, KeyboardInteractivity, Layer, LayerShellOptions},
     point,
     prelude::*,
@@ -12,6 +12,7 @@ use gpui::{
 use marka_system::{format_uptime, uptime, uptime::PROC_UPTIME};
 use marka_ui::{session::Action, slider::Slider, theme};
 
+use crate::layout::{BORDER, LINE, Visible, main_height};
 use crate::page::Page;
 use crate::{Services, sections};
 
@@ -19,20 +20,19 @@ actions!(quickmenu, [Close]);
 
 const CONTEXT: &str = "QuickMenu";
 const WIDTH: f32 = 400.;
-/// Taller than the main page so the first layout is unconstrained; resized after measuring.
-const INITIAL_H: f32 = 700.;
 
 pub(crate) fn bind_keys(cx: &mut App) {
     cx.bind_keys([KeyBinding::new("escape", Close, Some(CONTEXT))]);
 }
 
 pub(crate) fn open_menu(cx: &mut App) -> gpui::Result<WindowHandle<QuickMenu>> {
+    let visible = Visible::ALL;
     cx.open_window(
         WindowOptions {
             titlebar: None,
             window_bounds: Some(WindowBounds::Windowed(Bounds {
                 origin: point(px(0.), px(0.)),
-                size: size(px(WIDTH), px(INITIAL_H)),
+                size: size(px(WIDTH), px(main_height(visible))),
             })),
             app_id: Some("marka".to_string()),
             window_background: WindowBackgroundAppearance::Transparent,
@@ -47,7 +47,7 @@ pub(crate) fn open_menu(cx: &mut App) -> gpui::Result<WindowHandle<QuickMenu>> {
             }),
             ..Default::default()
         },
-        |window, cx| cx.new(|cx| QuickMenu::new(window, cx)),
+        |window, cx| cx.new(|cx| QuickMenu::new(visible, window, cx)),
     )
 }
 
@@ -58,12 +58,12 @@ pub(crate) struct QuickMenu {
     pub(crate) user: SharedString,
     pub(crate) avatar: Option<PathBuf>,
     pub(crate) uptime: SharedString,
+    pub(crate) visible: Visible,
     focus: FocusHandle,
-    height: Option<Pixels>,
 }
 
 impl QuickMenu {
-    fn new(window: &mut Window, cx: &mut Context<Self>) -> Self {
+    fn new(visible: Visible, window: &mut Window, cx: &mut Context<Self>) -> Self {
         let focus = cx.focus_handle();
         window.focus(&focus, cx);
         let up = std::fs::read_to_string(PROC_UPTIME)
@@ -78,8 +78,8 @@ impl QuickMenu {
                 .map(|h| PathBuf::from(h).join(".face.icon"))
                 .filter(|p| p.exists()),
             uptime: up.map(format_uptime).unwrap_or_default().into(),
+            visible,
             focus,
-            height: None,
         }
     }
 
@@ -115,48 +115,22 @@ impl Render for QuickMenu {
             Page::Main => sections::main_page(self, cx),
             page => sections::sub_page(page, cx),
         };
-        let measured = self.height.is_some();
-        let content = div()
-            .w_full()
-            .map(|s| if measured { s.flex_1() } else { s.flex_none() })
+        div()
+            .size_full()
             .flex()
             .flex_col()
             .gap(px(theme::GAP))
             .p(px(theme::GAP))
             .rounded(px(theme::PILL_RADIUS))
-            .border_1()
+            .border(px(BORDER))
             .border_color(theme::border())
             .bg(theme::bg())
             .text_color(theme::fg())
-            .children(body);
-
-        let mut root = div();
-        if !measured {
-            // One-shot: size the window to the main page's natural height.
-            let weak = cx.entity().downgrade();
-            root = root.on_children_prepainted(move |bounds, window, cx| {
-                let Some(h) = bounds.first().map(|b| b.size.height) else {
-                    return;
-                };
-                let weak = weak.clone();
-                window.defer(cx, move |window, cx| {
-                    let _ = weak.update(cx, |this, cx| {
-                        if this.height.is_none() {
-                            this.height = Some(h);
-                            window.resize(size(px(WIDTH), h));
-                            cx.notify();
-                        }
-                    });
-                });
-            });
-        }
-        root.size_full()
-            .flex()
-            .flex_col()
+            .line_height(px(LINE))
             .track_focus(&self.focus)
             .key_context(CONTEXT)
             .on_action(cx.listener(|_, _: &Close, window, cx| close_window(window, cx)))
-            .child(content)
+            .children(body)
     }
 }
 

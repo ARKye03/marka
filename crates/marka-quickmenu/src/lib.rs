@@ -1,3 +1,4 @@
+mod layout;
 mod page;
 mod sections;
 mod view;

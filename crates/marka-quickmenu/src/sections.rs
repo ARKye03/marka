@@ -12,25 +12,30 @@ use marka_ui::{
     widgets::{icon, icon_button},
 };
 
+use crate::layout::{BATTERY_H, BRIGHTNESS_H, DIVIDER_H, HEADER_H, PROFILES_H, SESSION_H, TILES_H};
 use crate::page::Page;
 use crate::view::QuickMenu;
 
 const AVATAR: f32 = 30.;
 
 pub(crate) fn main_page(menu: &QuickMenu, cx: &mut Context<QuickMenu>) -> Vec<AnyElement> {
-    vec![
+    let mut rows = vec![
         header(cx).into_any_element(),
         tiles(cx).into_any_element(),
         divider().into_any_element(),
-        hardware(menu).into_any_element(),
-        divider().into_any_element(),
-        session(menu, cx).into_any_element(),
-    ]
+    ];
+    if let Some(hw) = hardware(menu) {
+        rows.push(hw.into_any_element());
+        rows.push(divider().into_any_element());
+    }
+    rows.push(session(menu, cx).into_any_element());
+    rows
 }
 
 pub(crate) fn sub_page(page: Page, cx: &mut Context<QuickMenu>) -> Vec<AnyElement> {
     vec![
         div()
+            .h(px(HEADER_H))
             .flex()
             .items_center()
             .gap(px(theme::GAP))
@@ -55,7 +60,9 @@ pub(crate) fn sub_page(page: Page, cx: &mut Context<QuickMenu>) -> Vec<AnyElemen
 
 fn header(cx: &mut Context<QuickMenu>) -> impl IntoElement {
     div()
+        .h(px(HEADER_H))
         .flex()
+        .items_center()
         .justify_end()
         .gap(px(theme::GAP))
         .child(icon_button("theme", "icons/sun.svg", |_, _, _| {
@@ -94,7 +101,12 @@ fn tiles(cx: &mut Context<QuickMenu>) -> impl IntoElement {
     while let (Some(a), Some(b)) = (cells.next(), cells.next()) {
         rows.push(div().flex().gap(px(theme::GAP)).child(a).child(b));
     }
-    div().flex().flex_col().gap(px(theme::GAP)).children(rows)
+    div()
+        .h(px(TILES_H))
+        .flex()
+        .flex_col()
+        .gap(px(theme::GAP))
+        .children(rows)
 }
 
 fn stub_tile(
@@ -112,35 +124,51 @@ fn stub_tile(
     div().flex_1().min_w_0().flex().flex_col().child(t)
 }
 
-fn hardware(menu: &QuickMenu) -> impl IntoElement {
-    let profiles = [Profile::PowerSaver, Profile::Balanced, Profile::Performance]
-        .into_iter()
-        .map(|p| (p, p.icon(), SharedString::from(p.label())))
-        .collect();
-    div()
-        .flex()
-        .flex_col()
-        .gap(px(theme::GAP))
-        .child(
-            div()
-                .flex()
-                .items_center()
-                .gap(px(theme::GAP))
-                .child(icon("icons/brightness.svg", theme::fg()))
-                .child(div().flex_1().child(menu.brightness.clone())),
-        )
-        .child(
-            div()
-                .flex()
-                .items_center()
-                .gap(px(theme::GAP))
-                .text_sm()
-                .child(icon("icons/battery.svg", theme::fg()))
-                .child("—"),
-        )
-        .child(segmented("profiles", profiles, None, |p, _, _| {
-            log::debug!("stub: profile {}", p.id())
-        }))
+fn hardware(menu: &QuickMenu) -> Option<impl IntoElement> {
+    let v = menu.visible;
+    if !(v.brightness || v.battery || v.profiles) {
+        return None;
+    }
+    let brightness = v.brightness.then(|| {
+        div()
+            .h(px(BRIGHTNESS_H))
+            .flex()
+            .items_center()
+            .gap(px(theme::GAP))
+            .child(icon("icons/brightness.svg", theme::fg()))
+            .child(div().flex_1().child(menu.brightness.clone()))
+    });
+    let battery = v.battery.then(|| {
+        div()
+            .h(px(BATTERY_H))
+            .flex()
+            .items_center()
+            .gap(px(theme::GAP))
+            .text_sm()
+            .child(icon("icons/battery.svg", theme::fg()))
+            .child("—")
+    });
+    let profiles = v.profiles.then(|| {
+        let items = [Profile::PowerSaver, Profile::Balanced, Profile::Performance]
+            .into_iter()
+            .map(|p| (p, p.icon(), SharedString::from(p.label())))
+            .collect();
+        div().h(px(PROFILES_H)).flex().flex_col().child(segmented(
+            "profiles",
+            items,
+            None,
+            |p, _, _| log::debug!("stub: profile {}", p.id()),
+        ))
+    });
+    Some(
+        div()
+            .flex()
+            .flex_col()
+            .gap(px(theme::GAP))
+            .children(brightness)
+            .children(battery)
+            .children(profiles),
+    )
 }
 
 fn session(menu: &QuickMenu, cx: &mut Context<QuickMenu>) -> impl IntoElement {
@@ -177,6 +205,7 @@ fn session(menu: &QuickMenu, cx: &mut Context<QuickMenu>) -> impl IntoElement {
         ],
     };
     div()
+        .h(px(SESSION_H))
         .flex()
         .items_center()
         .gap(px(theme::GAP))
@@ -241,7 +270,7 @@ fn initials(user: &str) -> SharedString {
 }
 
 fn divider() -> Div {
-    div().h(px(1.)).bg(theme::border())
+    div().h(px(DIVIDER_H)).bg(theme::border())
 }
 
 /// A repeat click is the tail of the click that armed the confirm (✓ sits where Shut down was).

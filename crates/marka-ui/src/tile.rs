@@ -4,7 +4,7 @@ use gpui::{
 
 use crate::{theme, widgets::icon};
 
-const HEIGHT: f32 = 56.;
+pub const HEIGHT: f32 = 56.;
 
 type Handler = Box<dyn Fn(&ClickEvent, &mut Window, &mut App) + 'static>;
 
