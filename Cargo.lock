@@ -2850,6 +2850,7 @@ dependencies = [
  "marka-bar",
  "marka-ipc",
  "marka-powermenu",
+ "marka-quickmenu",
  "marka-runner",
  "marka-ui",
  "smol",
@@ -2878,6 +2879,7 @@ dependencies = [
  "gpui",
  "log",
  "marka-hyprland",
+ "marka-quickmenu",
  "marka-runner",
  "marka-ui",
  "smol",
@@ -2921,6 +2923,18 @@ version = "0.1.0"
 dependencies = [
  "gpui",
  "log",
+ "marka-system",
+ "marka-ui",
+ "smol",
+]
+
+[[package]]
+name = "marka-quickmenu"
+version = "0.1.0"
+dependencies = [
+ "gpui",
+ "log",
+ "marka-powermenu",
  "marka-system",
  "marka-ui",
  "smol",

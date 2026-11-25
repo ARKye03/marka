@@ -1,7 +1,7 @@
 pub mod state;
 mod view;
 
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 
 use gpui::{App, AppContext as _, Global, WindowHandle};
 use marka_system::Logind;
@@ -17,6 +17,13 @@ pub(crate) struct Services {
 }
 
 impl Global for Services {}
+
+static ON_OPEN: Mutex<Option<fn(&mut App)>> = Mutex::new(None);
+
+/// Runs `f` each time the menu opens; lets another menu close itself without a crate cycle.
+pub fn set_on_open(f: fn(&mut App)) {
+    *ON_OPEN.lock().unwrap_or_else(|e| e.into_inner()) = Some(f);
+}
 
 pub fn init(cx: &mut App) {
     view::bind_keys(cx);
@@ -56,6 +63,10 @@ pub fn toggle(cx: &mut App) {
             .is_ok()
     {
         return;
+    }
+    let on_open = *ON_OPEN.lock().unwrap_or_else(|e| e.into_inner());
+    if let Some(f) = on_open {
+        f(cx);
     }
     match open_menu(cx) {
         Ok(handle) => cx.global_mut::<Services>().window = Some(handle),

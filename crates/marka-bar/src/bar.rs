@@ -93,7 +93,9 @@ impl Render for Bar {
                     .child(stub_button("tray", "icons/tray.svg"))
                     .child(stub_button("volume", "icons/volume.svg"))
                     .child(self.clock.clone())
-                    .child(stub_button("power", "icons/power.svg")),
+                    .child(icon_button("power", "icons/power.svg", |_, _, cx| {
+                        cx.defer(marka_quickmenu::toggle)
+                    })),
             )
     }
 }

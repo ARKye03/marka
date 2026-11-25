@@ -1,0 +1,239 @@
+use std::path::PathBuf;
+
+use gpui::{AnyElement, Context, Div, IntoElement, SharedString, div, img, prelude::*, px};
+use marka_system::Profile;
+use marka_ui::{
+    segmented::segmented,
+    session::row_actions,
+    theme,
+    tile::tile,
+    widgets::{icon, icon_button},
+};
+
+use crate::page::Page;
+use crate::view::QuickMenu;
+
+const AVATAR: f32 = 30.;
+
+pub(crate) fn main_page(menu: &QuickMenu, cx: &mut Context<QuickMenu>) -> Vec<AnyElement> {
+    vec![
+        header(cx).into_any_element(),
+        tiles(cx).into_any_element(),
+        divider().into_any_element(),
+        hardware(menu).into_any_element(),
+        divider().into_any_element(),
+        session(menu, cx).into_any_element(),
+    ]
+}
+
+pub(crate) fn sub_page(page: Page, cx: &mut Context<QuickMenu>) -> Vec<AnyElement> {
+    vec![
+        div()
+            .flex()
+            .items_center()
+            .gap(px(theme::GAP))
+            .child(icon_button(
+                "back",
+                "icons/chevron-left.svg",
+                cx.listener(|this, _, _, cx| this.set_page(Page::Main, cx)),
+            ))
+            .child(div().text_sm().child(page.title()))
+            .into_any_element(),
+        div()
+            .flex_1()
+            .flex()
+            .items_center()
+            .justify_center()
+            .text_sm()
+            .text_color(theme::empty())
+            .child("Coming soon")
+            .into_any_element(),
+    ]
+}
+
+fn header(cx: &mut Context<QuickMenu>) -> impl IntoElement {
+    div()
+        .flex()
+        .justify_end()
+        .gap(px(theme::GAP))
+        .child(icon_button("theme", "icons/sun.svg", |_, _, _| {
+            log::debug!("stub: theme")
+        }))
+        .child(icon_button(
+            "settings",
+            "icons/settings.svg",
+            cx.listener(|this, _, _, cx| this.set_page(Page::Settings, cx)),
+        ))
+}
+
+fn tiles(cx: &mut Context<QuickMenu>) -> impl IntoElement {
+    let mut cells = [
+        stub_tile("wifi", "icons/wifi.svg", "Wi-Fi", Some(Page::Network), cx),
+        stub_tile(
+            "bluetooth",
+            "icons/bluetooth.svg",
+            "Bluetooth",
+            Some(Page::Bluetooth),
+            cx,
+        ),
+        stub_tile("audio", "icons/volume.svg", "Audio", Some(Page::Audio), cx),
+        stub_tile("dnd", "icons/dnd.svg", "Don't Disturb", None, cx),
+        stub_tile("clipboard", "icons/clipboard.svg", "Clipboard", None, cx),
+        stub_tile(
+            "night-light",
+            "icons/night.svg",
+            "Night Light",
+            Some(Page::NightLight),
+            cx,
+        ),
+    ]
+    .into_iter();
+    let mut rows = Vec::new();
+    while let (Some(a), Some(b)) = (cells.next(), cells.next()) {
+        rows.push(div().flex().gap(px(theme::GAP)).child(a).child(b));
+    }
+    div().flex().flex_col().gap(px(theme::GAP)).children(rows)
+}
+
+fn stub_tile(
+    id: &'static str,
+    icon_path: &'static str,
+    name: &'static str,
+    extras: Option<Page>,
+    cx: &mut Context<QuickMenu>,
+) -> Div {
+    let mut t = tile(id, icon_path, name.into(), "Off".into(), false)
+        .on_toggle(move |_, _, _| log::debug!("stub: {id}"));
+    if let Some(page) = extras {
+        t = t.on_extras(cx.listener(move |this, _, _, cx| this.set_page(page, cx)));
+    }
+    div().flex_1().min_w_0().flex().flex_col().child(t)
+}
+
+fn hardware(menu: &QuickMenu) -> impl IntoElement {
+    let profiles = [Profile::PowerSaver, Profile::Balanced, Profile::Performance]
+        .into_iter()
+        .map(|p| (p, p.icon(), SharedString::from(p.label())))
+        .collect();
+    div()
+        .flex()
+        .flex_col()
+        .gap(px(theme::GAP))
+        .child(
+            div()
+                .flex()
+                .items_center()
+                .gap(px(theme::GAP))
+                .child(icon("icons/brightness.svg", theme::fg()))
+                .child(div().flex_1().child(menu.brightness.clone())),
+        )
+        .child(
+            div()
+                .flex()
+                .items_center()
+                .gap(px(theme::GAP))
+                .text_sm()
+                .child(icon("icons/battery.svg", theme::fg()))
+                .child("—"),
+        )
+        .child(segmented("profiles", profiles, None, |p, _, _| {
+            log::debug!("stub: profile {}", p.id())
+        }))
+}
+
+fn session(menu: &QuickMenu, cx: &mut Context<QuickMenu>) -> impl IntoElement {
+    let right: Vec<AnyElement> = match menu.confirming {
+        None => row_actions()
+            .into_iter()
+            .map(|a| {
+                icon_button(
+                    a.key(),
+                    a.icon(),
+                    cx.listener(move |this, _, window, cx| this.session_click(a, window, cx)),
+                )
+                .into_any_element()
+            })
+            .collect(),
+        Some(a) => vec![
+            div().text_sm().child(a.confirm_prompt()).into_any_element(),
+            icon_button(
+                "cancel",
+                "icons/close.svg",
+                cx.listener(|this, _, _, cx| this.cancel_confirm(cx)),
+            )
+            .into_any_element(),
+            icon_button(
+                "confirm",
+                "icons/check.svg",
+                cx.listener(move |this, _, window, cx| this.run(a, window, cx)),
+            )
+            .into_any_element(),
+        ],
+    };
+    div()
+        .flex()
+        .items_center()
+        .gap(px(theme::GAP))
+        .child(avatar(menu.avatar.clone(), initials(&menu.user)))
+        .child(
+            div()
+                .flex_1()
+                .min_w_0()
+                .flex()
+                .flex_col()
+                .child(div().text_sm().truncate().child(menu.user.clone()))
+                .child(
+                    div()
+                        .text_xs()
+                        .text_color(theme::empty())
+                        .truncate()
+                        .child(menu.uptime.clone()),
+                ),
+        )
+        .child(
+            div()
+                .flex()
+                .items_center()
+                .gap(px(theme::PILL_PAD))
+                .children(right),
+        )
+}
+
+fn avatar(path: Option<PathBuf>, initials: SharedString) -> AnyElement {
+    let Some(path) = path else {
+        return initials_circle(initials).into_any_element();
+    };
+    let (a, b) = (initials.clone(), initials);
+    img(path)
+        .size(px(AVATAR))
+        .flex_none()
+        .rounded_full()
+        .with_fallback(move || initials_circle(a.clone()).into_any_element())
+        .with_loading(move || initials_circle(b.clone()).into_any_element())
+        .into_any_element()
+}
+
+fn initials_circle(initials: SharedString) -> Div {
+    div()
+        .size(px(AVATAR))
+        .flex_none()
+        .flex()
+        .items_center()
+        .justify_center()
+        .rounded_full()
+        .bg(theme::accent())
+        .text_sm()
+        .child(initials)
+}
+
+fn initials(user: &str) -> SharedString {
+    user.chars()
+        .next()
+        .map(|c| c.to_uppercase().collect::<String>())
+        .unwrap_or_default()
+        .into()
+}
+
+fn divider() -> Div {
+    div().h(px(1.)).bg(theme::border())
+}
