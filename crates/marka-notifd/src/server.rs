@@ -6,7 +6,7 @@ use zbus::Connection;
 use zbus::fdo::{RequestNameFlags, RequestNameReply};
 use zbus::zvariant::OwnedValue;
 
-use crate::hints::{self, uri_to_path};
+use crate::hints::{self, ImageRef};
 use crate::markup;
 use crate::model::{
     BODY_MAX, CloseReason, Icon, Notification, SUMMARY_MAX, actions_from_flat, truncate_chars,
@@ -143,13 +143,14 @@ impl Notifications {
         hints: HashMap<String, OwnedValue>,
         expire_timeout: i32,
     ) -> u32 {
-        let (id, replaced) = lock(&self.ids).resolve(replaces_id);
         let h = hints::parse(&hints);
-        let n = Notification {
+        let (app_icon, image) = load_icons(self::app_icon(&app_icon), h.image).await;
+        let (id, replaced) = lock(&self.ids).resolve(replaces_id);
+        let mut n = Notification {
             id,
             app_name,
-            app_icon: self::app_icon(&app_icon),
-            image: h.image,
+            app_icon,
+            image,
             summary: truncate_chars(&summary, SUMMARY_MAX),
             body: markup::parse(&truncate_chars(&body, BODY_MAX)),
             actions: actions_from_flat(&actions),
@@ -161,6 +162,7 @@ impl Notifications {
             sound: h.sound,
             desktop_entry: h.desktop_entry,
         };
+        n.promote_app_icon_thumb();
         let _ = self.tx.send(Event::Notified { n, replaced }).await;
         id
     }
@@ -181,13 +183,21 @@ impl Notifications {
     }
 }
 
-fn app_icon(s: &str) -> Icon {
+fn app_icon(s: &str) -> ImageRef {
     if s.is_empty() {
-        Icon::None
+        ImageRef::Icon(Icon::None)
     } else if s.starts_with('/') || s.starts_with("file://") {
-        Icon::Path(uri_to_path(s))
+        hints::image_ref(s)
     } else {
-        Icon::Themed(s.to_string())
+        ImageRef::Icon(Icon::Themed(s.to_string()))
+    }
+}
+
+async fn load_icons(app_icon: ImageRef, image: ImageRef) -> (Icon, Icon) {
+    if app_icon.is_file() || image.is_file() {
+        smol::unblock(move || (app_icon.load(), image.load())).await
+    } else {
+        (app_icon.load(), image.load())
     }
 }
 
@@ -240,7 +250,6 @@ mod tests {
     use smol::stream::StreamExt;
     use std::collections::HashMap;
     use std::os::unix::net::UnixStream;
-    use std::path::PathBuf;
     use zbus::zvariant::Value;
 
     #[zbus::proxy(
@@ -386,19 +395,61 @@ mod tests {
             assert_eq!(n.summary.chars().count(), crate::model::SUMMARY_MAX);
             assert_eq!(n.body.text.chars().count(), crate::model::BODY_MAX);
             assert_eq!(n.actions.len(), 4);
-            assert_eq!(n.app_icon, Icon::Path(PathBuf::from("/tmp/a b.png")));
+            assert_eq!((n.app_icon, n.image), (Icon::None, Icon::None));
         });
     }
 
     #[test]
     fn app_icon_mapping() {
-        assert_eq!(app_icon(""), Icon::None);
-        assert_eq!(app_icon("firefox"), Icon::Themed("firefox".into()));
-        assert_eq!(app_icon("/usr/x.png"), Icon::Path("/usr/x.png".into()));
+        assert_eq!(app_icon(""), ImageRef::Icon(Icon::None));
+        assert_eq!(
+            app_icon("firefox"),
+            ImageRef::Icon(Icon::Themed("firefox".into()))
+        );
+        assert_eq!(app_icon("/usr/x.png"), ImageRef::File("/usr/x.png".into()));
         assert_eq!(
             app_icon("file:///usr/x.png"),
-            Icon::Path("/usr/x.png".into())
+            ImageRef::File("/usr/x.png".into())
         );
+    }
+
+    async fn notify_icons(p: &NotificationsProxy<'_>, icon: &str, image_path: &str) -> u32 {
+        let mut hints = HashMap::new();
+        if !image_path.is_empty() {
+            hints.insert("image-path", Value::from(image_path));
+        }
+        p.notify("app", 0, icon, "Hi", "", &[], hints, -1)
+            .await
+            .unwrap()
+    }
+
+    #[test]
+    fn file_icons_become_thumbnails() {
+        smol::block_on(async {
+            let r = rig(1).await;
+            let dir = tempfile::tempdir().unwrap();
+            let png = dir.path().join("a.png");
+            image::RgbaImage::new(300, 300).save(&png).unwrap();
+            let png = png.to_str().unwrap();
+
+            notify_icons(&r.proxy, png, "/dev/zero").await;
+            let Event::Notified { n, .. } = r.rx.recv().await.unwrap() else {
+                panic!("expected Notified");
+            };
+            // A failed `image` leaves the slot free for the `app_icon` thumbnail.
+            assert_eq!(n.app_icon, Icon::None);
+            let Icon::Thumb(t) = n.image else {
+                panic!("expected thumb, got {:?}", n.image);
+            };
+            assert_eq!((t.width, t.height), (64, 64));
+
+            notify_icons(&r.proxy, "/dev/zero", png).await;
+            let Event::Notified { n, .. } = r.rx.recv().await.unwrap() else {
+                panic!("expected Notified");
+            };
+            assert_eq!(n.app_icon, Icon::None);
+            assert!(matches!(n.image, Icon::Thumb(_)));
+        });
     }
 
     #[test]

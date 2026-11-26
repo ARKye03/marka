@@ -36,12 +36,12 @@ pub struct Thumb {
     pub bgra: Arc<[u8]>,
 }
 
+/// Client-named files never stay paths: they are thumbnailed on arrival.
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub enum Icon {
     #[default]
     None,
     Themed(String),
-    Path(PathBuf),
     Thumb(Thumb),
 }
 
@@ -79,6 +79,15 @@ pub struct Notification {
     pub resident: bool,
     pub sound: SoundReq,
     pub desktop_entry: Option<String>,
+}
+
+impl Notification {
+    /// Only `image` thumbnails are persisted; with no `image`, an `app_icon` one renders the same there.
+    pub fn promote_app_icon_thumb(&mut self) {
+        if self.image == Icon::None && matches!(self.app_icon, Icon::Thumb(_)) {
+            self.image = std::mem::take(&mut self.app_icon);
+        }
+    }
 }
 
 pub fn truncate_chars(s: &str, max: usize) -> String {

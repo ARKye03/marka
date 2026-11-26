@@ -98,7 +98,6 @@ fn resolve_icon(n: &Notification) -> CardIcon {
     let from = |i: &Icon| match i {
         Icon::None => None,
         Icon::Themed(name) => icons::resolve(name).map(CardIcon::Path),
-        Icon::Path(p) => Some(CardIcon::Path(p.clone())),
         Icon::Thumb(t) => thumb_image(t).map(CardIcon::Image),
     };
     from(&n.image)

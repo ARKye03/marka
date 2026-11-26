@@ -1,3 +1,4 @@
+use crate::hints::ImageRef;
 use crate::history::History;
 use crate::markup::Markup;
 use crate::model::{Icon, Notification, SoundReq, Urgency};
@@ -39,6 +40,7 @@ fn sibling(path: &Path, suffix: &str) -> PathBuf {
 }
 
 /// On-disk form of `Icon`: pixel data lives in a PNG, so a thumb is only a marker.
+/// `Path` is only read from older files, and goes through the same safe loader as live paths.
 #[derive(Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 enum IconRepr {
@@ -53,7 +55,6 @@ impl From<&Icon> for IconRepr {
         match i {
             Icon::None => Self::None,
             Icon::Themed(s) => Self::Themed(s.clone()),
-            Icon::Path(p) => Self::Path(p.clone()),
             Icon::Thumb(_) => Self::Thumb(true),
         }
     }
@@ -64,7 +65,7 @@ impl IconRepr {
         match self {
             Self::None | Self::Thumb(false) => Icon::None,
             Self::Themed(s) => Icon::Themed(s),
-            Self::Path(p) => Icon::Path(p),
+            Self::Path(p) => ImageRef::File(p).load(),
             Self::Thumb(true) => thumb(),
         }
     }
@@ -120,7 +121,7 @@ impl From<&Notification> for Entry {
 
 fn entry_into_notification(e: Entry, dir: &Path) -> Notification {
     let id = e.id;
-    Notification {
+    let mut n = Notification {
         id,
         app_name: e.app_name,
         app_icon: e.app_icon.into_icon(|| Icon::None),
@@ -137,7 +138,9 @@ fn entry_into_notification(e: Entry, dir: &Path) -> Notification {
         resident: e.resident,
         sound: e.sound,
         desktop_entry: e.desktop_entry,
-    }
+    };
+    n.promote_app_icon_thumb();
+    n
 }
 
 /// Never writes through an existing path or symlink.
@@ -366,6 +369,32 @@ mod tests {
         assert!(b.resident);
         assert!(!b.transient);
         assert!(back.items().iter().all(|n| n.actions.is_empty()));
+    }
+
+    #[test]
+    fn legacy_path_icons_load_through_safe_loader() {
+        let dir = tempfile::tempdir().unwrap();
+        let png = dir.path().join("a.png");
+        image::RgbaImage::new(300, 300).save(&png).unwrap();
+        let entry = |id: u32, app_icon: &Path, image: &str| {
+            let mut e = serde_json::to_value(Entry::from(&sample(id, "x"))).unwrap();
+            e["app_icon"] = serde_json::json!({ "path": app_icon });
+            e["image"] = serde_json::json!({ "path": image });
+            e
+        };
+        write_json(
+            dir.path(),
+            &serde_json::json!({
+                "next_id": 3,
+                "items": [entry(2, Path::new("/dev/zero"), "/dev/zero"), entry(1, &png, "/missing.png")],
+            }),
+        );
+        let back = load(dir.path());
+        let z = back.get(2).unwrap();
+        assert_eq!((&z.app_icon, &z.image), (&Icon::None, &Icon::None));
+        let a = back.get(1).unwrap();
+        assert_eq!(a.app_icon, Icon::None);
+        assert!(matches!(&a.image, Icon::Thumb(t) if (t.width, t.height) == (64, 64)));
     }
 
     #[test]

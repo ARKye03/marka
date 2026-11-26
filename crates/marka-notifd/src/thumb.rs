@@ -3,7 +3,8 @@ use crate::model::Thumb;
 use image::imageops::{self, FilterType};
 use image::{ImageFormat, ImageReader, Limits, RgbaImage};
 use marka_apps::icons::pixels_to_bgra;
-use std::io::BufReader;
+use std::io::{BufReader, Cursor, Read};
+use std::os::unix::fs::OpenOptionsExt;
 use std::path::Path;
 use zbus::zvariant::Value;
 
@@ -74,6 +75,87 @@ pub fn from_value(v: &Value<'_>) -> Option<Thumb> {
         })
         .collect::<Option<Vec<u8>>>()?;
     from_pixels(w, h, stride, *alpha, &data)
+}
+
+/// Cap on image files read from client-supplied paths.
+pub const FILE_MAX: u64 = 16 * 1024 * 1024;
+const SVG_MAX: u64 = 1024 * 1024;
+
+/// Thumbnails an image file named by a client. Only regular files within `FILE_MAX` are read;
+/// opened non-blocking so a FIFO can't stall the caller.
+pub fn from_file(path: &Path) -> Option<Thumb> {
+    let file = std::fs::OpenOptions::new()
+        .read(true)
+        .custom_flags(libc::O_NONBLOCK)
+        .open(path)
+        .ok()?;
+    let meta = file.metadata().ok()?;
+    if !meta.is_file() || meta.len() > FILE_MAX {
+        return None;
+    }
+    let mut bytes = Vec::new();
+    file.take(FILE_MAX + 1).read_to_end(&mut bytes).ok()?;
+    if bytes.len() as u64 > FILE_MAX {
+        return None;
+    }
+    match image::guess_format(&bytes) {
+        Ok(format) => from_encoded(&bytes, format),
+        Err(_) if bytes.len() as u64 <= SVG_MAX => from_svg(&bytes),
+        Err(_) => None,
+    }
+}
+
+fn from_encoded(bytes: &[u8], format: ImageFormat) -> Option<Thumb> {
+    let mut reader = ImageReader::with_format(Cursor::new(bytes), format);
+    let mut limits = Limits::default();
+    limits.max_image_width = Some(4096);
+    limits.max_image_height = Some(4096);
+    limits.max_alloc = Some(MAX_PIXELS * 4 * 2);
+    reader.limits(limits);
+    let img = reader.decode().ok()?.into_rgba8();
+    let (w, h) = img.dimensions();
+    from_pixels(w, h, w * 4, true, img.as_raw())
+}
+
+fn from_svg(bytes: &[u8]) -> Option<Thumb> {
+    use resvg::{tiny_skia, usvg};
+    let opt = usvg::Options {
+        // The default resolver reads any path an `<image>` names.
+        image_href_resolver: usvg::ImageHrefResolver {
+            resolve_data: Box::new(|_, _, _| None),
+            resolve_string: Box::new(|_, _| None),
+        },
+        ..Default::default()
+    };
+    let tree = usvg::Tree::from_data(bytes, &opt).ok()?;
+    let size = tree.size();
+    let (sw, sh) = (size.width(), size.height());
+    let longest = sw.max(sh);
+    if !(longest.is_finite() && longest > 0.) {
+        return None;
+    }
+    let scale = THUMB_MAX as f32 / longest;
+    let px = |n: f32| ((n * scale).round() as u32).clamp(1, THUMB_MAX);
+    let (w, h) = (px(sw), px(sh));
+    let mut pixmap = tiny_skia::Pixmap::new(w, h)?;
+    resvg::render(
+        &tree,
+        tiny_skia::Transform::from_scale(scale, scale),
+        &mut pixmap.as_mut(),
+    );
+    let bgra: Vec<u8> = pixmap
+        .pixels()
+        .iter()
+        .flat_map(|p| {
+            let c = p.demultiply();
+            [c.blue(), c.green(), c.red(), c.alpha()]
+        })
+        .collect();
+    Some(Thumb {
+        width: w,
+        height: h,
+        bgra: bgra.into(),
+    })
 }
 
 fn swap_rb(px: &[u8]) -> Vec<u8> {
@@ -230,5 +312,97 @@ mod tests {
         let path = dir.path().join("big.png");
         image::RgbaImage::new(200, 200).save(&path).unwrap();
         assert_eq!(load_png(&path), None);
+    }
+    fn png(dir: &Path, name: &str, w: u32, h: u32) -> std::path::PathBuf {
+        let path = dir.join(name);
+        image::RgbaImage::new(w, h).save(&path).unwrap();
+        path
+    }
+
+    #[test]
+    fn file_png_is_thumbnailed() {
+        let dir = tempfile::tempdir().unwrap();
+        let t = from_file(&png(dir.path(), "a.png", 200, 100)).unwrap();
+        assert_eq!((t.width, t.height), (64, 32));
+    }
+
+    #[test]
+    fn file_jpeg_is_thumbnailed() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("a.jpg");
+        image::RgbImage::new(10, 20).save(&path).unwrap();
+        let t = from_file(&path).unwrap();
+        assert_eq!((t.width, t.height), (10, 20));
+    }
+
+    #[test]
+    fn file_svg_is_rasterized_small() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("a.svg");
+        std::fs::write(
+            &path,
+            r#"<svg xmlns="http://www.w3.org/2000/svg" width="100000" height="50000"><rect width="100000" height="50000" fill="red"/></svg>"#,
+        )
+        .unwrap();
+        let t = from_file(&path).unwrap();
+        assert_eq!((t.width, t.height), (64, 32));
+        assert_eq!(&t.bgra[0..4], &[0, 0, 255, 255]);
+    }
+
+    fn mkfifo(path: &Path) {
+        let c = std::ffi::CString::new(path.as_os_str().as_encoded_bytes()).unwrap();
+        assert_eq!(unsafe { libc::mkfifo(c.as_ptr(), 0o600) }, 0);
+    }
+
+    #[test]
+    fn svg_never_opens_linked_files() {
+        let dir = tempfile::tempdir().unwrap();
+        let fifo = dir.path().join("fifo");
+        mkfifo(&fifo);
+        // Opening a FIFO for writing blocks until someone opens it for reading.
+        let writer = std::thread::spawn({
+            let fifo = fifo.clone();
+            move || drop(std::fs::OpenOptions::new().write(true).open(fifo))
+        });
+        let path = dir.path().join("a.svg");
+        let svg = format!(
+            r#"<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" width="4" height="4"><image width="4" height="4" xlink:href="{}"/></svg>"#,
+            fifo.display()
+        );
+        std::fs::write(&path, svg).unwrap();
+        assert!(from_file(&path).is_some());
+        std::thread::sleep(std::time::Duration::from_millis(50));
+        let opened = writer.is_finished();
+        let _unblock = std::fs::OpenOptions::new()
+            .read(true)
+            .custom_flags(libc::O_NONBLOCK)
+            .open(&fifo);
+        writer.join().unwrap();
+        assert!(!opened, "the svg's linked file was opened");
+    }
+
+    #[test]
+    fn special_files_are_rejected() {
+        let dir = tempfile::tempdir().unwrap();
+        assert_eq!(from_file(Path::new("/dev/zero")), None);
+        assert_eq!(from_file(dir.path()), None);
+        assert_eq!(from_file(&dir.path().join("missing.png")), None);
+
+        let fifo = dir.path().join("fifo");
+        mkfifo(&fifo);
+        // Would block forever if opened without O_NONBLOCK.
+        assert_eq!(from_file(&fifo), None);
+    }
+
+    #[test]
+    fn oversized_files_are_rejected() {
+        let dir = tempfile::tempdir().unwrap();
+        let big = dir.path().join("big.png");
+        std::fs::File::create(&big)
+            .unwrap()
+            .set_len(FILE_MAX + 1)
+            .unwrap();
+        assert_eq!(from_file(&big), None);
+        assert_eq!(from_file(&png(dir.path(), "wide.png", 5000, 1)), None);
     }
 }

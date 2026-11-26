@@ -1,14 +1,41 @@
 use crate::model::{Icon, SoundReq, Urgency};
+use crate::thumb;
 use std::collections::HashMap;
 use std::ffi::OsString;
 use std::os::unix::ffi::OsStringExt;
 use std::path::PathBuf;
 use zbus::zvariant::{OwnedValue, Value};
 
+/// An icon as a client named it; a file is only read by `load`, off the async executor.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum ImageRef {
+    Icon(Icon),
+    File(PathBuf),
+}
+
+impl Default for ImageRef {
+    fn default() -> Self {
+        Self::Icon(Icon::None)
+    }
+}
+
+impl ImageRef {
+    pub fn is_file(&self) -> bool {
+        matches!(self, Self::File(_))
+    }
+
+    pub fn load(self) -> Icon {
+        match self {
+            Self::Icon(i) => i,
+            Self::File(p) => thumb::from_file(&p).map_or(Icon::None, Icon::Thumb),
+        }
+    }
+}
+
 #[derive(Debug, Clone, Default)]
 pub struct Hints {
     pub urgency: Urgency,
-    pub image: Icon,
+    pub image: ImageRef,
     pub sound: SoundReq,
     pub transient: bool,
     pub resident: bool,
@@ -44,10 +71,10 @@ pub fn parse(hints: &HashMap<String, OwnedValue>) -> Hints {
         .or_else(|| {
             ["image-path", "image_path"]
                 .iter()
-                .find_map(|k| string(k).map(|s| icon_from_str(&s)))
+                .find_map(|k| string(k).map(|s| image_ref(&s)))
         })
         .or_else(|| get("icon_data").and_then(raw_pixels))
-        .unwrap_or(Icon::None);
+        .unwrap_or_default();
 
     Hints {
         urgency,
@@ -66,11 +93,11 @@ pub(crate) fn strip_variants<'a, 'b>(mut v: &'b Value<'a>) -> &'b Value<'a> {
     v
 }
 
-fn icon_from_str(s: &str) -> Icon {
+pub(crate) fn image_ref(s: &str) -> ImageRef {
     if s.starts_with("file://") || s.contains('/') {
-        Icon::Path(uri_to_path(s))
+        ImageRef::File(uri_to_path(s))
     } else {
-        Icon::Themed(s.to_string())
+        ImageRef::Icon(Icon::Themed(s.to_string()))
     }
 }
 
@@ -99,8 +126,8 @@ pub(crate) fn uri_to_path(uri: &str) -> PathBuf {
     PathBuf::from(OsString::from_vec(out))
 }
 
-fn raw_pixels(v: &Value<'_>) -> Option<Icon> {
-    crate::thumb::from_value(v).map(Icon::Thumb)
+fn raw_pixels(v: &Value<'_>) -> Option<ImageRef> {
+    thumb::from_value(v).map(|t| ImageRef::Icon(Icon::Thumb(t)))
 }
 
 #[cfg(test)]
@@ -177,19 +204,29 @@ mod tests {
     }
 
     #[test]
+    fn image_ref_loads_files_safely() {
+        assert_eq!(ImageRef::File("/dev/zero".into()).load(), Icon::None);
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("a.png");
+        image::RgbaImage::new(2, 2).save(&path).unwrap();
+        assert!(matches!(ImageRef::File(path).load(), Icon::Thumb(_)));
+    }
+
+    #[test]
     fn image_path_precedence() {
+        let file = |p: &str| ImageRef::File(PathBuf::from(p));
         let h = parse(&map(vec![("image-path", s("/a.png"))]));
-        assert_eq!(h.image, Icon::Path(PathBuf::from("/a.png")));
+        assert_eq!(h.image, file("/a.png"));
         let h = parse(&map(vec![("image-path", s("dialog-info"))]));
-        assert_eq!(h.image, Icon::Themed("dialog-info".into()));
+        assert_eq!(h.image, ImageRef::Icon(Icon::Themed("dialog-info".into())));
         let h = parse(&map(vec![("image-path", s("file:///a.png"))]));
-        assert_eq!(h.image, Icon::Path(PathBuf::from("/a.png")));
+        assert_eq!(h.image, file("/a.png"));
         let h = parse(&map(vec![
             ("image_path", s("/b.png")),
             ("image-path", s("/a.png")),
         ]));
-        assert_eq!(h.image, Icon::Path(PathBuf::from("/a.png")));
-        assert_eq!(parse(&map(vec![])).image, Icon::None);
+        assert_eq!(h.image, file("/a.png"));
+        assert_eq!(parse(&map(vec![])).image, ImageRef::default());
     }
 
     #[test]
@@ -205,7 +242,7 @@ mod tests {
             Value::Array(arr),
         ));
         let h = parse(&map(vec![("image-data", Value::Structure(st))]));
-        let Icon::Thumb(t) = h.image else {
+        let ImageRef::Icon(Icon::Thumb(t)) = h.image else {
             panic!("expected thumb");
         };
         assert_eq!((t.width, t.height), (1, 1));

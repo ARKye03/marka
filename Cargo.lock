@@ -3352,8 +3352,10 @@ version = "0.1.0"
 dependencies = [
  "chrono",
  "image",
+ "libc",
  "log",
  "marka-apps",
+ "resvg",
  "serde",
  "serde_json",
  "smol",
