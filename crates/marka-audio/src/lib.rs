@@ -2,6 +2,8 @@
 #![allow(dead_code)]
 
 mod model;
+mod props;
+mod reducer;
 mod volume;
 
 pub use model::*;
