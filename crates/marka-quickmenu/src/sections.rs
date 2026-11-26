@@ -213,7 +213,10 @@ fn tiles(cx: &mut Context<QuickMenu>) -> impl IntoElement {
     .disabled(view.disabled)
     .on_toggle(cx.listener(|_, _, _, cx| services::clipboard_toggle(cx)));
     let mut cells = [
-        stub_tile("wifi", "icons/wifi.svg", "Wi-Fi", Some(Page::Network), cx),
+        marka_network::tile(cx).on_extras(cx.listener(|this, _, _, cx| {
+            this.set_page(Page::Network, cx);
+            marka_network::scan(cx);
+        })),
         stub_tile(
             "bluetooth",
             "icons/bluetooth.svg",
