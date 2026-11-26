@@ -21,6 +21,8 @@ pub struct Capture {
     pub desktop: Option<Arc<Desktop>>,
     pub clipboard: Option<Arc<Clipboard>>,
     pub pending: Pending,
+    pub stopping: bool,
+    pub kill_timer: Option<Task<()>>,
 }
 
 impl Capture {
@@ -36,6 +38,8 @@ impl Capture {
             desktop: None,
             clipboard: None,
             pending: Pending::default(),
+            stopping: false,
+            kill_timer: None,
         }
     }
 }

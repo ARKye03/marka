@@ -14,7 +14,7 @@ use crate::overlay::{self, Overlay};
 use crate::services::state;
 use crate::{actions, thumbnail};
 
-const REPAINT: Duration = Duration::from_millis(50);
+pub(crate) const REPAINT: Duration = Duration::from_millis(50);
 const HYPR_LIMIT: Duration = Duration::from_secs(1);
 
 pub struct Scene {
@@ -59,6 +59,10 @@ pub fn prepare(cx: &mut App) -> Task<Result<Scene, CaptureError>> {
             windows,
         })
     })
+}
+
+pub(crate) async fn focused() -> Option<MonitorInfo> {
+    focused_monitor(&Hypr::from_env().ok()?).await
 }
 
 async fn focused_monitor(hypr: &Hypr) -> Option<MonitorInfo> {
