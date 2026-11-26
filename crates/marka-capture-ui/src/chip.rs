@@ -62,7 +62,7 @@ impl Render for Chip {
     fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let phase = self.phase(cx);
         let Some(text) = label(phase, Instant::now()) else {
-            return div();
+            return div().hidden();
         };
         let t = cx.theme().clone();
         let lead = match phase {
