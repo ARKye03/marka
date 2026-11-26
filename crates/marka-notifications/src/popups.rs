@@ -169,6 +169,11 @@ impl Popups {
         self.items.iter()
     }
 
+    /// On screen and not leaving.
+    pub fn is_shown(&self, id: u32) -> bool {
+        self.items.iter().any(|p| p.id == id && !p.is_leaving())
+    }
+
     pub fn ids(&self) -> impl Iterator<Item = u32> + '_ {
         self.items.iter().map(|p| p.id)
     }
@@ -178,8 +183,9 @@ pub fn should_popup(urgency: Urgency, dnd: bool, center_open: bool) -> bool {
     !center_open && (!dnd || urgency == Urgency::Critical)
 }
 
-pub fn should_sound(sound: &SoundReq, dnd: bool) -> bool {
-    !dnd && !matches!(sound, SoundReq::Suppressed)
+/// `updating`: an in-place replace of a popup still on screen, e.g. an OSD-style `-r` update.
+pub fn should_sound(sound: &SoundReq, dnd: bool, updating: bool) -> bool {
+    !dnd && !updating && !matches!(sound, SoundReq::Suppressed)
 }
 
 #[cfg(test)]
@@ -540,9 +546,10 @@ mod tests {
         assert!(should_popup(Urgency::Critical, true, false));
         assert!(!should_popup(Urgency::Critical, false, true));
         assert!(should_popup(Urgency::Low, false, false));
-        assert!(!should_sound(&SoundReq::Default, true));
-        assert!(!should_sound(&SoundReq::Suppressed, false));
-        assert!(should_sound(&SoundReq::Default, false));
-        assert!(should_sound(&SoundReq::Named("x".into()), false));
+        assert!(!should_sound(&SoundReq::Default, true, false));
+        assert!(!should_sound(&SoundReq::Suppressed, false, false));
+        assert!(should_sound(&SoundReq::Default, false, false));
+        assert!(should_sound(&SoundReq::Named("x".into()), false, false));
+        assert!(!should_sound(&SoundReq::Default, false, true));
     }
 }

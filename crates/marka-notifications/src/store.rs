@@ -26,8 +26,10 @@ pub struct Store {
     pub history: History,
     pub popups: Popups,
     pub center_open: bool,
-    /// Popups whose notification is not in history: transient ones, or ones removed while still leaving.
+    /// Popups whose notification is not in history: transient, evicted by the cap, or removed while leaving.
     popup_only: HashMap<u32, Notification>,
+    /// `NotificationClosed` still owed once these ids are gone: transient and cap-evicted entries.
+    pending_close: HashMap<u32, CloseReason>,
     /// Resolved card icons (incl. decoded thumbnails), dropped with the notification.
     icons: RefCell<HashMap<u32, CardIcon>>,
     /// Evicted images still in a window's sprite atlas; windows drain this on render.
@@ -38,6 +40,10 @@ pub struct Store {
     dir: PathBuf,
     save_task: Option<Task<()>>,
     wake_task: Option<Task<()>>,
+    #[cfg(test)]
+    closed_log: Vec<(u32, CloseReason)>,
+    #[cfg(test)]
+    played: Vec<u32>,
 }
 
 impl Store {
@@ -47,6 +53,7 @@ impl Store {
             popups: Popups::default(),
             center_open: false,
             popup_only: HashMap::new(),
+            pending_close: HashMap::new(),
             icons: RefCell::new(HashMap::new()),
             pending_drops: Vec::new(),
             received: HashMap::new(),
@@ -55,6 +62,10 @@ impl Store {
             dir,
             save_task: None,
             wake_task: None,
+            #[cfg(test)]
+            closed_log: Vec::new(),
+            #[cfg(test)]
+            played: Vec::new(),
         }
     }
 
@@ -88,7 +99,7 @@ impl Store {
         std::mem::take(&mut self.pending_drops)
     }
 
-    /// Wall-clock time the popup for `id` was received, once; for the perf log.
+    /// When (monotonic) the popup for `id` was received, once; for the perf log.
     pub(crate) fn take_received(&mut self, id: u32) -> Option<std::time::Instant> {
         self.received.remove(&id)
     }
@@ -102,19 +113,22 @@ impl Store {
     pub(crate) fn on_event(&mut self, ev: Event, cx: &mut Context<Self>) {
         let now = now(cx);
         match ev {
-            Event::Notified { n, .. } => {
+            Event::Notified { n, replaced } => {
                 let id = n.id;
                 self.forget_icon(id);
                 let dnd = settings_store::settings(cx).dnd;
+                let updating = replaced && self.popups.is_shown(id);
                 if should_popup(n.urgency, dnd, self.center_open) {
                     self.popups
                         .show(id, popup_timeout(n.urgency, n.expire_timeout), now);
                     self.received.insert(id, Instant::now());
                 }
-                if should_sound(&n.sound, dnd)
-                    && let Some(player) = &self.player
-                {
-                    player.play(&n.sound);
+                if should_sound(&n.sound, dnd, updating) {
+                    #[cfg(test)]
+                    self.played.push(id);
+                    if let Some(player) = &self.player {
+                        player.play(&n.sound);
+                    }
                 }
                 if n.transient {
                     self.history.remove(id);
@@ -122,10 +136,24 @@ impl Store {
                         .set_next_id(self.history.next_id().max(id.saturating_add(1)));
                     self.schedule_save(cx);
                     self.popup_only.insert(id, n);
+                    self.pending_close.insert(id, CloseReason::Expired);
                 } else {
                     self.popup_only.remove(&id);
+                    self.pending_close.remove(&id);
                     let evicted = self.history.upsert(n);
-                    self.retire(evicted);
+                    let ids: Vec<u32> = evicted.iter().map(|e| e.id).collect();
+                    for old in evicted {
+                        let old_id = old.id;
+                        // Still on screen: keep its content until the popup leaves, then close.
+                        let reason = if self.popups.ids().any(|p| p == old_id) {
+                            self.popup_only.insert(old_id, old);
+                            CloseReason::Expired
+                        } else {
+                            CloseReason::Undefined
+                        };
+                        self.pending_close.insert(old_id, reason);
+                    }
+                    self.retire(ids, cx);
                     self.schedule_save(cx);
                 }
                 if self.popups_or_history(id) {
@@ -134,15 +162,12 @@ impl Store {
                         server.add_live([id]);
                     }
                 } else {
-                    self.retire([id]);
+                    self.retire([id], cx);
                 }
             }
             Event::Closed(id) => {
                 self.take(id, now, cx);
-                self.emit(
-                    cx,
-                    move |s| async move { s.closed(id, CloseReason::Call).await },
-                );
+                self.emit_closed(vec![(id, CloseReason::Call)], cx);
             }
         }
         self.changed(cx);
@@ -151,15 +176,16 @@ impl Store {
     /// Center ✕: removes from history and popups.
     pub fn dismiss(&mut self, id: u32, cx: &mut Context<Self>) {
         self.take(id, now(cx), cx);
-        self.emit(cx, move |s| async move {
-            s.closed(id, CloseReason::Dismissed).await
-        });
+        self.emit_closed(vec![(id, CloseReason::Dismissed)], cx);
         self.changed(cx);
     }
 
     /// Popup ✕: the entry stays in history.
     pub fn hide_popup(&mut self, id: u32, cx: &mut Context<Self>) {
         self.popups.dismiss(id, now(cx));
+        if let Some(reason) = self.pending_close.get_mut(&id) {
+            *reason = CloseReason::Dismissed;
+        }
         self.changed(cx);
     }
 
@@ -167,6 +193,10 @@ impl Store {
         let remove = !self.get(id).is_some_and(|n| n.resident);
         if remove {
             self.take(id, now(cx), cx);
+        }
+        #[cfg(test)]
+        if remove {
+            self.closed_log.push((id, CloseReason::Dismissed));
         }
         let key = key.to_string();
         // One task so `ActionInvoked` is emitted before `NotificationClosed`.
@@ -185,11 +215,12 @@ impl Store {
         for &id in &ids {
             self.take(id, now, cx);
         }
-        self.emit(cx, move |s| async move {
-            for id in ids {
-                s.closed(id, CloseReason::Dismissed).await;
-            }
-        });
+        self.emit_closed(
+            ids.into_iter()
+                .map(|id| (id, CloseReason::Dismissed))
+                .collect(),
+            cx,
+        );
         self.changed(cx);
     }
 
@@ -205,13 +236,18 @@ impl Store {
             let ids: Vec<u32> = self.popups.ids().collect();
             self.popups.clear();
             self.received.clear();
-            self.retire(ids);
+            self.retire(ids, cx);
         }
         self.changed(cx);
     }
 
     /// Removes `id` from history; a visible popup animates out, keeping its content until gone.
+    /// The caller emits `NotificationClosed`.
     fn take(&mut self, id: u32, now: Instant, cx: &mut Context<Self>) {
+        self.pending_close.remove(&id);
+        if let Some(server) = &self.server {
+            server.remove_live([id]);
+        }
         if let Some(n) = self.history.remove(id) {
             self.schedule_save(cx);
             if self.popups.ids().any(|p| p == id) {
@@ -229,21 +265,39 @@ impl Store {
 
     /// Drops ids held nowhere anymore from the server's live set.
     /// Deltas only: a reset could clobber ids the server allocated for events still queued.
-    fn retire(&mut self, ids: impl IntoIterator<Item = u32>) {
+    fn retire(&mut self, ids: impl IntoIterator<Item = u32>, cx: &mut Context<Self>) {
         let gone: Vec<u32> = ids
             .into_iter()
             .filter(|&id| !self.popups_or_history(id))
             .collect();
+        let mut closed = Vec::new();
         for &id in &gone {
             self.popup_only.remove(&id);
             self.received.remove(&id);
             self.forget_icon(id);
+            if let Some(reason) = self.pending_close.remove(&id) {
+                closed.push((id, reason));
+            }
         }
         if let Some(server) = &self.server
             && !gone.is_empty()
         {
             server.remove_live(gone);
         }
+        self.emit_closed(closed, cx);
+    }
+
+    fn emit_closed(&mut self, closed: Vec<(u32, CloseReason)>, cx: &mut Context<Self>) {
+        if closed.is_empty() {
+            return;
+        }
+        #[cfg(test)]
+        self.closed_log.extend(closed.iter().copied());
+        self.emit(cx, move |s| async move {
+            for (id, reason) in closed {
+                s.closed(id, reason).await;
+            }
+        });
     }
 
     fn emit<F, Fut>(&self, cx: &mut Context<Self>, f: F)
@@ -279,7 +333,7 @@ impl Store {
                 s.popups.tick(now(cx));
                 let popups = &s.popups;
                 s.received.retain(|id, _| popups.ids().any(|p| p == *id));
-                s.retire(before);
+                s.retire(before, cx);
                 s.changed(cx);
             });
         }));
@@ -584,5 +638,155 @@ pub(crate) mod tests {
         cx.run_until_parked();
         assert!(file.exists());
         assert_eq!(persist::load(&dir.path().join("state")).items().len(), 1);
+    }
+    fn closed_log(store: &Entity<Store>, cx: &mut TestAppContext) -> Vec<(u32, CloseReason)> {
+        store.read_with(cx, |s, _| s.closed_log.clone())
+    }
+
+    fn settle(cx: &mut TestAppContext, d: Duration) {
+        cx.executor().advance_clock(d);
+        cx.run_until_parked();
+    }
+
+    #[gpui::test]
+    fn evicted_entry_keeps_its_popup(cx: &mut TestAppContext) {
+        let (store, _dir) = setup(cx);
+        cx.update(|cx| settings_store::update(cx, |s| s.dnd = true));
+        feed(&store, cx, notified(note(1, Urgency::Critical)));
+        for id in 2..=101 {
+            feed(&store, cx, notified(note(id, Urgency::Normal)));
+        }
+        assert!(!history_ids(&store, cx).contains(&1));
+        assert_eq!(visible(&store, cx), [1]);
+        assert!(store.read_with(cx, |s, _| s.get(1).is_some()));
+        assert!(closed_log(&store, cx).is_empty());
+
+        store.update(cx, |s, cx| s.hide_popup(1, cx));
+        settle(cx, ANIM);
+        assert!(store.read_with(cx, |s, _| s.popups.is_empty() && s.get(1).is_none()));
+        assert_eq!(closed_log(&store, cx), [(1, CloseReason::Dismissed)]);
+    }
+
+    #[gpui::test]
+    fn evicted_entry_without_popup_is_closed(cx: &mut TestAppContext) {
+        let (store, _dir) = setup(cx);
+        cx.update(|cx| settings_store::update(cx, |s| s.dnd = true));
+        for id in 1..=101 {
+            feed(&store, cx, notified(note(id, Urgency::Normal)));
+        }
+        assert_eq!(closed_log(&store, cx), [(1, CloseReason::Undefined)]);
+    }
+
+    fn transient(id: u32, urgency: Urgency) -> Notification {
+        let mut n = note(id, urgency);
+        n.transient = true;
+        n
+    }
+
+    #[gpui::test]
+    fn transient_expiry_emits_expired(cx: &mut TestAppContext) {
+        let (store, _dir) = setup(cx);
+        feed(&store, cx, notified(transient(1, Urgency::Normal)));
+        feed(&store, cx, notified(note(2, Urgency::Normal)));
+        settle(cx, Duration::from_secs(5));
+        settle(cx, ANIM);
+        assert!(store.read_with(cx, |s, _| s.popups.is_empty()));
+        assert_eq!(closed_log(&store, cx), [(1, CloseReason::Expired)]);
+    }
+
+    #[gpui::test]
+    fn unshown_transient_emits_expired(cx: &mut TestAppContext) {
+        let (store, _dir) = setup(cx);
+        cx.update(|cx| settings_store::update(cx, |s| s.dnd = true));
+        feed(&store, cx, notified(transient(1, Urgency::Normal)));
+        assert_eq!(closed_log(&store, cx), [(1, CloseReason::Expired)]);
+    }
+
+    #[gpui::test]
+    fn transient_dropped_by_center_emits_expired(cx: &mut TestAppContext) {
+        let (store, _dir) = setup(cx);
+        feed(&store, cx, notified(transient(1, Urgency::Normal)));
+        store.update(cx, |s, cx| s.set_center_open(true, cx));
+        assert_eq!(closed_log(&store, cx), [(1, CloseReason::Expired)]);
+    }
+
+    #[gpui::test]
+    fn transient_popup_close_emits_dismissed(cx: &mut TestAppContext) {
+        let (store, _dir) = setup(cx);
+        feed(&store, cx, notified(transient(1, Urgency::Normal)));
+        store.update(cx, |s, cx| s.hide_popup(1, cx));
+        settle(cx, ANIM);
+        assert_eq!(closed_log(&store, cx), [(1, CloseReason::Dismissed)]);
+    }
+
+    #[gpui::test]
+    fn transient_closed_by_app_signals_once(cx: &mut TestAppContext) {
+        let (store, _dir) = setup(cx);
+        feed(&store, cx, notified(transient(1, Urgency::Normal)));
+        feed(&store, cx, Event::Closed(1));
+        settle(cx, ANIM);
+        assert_eq!(closed_log(&store, cx), [(1, CloseReason::Call)]);
+    }
+
+    #[gpui::test]
+    fn transient_made_persistent_owes_nothing(cx: &mut TestAppContext) {
+        let (store, _dir) = setup(cx);
+        feed(&store, cx, notified(transient(1, Urgency::Normal)));
+        feed(
+            &store,
+            cx,
+            Event::Notified {
+                n: note(1, Urgency::Normal),
+                replaced: true,
+            },
+        );
+        settle(cx, Duration::from_secs(5));
+        settle(cx, ANIM);
+        assert_eq!(history_ids(&store, cx), [1]);
+        assert!(closed_log(&store, cx).is_empty());
+    }
+
+    #[gpui::test]
+    fn popup_expiry_keeps_history_silent(cx: &mut TestAppContext) {
+        let (store, _dir) = setup(cx);
+        feed(&store, cx, notified(note(1, Urgency::Normal)));
+        settle(cx, Duration::from_secs(5));
+        settle(cx, ANIM);
+        assert!(closed_log(&store, cx).is_empty());
+    }
+
+    fn with_sound(id: u32) -> Notification {
+        let mut n = note(id, Urgency::Normal);
+        n.sound = SoundReq::Default;
+        n
+    }
+
+    #[gpui::test]
+    fn replacing_a_visible_popup_is_silent(cx: &mut TestAppContext) {
+        let (store, _dir) = setup(cx);
+        let played = |store: &Entity<Store>, cx: &mut TestAppContext| {
+            store.read_with(cx, |s, _| s.played.clone())
+        };
+        feed(&store, cx, notified(with_sound(1)));
+        feed(
+            &store,
+            cx,
+            Event::Notified {
+                n: with_sound(1),
+                replaced: true,
+            },
+        );
+        assert_eq!(played(&store, cx), [1]);
+        settle(cx, Duration::from_secs(5));
+        settle(cx, ANIM);
+        feed(
+            &store,
+            cx,
+            Event::Notified {
+                n: with_sound(1),
+                replaced: true,
+            },
+        );
+        assert_eq!(played(&store, cx), [1, 1]);
     }
 }

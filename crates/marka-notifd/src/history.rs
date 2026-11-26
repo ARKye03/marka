@@ -25,16 +25,14 @@ impl History {
         self.items.iter().find(|n| n.id == id)
     }
 
-    /// Inserts or replaces at the top; returns ids evicted by the cap.
-    pub fn upsert(&mut self, n: Notification) -> Vec<u32> {
+    /// Inserts or replaces at the top; returns the entries evicted by the cap.
+    pub fn upsert(&mut self, n: Notification) -> Vec<Notification> {
         self.items.retain(|x| x.id != n.id);
         self.next_id = self.next_id.max(n.id.saturating_add(1));
         self.items.insert(0, n);
         let mut evicted = Vec::new();
         while self.items.len() > HISTORY_CAP {
-            if let Some(old) = self.items.pop() {
-                evicted.push(old.id);
-            }
+            evicted.extend(self.items.pop());
         }
         evicted
     }
@@ -115,7 +113,7 @@ mod tests {
         let mut h = History::new(1);
         let mut evicted = vec![];
         for i in 1..=105 {
-            evicted.extend(h.upsert(sample(i, "x")));
+            evicted.extend(h.upsert(sample(i, "x")).into_iter().map(|n| n.id));
         }
         assert_eq!(h.items().len(), HISTORY_CAP);
         assert_eq!(evicted, [1, 2, 3, 4, 5]);
