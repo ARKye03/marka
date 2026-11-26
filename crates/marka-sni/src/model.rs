@@ -200,7 +200,11 @@ pub struct ScrollAccum {
 }
 
 fn drain(acc: &mut f32, delta: f32, axis: Orientation, out: &mut Vec<(i32, Orientation)>) {
-    *acc += delta;
+    if !delta.is_finite() {
+        return;
+    }
+    // Bounds the loop below: subtracting 120 from a huge f32 changes nothing.
+    *acc += delta.clamp(-1200., 1200.);
     while acc.abs() >= 120. {
         let step = 120. * acc.signum();
         *acc -= step;
@@ -357,5 +361,14 @@ mod tests {
         assert_eq!(s.y, -10.);
         assert_eq!(s.push(240., 0.), [(120, Horizontal), (120, Horizontal)]);
         assert_eq!(Vertical.as_str(), "vertical");
+    }
+
+    #[test]
+    fn scroll_ignores_non_finite_and_bounds_huge_deltas() {
+        let mut s = ScrollAccum::default();
+        assert_eq!(s.push(f32::NAN, f32::INFINITY), []);
+        assert_eq!(s.push(f32::NEG_INFINITY, 0.), []);
+        assert_eq!(s.push(0., f32::MAX).len(), 10);
+        assert_eq!(s.push(f32::MIN, 0.).len(), 10);
     }
 }
