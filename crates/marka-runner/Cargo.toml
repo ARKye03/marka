@@ -12,4 +12,3 @@ smol.workspace = true
 log.workspace = true
 marka-ui = { path = "../marka-ui" }
 image = { version = "0.25", default-features = false }
-unicode-segmentation = "1.13.3"

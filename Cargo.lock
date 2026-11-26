@@ -3988,7 +3988,6 @@ dependencies = [
  "marka-search",
  "marka-ui",
  "smol",
- "unicode-segmentation",
 ]
 
 [[package]]
@@ -4042,6 +4041,7 @@ dependencies = [
  "serde",
  "tempfile",
  "toml 0.8.23",
+ "unicode-segmentation",
 ]
 
 [[package]]

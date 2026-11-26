@@ -31,7 +31,7 @@ pub struct AppIndex {
 impl Global for AppIndex {}
 
 pub fn init(cx: &mut App) {
-    crate::input::bind_keys(cx);
+    marka_ui::input::bind_keys(cx);
     crate::view::bind_keys(cx);
 
     let dirs = app_dirs();

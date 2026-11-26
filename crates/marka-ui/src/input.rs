@@ -2,14 +2,14 @@
 
 use std::ops::Range;
 
+use crate::theme::ActiveTheme;
 use gpui::{
     App, Bounds, ClipboardItem, Context, CursorStyle, ElementId, ElementInputHandler, Entity,
-    EntityInputHandler, EventEmitter, FocusHandle, Focusable, GlobalElementId, KeyBinding,
+    EntityInputHandler, EventEmitter, FocusHandle, Focusable, Global, GlobalElementId, KeyBinding,
     LayoutId, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, PaintQuad, Pixels, Point,
     ShapedLine, SharedString, Style, TextRun, UTF16Selection, UnderlineStyle, Window, actions, div,
     fill, point, prelude::*, px, relative, size,
 };
-use marka_ui::theme::ActiveTheme;
 use unicode_segmentation::*;
 
 actions!(
@@ -32,7 +32,15 @@ actions!(
 
 const CONTEXT: &str = "TextInput";
 
+struct KeysBound;
+
+impl Global for KeysBound {}
+
 pub fn bind_keys(cx: &mut App) {
+    if cx.has_global::<KeysBound>() {
+        return;
+    }
+    cx.set_global(KeysBound);
     let ctx = Some(CONTEXT);
     cx.bind_keys([
         KeyBinding::new("backspace", Backspace, ctx),
@@ -706,5 +714,23 @@ impl Render for TextInput {
 impl Focusable for TextInput {
     fn focus_handle(&self, _: &App) -> FocusHandle {
         self.focus_handle.clone()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use gpui::{Keystroke, TestAppContext};
+
+    #[gpui::test]
+    fn bind_keys_is_idempotent(cx: &mut TestAppContext) {
+        let ctrl_x = [Keystroke::parse("ctrl-x").unwrap()];
+        cx.update(|cx| {
+            bind_keys(cx);
+            let once = cx.all_bindings_for_input(&ctrl_x).len();
+            assert!(once > 0);
+            bind_keys(cx);
+            assert_eq!(cx.all_bindings_for_input(&ctrl_x).len(), once);
+        });
     }
 }
