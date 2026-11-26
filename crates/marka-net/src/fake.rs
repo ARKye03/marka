@@ -1,10 +1,11 @@
 //! Fake NetworkManager objects for the private test bus.
 
 use std::collections::HashMap;
+use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard};
 
 use zbus::connection::Builder;
-use zbus::object_server::SignalEmitter;
+use zbus::object_server::{ObjectServer, SignalEmitter};
 use zbus::zvariant::{ObjectPath, OwnedObjectPath, OwnedValue, Value};
 use zbus::{Connection, interface};
 
@@ -30,6 +31,7 @@ pub struct FakeAp {
 pub struct FakeSaved {
     pub path: String,
     pub ssid: Vec<u8>,
+    pub psk: Option<String>,
 }
 
 #[derive(Clone, Debug)]
@@ -57,6 +59,16 @@ pub struct FakeState {
     pub aps: Vec<FakeAp>,
     pub saved: Vec<FakeSaved>,
     pub actives: Vec<FakeActive>,
+    /// Activation succeeds only with this passphrase; `None` accepts anything.
+    pub password: Option<String>,
+    /// Activation emits no state change.
+    pub silent: bool,
+    pub scan_not_allowed: bool,
+    pub deny_wireless_set: bool,
+    /// Section.key to string value (empty for non-strings) of each `Update` / `AddAndActivate`.
+    pub updated: Vec<HashMap<String, String>>,
+    pub added: Vec<HashMap<String, String>>,
+    pub disconnects: u32,
 }
 
 impl Default for FakeState {
@@ -69,6 +81,13 @@ impl Default for FakeState {
             aps: vec![],
             saved: vec![],
             actives: vec![],
+            password: None,
+            silent: false,
+            scan_not_allowed: false,
+            deny_wireless_set: false,
+            updated: vec![],
+            added: vec![],
+            disconnects: 0,
         }
     }
 }
@@ -115,6 +134,57 @@ fn ov<'a>(v: impl Into<Value<'a>>) -> OwnedValue {
     OwnedValue::try_from(v.into()).unwrap()
 }
 
+static NEXT_CONN: AtomicU32 = AtomicU32::new(100);
+
+#[derive(Debug, zbus::DBusError)]
+#[zbus(prefix = "org.freedesktop.NetworkManager")]
+enum NmError {
+    #[zbus(error)]
+    ZBus(zbus::Error),
+    #[zbus(name = "Device.NotAllowed")]
+    NotAllowed(String),
+}
+
+fn flat(settings: &Settings) -> HashMap<String, String> {
+    let mut out = HashMap::new();
+    for (section, keys) in settings {
+        for (key, value) in keys {
+            let text = value.downcast_ref::<&str>().unwrap_or_default();
+            out.insert(format!("{section}.{key}"), text.to_owned());
+        }
+    }
+    out
+}
+
+fn psk_of(settings: &Settings) -> Option<String> {
+    let value = settings.get("802-11-wireless-security")?.get("psk")?;
+    value.downcast_ref::<&str>().ok().map(str::to_owned)
+}
+
+async fn set_device_state(server: &ObjectServer, state: &Shared, new: u32, old: u32, reason: u32) {
+    lock(state).wifi.as_mut().expect("wifi device").state = new;
+    let dev = server.interface::<_, Device>(WIFI_PATH).await.unwrap();
+    Device::device_state_changed(dev.signal_emitter(), new, old, reason)
+        .await
+        .unwrap();
+}
+
+async fn activate(server: &ObjectServer, state: &Shared, ap: &str, psk: Option<String>) {
+    let (password, silent) = {
+        let s = lock(state);
+        (s.password.clone(), s.silent)
+    };
+    if silent {
+        return;
+    }
+    if password.is_none() || password == psk {
+        lock(state).wifi.as_mut().expect("wifi device").active_ap = ap.to_owned();
+        set_device_state(server, state, 100, 70, 0).await;
+    } else {
+        set_device_state(server, state, 120, 60, 7).await;
+    }
+}
+
 struct Root(Shared);
 
 #[interface(name = "org.freedesktop.NetworkManager")]
@@ -126,14 +196,72 @@ impl Root {
         wifi.into_iter().chain(eth).collect()
     }
 
+    async fn activate_connection(
+        &self,
+        connection: ObjectPath<'_>,
+        _device: ObjectPath<'_>,
+        specific_object: ObjectPath<'_>,
+        #[zbus(object_server)] server: &ObjectServer,
+    ) -> OwnedObjectPath {
+        let psk = lock(&self.0)
+            .saved
+            .iter()
+            .find(|c| c.path == connection.as_str())
+            .and_then(|c| c.psk.clone());
+        activate(server, &self.0, specific_object.as_str(), psk).await;
+        op("/org/freedesktop/NetworkManager/ActiveConnection/99")
+    }
+
+    async fn add_and_activate_connection(
+        &self,
+        connection: Settings,
+        _device: ObjectPath<'_>,
+        specific_object: ObjectPath<'_>,
+        #[zbus(object_server)] server: &ObjectServer,
+    ) -> (OwnedObjectPath, OwnedObjectPath) {
+        let ssid: Vec<u8> = connection["802-11-wireless"]["ssid"]
+            .try_clone()
+            .unwrap()
+            .try_into()
+            .unwrap();
+        let psk = psk_of(&connection);
+        let path = format!(
+            "{SETTINGS_PATH}/{}",
+            NEXT_CONN.fetch_add(1, Ordering::Relaxed)
+        );
+        {
+            let mut s = lock(&self.0);
+            s.added.push(flat(&connection));
+            s.saved.push(FakeSaved {
+                path: path.clone(),
+                ssid,
+                psk: psk.clone(),
+            });
+        }
+        server
+            .at(path.as_str(), SettingsConn(self.0.clone(), path.clone()))
+            .await
+            .unwrap();
+        activate(server, &self.0, specific_object.as_str(), psk).await;
+        (
+            op(&path),
+            op("/org/freedesktop/NetworkManager/ActiveConnection/99"),
+        )
+    }
+
     #[zbus(property)]
     fn wireless_enabled(&self) -> bool {
         lock(&self.0).wireless_enabled
     }
 
     #[zbus(property)]
-    fn set_wireless_enabled(&mut self, on: bool) {
-        lock(&self.0).wireless_enabled = on;
+    fn set_wireless_enabled(&mut self, on: bool) -> zbus::fdo::Result<()> {
+        let mut s = lock(&self.0);
+        if s.deny_wireless_set {
+            return Err(zbus::fdo::Error::AccessDenied("polkit".into()));
+        }
+        s.wireless_enabled = on;
+        Ok(())
     }
 
     #[zbus(property)]
@@ -162,6 +290,10 @@ struct Device(Shared, Kind);
 
 #[interface(name = "org.freedesktop.NetworkManager.Device")]
 impl Device {
+    fn disconnect(&self) {
+        lock(&self.0).disconnects += 1;
+    }
+
     #[zbus(property)]
     fn device_type(&self) -> u32 {
         match self.1 {
@@ -208,6 +340,13 @@ struct Wireless(Shared);
 
 #[interface(name = "org.freedesktop.NetworkManager.Device.Wireless")]
 impl Wireless {
+    fn request_scan(&self, _options: HashMap<String, OwnedValue>) -> Result<(), NmError> {
+        if lock(&self.0).scan_not_allowed {
+            return Err(NmError::NotAllowed("scanning not allowed".into()));
+        }
+        Ok(())
+    }
+
     #[zbus(property)]
     fn access_points(&self) -> Vec<OwnedObjectPath> {
         lock(&self.0).aps.iter().map(|a| op(&a.path)).collect()
@@ -304,7 +443,33 @@ impl SettingsConn {
                 "802-11-wireless".to_owned(),
                 HashMap::from([("ssid".to_owned(), ov(saved.ssid.clone()))]),
             ),
+            (
+                "ipv4".to_owned(),
+                HashMap::from([
+                    ("method".to_owned(), ov("auto")),
+                    ("addresses".to_owned(), ov(Vec::<Vec<u32>>::new())),
+                    ("routes".to_owned(), ov(Vec::<Vec<u32>>::new())),
+                ]),
+            ),
         ])
+    }
+
+    fn update(&self, properties: Settings) {
+        let mut s = lock(&self.0);
+        if let Some(psk) = psk_of(&properties)
+            && let Some(saved) = s.saved.iter_mut().find(|c| c.path == self.1)
+        {
+            saved.psk = Some(psk);
+        }
+        s.updated.push(flat(&properties));
+    }
+
+    async fn delete(&self, #[zbus(object_server)] server: &ObjectServer) {
+        lock(&self.0).saved.retain(|c| c.path != self.1);
+        server
+            .remove::<SettingsConn, _>(self.1.as_str())
+            .await
+            .unwrap();
     }
 }
 
@@ -457,17 +622,9 @@ pub async fn set_wireless_enabled(conn: &Connection, on: bool) {
 }
 
 pub async fn emit_state(conn: &Connection, new: u32, old: u32, reason: u32) {
-    lock(&shared(conn).await)
-        .wifi
-        .as_mut()
-        .expect("wifi device")
-        .state = new;
-    let dev = conn
-        .object_server()
-        .interface::<_, Device>(WIFI_PATH)
-        .await
-        .unwrap();
-    Device::device_state_changed(dev.signal_emitter(), new, old, reason)
-        .await
-        .unwrap();
+    set_device_state(conn.object_server(), &shared(conn).await, new, old, reason).await;
+}
+
+pub async fn state(conn: &Connection) -> FakeState {
+    lock(&shared(conn).await).clone()
 }

@@ -131,6 +131,6 @@ pub trait NmSettings {
 )]
 pub trait SettingsConnection {
     fn get_settings(&self) -> zbus::Result<Settings>;
-    fn update(&self, properties: HashMap<&str, HashMap<&str, Value<'_>>>) -> zbus::Result<()>;
+    fn update(&self, properties: HashMap<String, HashMap<String, Value<'_>>>) -> zbus::Result<()>;
     fn delete(&self) -> zbus::Result<()>;
 }

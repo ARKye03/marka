@@ -19,7 +19,6 @@ fn kind(t: rk::RadioType) -> RadioKind {
     }
 }
 
-#[allow(dead_code)]
 impl Radio {
     pub fn open() -> Option<Radio> {
         match rk::Rfkill::open() {
