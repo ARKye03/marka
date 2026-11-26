@@ -66,6 +66,7 @@ fn run_shell() -> ExitCode {
             marka_dock::init(cx);
             marka_powermenu::init(cx);
             marka_quickmenu::init(cx);
+            marka_bluetooth::init(cx);
             marka_notifications::init(cx);
             marka_osd::init(cx);
 

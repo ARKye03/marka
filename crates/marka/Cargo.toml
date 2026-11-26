@@ -26,3 +26,4 @@ marka-notifications = { path = "../marka-notifications" }
 marka-osd = { path = "../marka-osd" }
 marka-volume = { path = "../marka-volume" }
 marka-network = { path = "../marka-network" }
+marka-bluetooth = { path = "../marka-bluetooth" }

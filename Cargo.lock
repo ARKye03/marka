@@ -3838,6 +3838,7 @@ dependencies = [
  "gpui_platform",
  "log",
  "marka-bar",
+ "marka-bluetooth",
  "marka-dock",
  "marka-ipc",
  "marka-network",
@@ -3892,6 +3893,18 @@ dependencies = [
  "marka-ui",
  "marka-volume",
  "smol",
+]
+
+[[package]]
+name = "marka-bluetooth"
+version = "0.1.0"
+dependencies = [
+ "gpui",
+ "log",
+ "marka-bluez",
+ "marka-ui",
+ "smol",
+ "zbus 5.19.0",
 ]
 
 [[package]]
@@ -4071,6 +4084,7 @@ version = "0.1.0"
 dependencies = [
  "gpui",
  "log",
+ "marka-bluetooth",
  "marka-gamma",
  "marka-network",
  "marka-powermenu",

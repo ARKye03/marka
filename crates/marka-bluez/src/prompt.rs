@@ -94,7 +94,7 @@ pub struct Prompt {
 }
 
 impl Prompt {
-    pub(crate) fn new(
+    pub fn new(
         device: OwnedObjectPath,
         kind: PromptKind,
         reply: Option<Sender<PromptReply>>,
