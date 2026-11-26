@@ -3926,6 +3926,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "marka-capture"
+version = "0.1.0"
+dependencies = [
+ "serde",
+ "tempfile",
+]
+
+[[package]]
 name = "marka-clip"
 version = "0.1.0"
 dependencies = [
