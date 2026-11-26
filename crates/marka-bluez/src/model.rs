@@ -220,7 +220,7 @@ impl Model {
             .filter(|(p, _)| p.as_str().starts_with(&prefix))
             .filter_map(|(p, ifaces)| {
                 let props = ifaces.get(DEVICE)?;
-                let name = string(props, "Name");
+                let name = string(props, "Name").filter(|n| !n.is_empty());
                 let address = string(props, "Address").unwrap_or_default();
                 let alias = string(props, "Alias")
                     .or_else(|| name.clone())
