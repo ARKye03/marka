@@ -1,3 +1,4 @@
+mod agent;
 mod blocked;
 mod client;
 #[cfg(test)]
@@ -8,6 +9,7 @@ mod proxy;
 #[cfg(test)]
 mod testbus;
 
+pub use agent::{AGENT_PATH, AgentError, AgentOptions};
 pub use blocked::*;
 pub use client::*;
 pub use model::*;

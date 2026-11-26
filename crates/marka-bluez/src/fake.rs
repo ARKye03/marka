@@ -56,6 +56,10 @@ impl FakeAgentManager {
     async fn request_default_agent(&self, _agent: ObjectPath<'_>) {
         self.0.record("RequestDefaultAgent");
     }
+
+    async fn unregister_agent(&self, _agent: ObjectPath<'_>) {
+        self.0.record("UnregisterAgent");
+    }
 }
 
 struct FakeAdapter(Arc<Shared>, AtomicBool);
@@ -212,7 +216,6 @@ pub(crate) struct FakeBluez {
     conn: Connection,
     shared: Arc<Shared>,
     pub fail_connect: Arc<AtomicBool>,
-    #[allow(dead_code)] // first read by the pairing tests
     pub hang_pair: Arc<AtomicBool>,
     pub start_delay_ms: Arc<AtomicU64>,
 }
@@ -292,6 +295,49 @@ impl FakeBluez {
             .await
             .expect("device interface");
         iface.get().await.trusted.load(Ordering::SeqCst)
+    }
+
+    async fn agent_call(
+        &self,
+        method: &str,
+        device: Option<(&OwnedObjectPath, Option<u32>)>,
+    ) -> Result<(), String> {
+        let (sender, path) = self
+            .shared
+            .agent
+            .lock()
+            .unwrap()
+            .clone()
+            .expect("agent registered");
+        let proxy = zbus::Proxy::new(&self.conn, sender, path, "org.bluez.Agent1")
+            .await
+            .map_err(|e| e.to_string())?;
+        let reply = match device {
+            None => proxy.call_method(method, &()).await,
+            Some((dev, None)) => proxy.call_method(method, &(dev,)).await,
+            Some((dev, Some(passkey))) => proxy.call_method(method, &(dev, passkey)).await,
+        };
+        reply.map(|_| ()).map_err(|e| match e {
+            zbus::Error::MethodError(name, ..) => name.to_string(),
+            e => e.to_string(),
+        })
+    }
+
+    pub async fn agent_cancel(&self) -> Result<(), String> {
+        self.agent_call("Cancel", None).await
+    }
+
+    pub async fn agent_request_pin_code(&self, dev: &OwnedObjectPath) -> Result<(), String> {
+        self.agent_call("RequestPinCode", Some((dev, None))).await
+    }
+
+    pub async fn agent_request_confirmation(
+        &self,
+        dev: &OwnedObjectPath,
+        passkey: u32,
+    ) -> Result<(), String> {
+        self.agent_call("RequestConfirmation", Some((dev, Some(passkey))))
+            .await
     }
 
     pub fn calls(&self) -> Vec<String> {

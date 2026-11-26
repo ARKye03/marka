@@ -94,7 +94,6 @@ pub struct Prompt {
 }
 
 impl Prompt {
-    #[allow(dead_code)] // first caller is the agent
     pub(crate) fn new(
         device: OwnedObjectPath,
         kind: PromptKind,
