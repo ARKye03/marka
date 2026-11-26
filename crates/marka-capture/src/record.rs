@@ -462,10 +462,27 @@ mod tests {
 
     #[test]
     fn child_survives_spawning_scope() {
-        let (rec, exit, _dir) = start("sleep 5");
-        std::thread::sleep(Duration::from_millis(200));
-        assert!(!rec.flags.exited.load(Ordering::SeqCst));
-        rec.kill();
-        smol::block_on(exit);
+        let (rec, exit, _dir) = start("exec sleep 5");
+        let mut exit = Box::pin(exit);
+        smol::block_on(async {
+            let early = or(async { Some((&mut exit).await) }, async {
+                smol::Timer::after(Duration::from_millis(300)).await;
+                None
+            })
+            .await;
+            assert_eq!(early, None, "child died while the spawning thread lived");
+            rec.kill();
+            exit.await;
+        });
+    }
+
+    #[test]
+    fn child_gets_sigint_when_spawning_thread_exits() {
+        let (rec, exit, _dir) = std::thread::spawn(|| start("exec sleep 5")).join().unwrap();
+        let t = Instant::now();
+        let outcome = smol::block_on(exit);
+        assert!(t.elapsed() < Duration::from_secs(3));
+        assert!(matches!(outcome, Outcome::Failed { .. }), "{outcome:?}");
+        drop(rec);
     }
 }
