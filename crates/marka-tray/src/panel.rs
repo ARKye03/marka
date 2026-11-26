@@ -15,7 +15,6 @@ use gpui::{
 };
 use marka_sni::{Host, ItemId, MenuClient, MenuNode, MenuUpdate, Orientation, ScrollAccum, Status};
 use marka_ui::pointer::clear_stale_pointer;
-use marka_ui::slider::PX_PER_NOTCH;
 use marka_ui::theme::{ActiveTheme, BAR_HEIGHT, Shape};
 use marka_ui::widgets::icon_button;
 use smol::stream::StreamExt;
@@ -149,6 +148,14 @@ fn grid_height(entries: usize, s: &Shape) -> f32 {
         rows => rows as f32 * CELL + (rows - 1) as f32 * s.gap,
     };
     body + chrome(s)
+}
+
+/// Lines count as wheel notches; pixels pass through 1:1.
+fn scroll_units(delta: ScrollDelta) -> (f32, f32) {
+    match delta {
+        ScrollDelta::Lines(p) => (p.x * NOTCH, p.y * NOTCH),
+        ScrollDelta::Pixels(p) => (f32::from(p.x), f32::from(p.y)),
+    }
 }
 
 /// Screen position of the panel's top-left corner, as laid out by its margins.
@@ -570,13 +577,7 @@ impl TrayPanel {
                 }
             }))
             .on_scroll(cx.listener(move |this, ev: &ScrollEvent, _, cx| {
-                let (dx, dy) = match ev.delta {
-                    ScrollDelta::Lines(p) => (p.x * NOTCH, p.y * NOTCH),
-                    ScrollDelta::Pixels(p) => (
-                        f32::from(p.x) / PX_PER_NOTCH * NOTCH,
-                        f32::from(p.y) / PX_PER_NOTCH * NOTCH,
-                    ),
-                };
+                let (dx, dy) = scroll_units(ev.delta);
                 for (delta, o) in this.scroll.push(dx, dy) {
                     this.act(scroll_id.clone(), Act::Scroll(delta, o), cx);
                 }
@@ -822,6 +823,15 @@ mod tests {
             )
             .unwrap();
         crate::icon::png_image(&bytes).unwrap()
+    }
+
+    #[test]
+    fn scroll_units_pixels_are_unscaled() {
+        assert_eq!(
+            scroll_units(ScrollDelta::Pixels(point(px(5.), px(-30.)))),
+            (5., -30.)
+        );
+        assert_eq!(scroll_units(ScrollDelta::Lines(point(0., 1.))), (0., NOTCH));
     }
 
     #[test]
