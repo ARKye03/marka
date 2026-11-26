@@ -1,5 +1,6 @@
 //! A fake `org.bluez` on a test bus: ObjectManager, one adapter, devices and an agent manager.
 
+use std::collections::HashMap;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 
@@ -8,7 +9,7 @@ use std::time::Duration;
 use zbus::Connection;
 use zbus::message::Header;
 use zbus::object_server::{ObjectServer, SignalEmitter};
-use zbus::zvariant::{ObjectPath, OwnedObjectPath};
+use zbus::zvariant::{ObjectPath, OwnedObjectPath, OwnedValue};
 
 use crate::testbus::TestBus;
 
@@ -209,6 +210,78 @@ impl FakeDevice {
         self.shared
             .record(format!("Trusted {} {on}", self.path.as_str()));
         self.trusted.store(on, Ordering::SeqCst);
+    }
+}
+
+struct FakeNotificationsIface {
+    answer: Option<&'static str>,
+    closed: Arc<Mutex<Vec<u32>>>,
+}
+
+#[zbus::interface(name = "org.freedesktop.Notifications")]
+impl FakeNotificationsIface {
+    #[allow(clippy::too_many_arguments)]
+    async fn notify(
+        &self,
+        _app_name: String,
+        _replaces_id: u32,
+        _app_icon: String,
+        _summary: String,
+        _body: String,
+        _actions: Vec<String>,
+        _hints: HashMap<String, OwnedValue>,
+        _expire_timeout: i32,
+        #[zbus(signal_emitter)] emitter: SignalEmitter<'_>,
+    ) -> u32 {
+        if let Some(answer) = self.answer {
+            let _ = Self::action_invoked(&emitter, 7, answer).await;
+        }
+        7
+    }
+
+    async fn close_notification(&self, id: u32) {
+        self.closed.lock().unwrap().push(id);
+    }
+
+    #[zbus(signal)]
+    async fn action_invoked(
+        emitter: &SignalEmitter<'_>,
+        id: u32,
+        action_key: &str,
+    ) -> zbus::Result<()>;
+}
+
+/// A notification daemon that numbers every notification 7 and optionally answers it at once.
+pub(crate) struct FakeNotifications {
+    _conn: Connection,
+    closed: Arc<Mutex<Vec<u32>>>,
+}
+
+impl FakeNotifications {
+    pub async fn serve(bus: &TestBus, answer: Option<&'static str>) -> FakeNotifications {
+        let conn = bus.connect().await.expect("fake connection");
+        let closed = Arc::new(Mutex::new(Vec::new()));
+        conn.object_server()
+            .at(
+                "/org/freedesktop/Notifications",
+                FakeNotificationsIface {
+                    answer,
+                    closed: closed.clone(),
+                },
+            )
+            .await
+            .expect("notifications");
+        conn.request_name("org.freedesktop.Notifications")
+            .await
+            .expect("own notifications name");
+        FakeNotifications {
+            _conn: conn,
+            closed,
+        }
+    }
+
+    pub fn closed(&self) -> Vec<u32> {
+        self.closed.lock().unwrap().clone()
     }
 }
 

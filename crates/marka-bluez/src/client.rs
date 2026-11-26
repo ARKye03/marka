@@ -544,7 +544,10 @@ mod tests {
         let dev = fake.add_device("AA:BB:CC:DD:EE:10", "Buds", None).await;
         let bluez = Bluez::new(bus.connect().await.unwrap());
         let agent = bluez
-            .serve_agent(AgentOptions { default: true })
+            .serve_agent(AgentOptions {
+                default: true,
+                ..Default::default()
+            })
             .await
             .unwrap();
         let mut events: Events = Box::new(bluez.watch());
