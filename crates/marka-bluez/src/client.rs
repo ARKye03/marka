@@ -1,20 +1,29 @@
 use std::pin::Pin;
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 use std::task::{Context, Poll};
+use std::time::Duration;
 
 use smol::channel::{Receiver, Sender};
 use smol::stream::{Stream, StreamExt};
 use zbus::fdo::{DBusProxy, ObjectManagerProxy};
 use zbus::message::Type as MessageType;
-use zbus::zvariant::OwnedObjectPath;
+use zbus::proxy::CacheProperties;
+use zbus::zvariant::{ObjectPath, OwnedObjectPath};
 use zbus::{Connection, MatchRule, Message, MessageStream};
 
+use marka_system::bounded;
+
 use crate::model::{Event, Objects, Props};
+use crate::proxy::{Adapter1Proxy, Device1Proxy};
 
 pub const BUS_NAME: &str = "org.bluez";
+pub const CALL_TIMEOUT: Duration = Duration::from_secs(10);
+pub const CONNECT_TIMEOUT: Duration = Duration::from_secs(30);
+pub const PAIR_TIMEOUT: Duration = Duration::from_secs(90);
 
 pub struct Bluez {
     conn: Connection,
+    scans: Mutex<Vec<OwnedObjectPath>>,
 }
 
 impl Bluez {
@@ -23,7 +32,87 @@ impl Bluez {
     }
 
     pub fn new(conn: Connection) -> Arc<Bluez> {
-        Arc::new(Bluez { conn })
+        Arc::new(Bluez {
+            conn,
+            scans: Mutex::default(),
+        })
+    }
+
+    pub fn scanning(&self) -> bool {
+        !self.scans.lock().unwrap().is_empty()
+    }
+
+    async fn adapter_proxy<'a>(&self, path: &ObjectPath<'a>) -> zbus::Result<Adapter1Proxy<'a>> {
+        Adapter1Proxy::builder(&self.conn)
+            .path(path.clone())?
+            .cache_properties(CacheProperties::No)
+            .build()
+            .await
+    }
+
+    async fn device_proxy<'a>(&self, path: &ObjectPath<'a>) -> zbus::Result<Device1Proxy<'a>> {
+        Device1Proxy::builder(&self.conn)
+            .path(path.clone())?
+            .cache_properties(CacheProperties::No)
+            .build()
+            .await
+    }
+
+    pub async fn set_powered(&self, adapter: &ObjectPath<'_>, on: bool) -> Result<(), String> {
+        log::info!("bluez: powered {on} on {adapter}");
+        bounded(CALL_TIMEOUT, async {
+            self.adapter_proxy(adapter).await?.set_powered(on).await
+        })
+        .await
+    }
+
+    pub async fn discovery(&self, adapter: &ObjectPath<'_>, on: bool) -> Result<(), String> {
+        log::info!("bluez: discovery {on} on {adapter}");
+        bounded(CALL_TIMEOUT, async {
+            let proxy = self.adapter_proxy(adapter).await?;
+            if on {
+                proxy.start_discovery().await
+            } else {
+                proxy.stop_discovery().await
+            }
+        })
+        .await
+    }
+
+    pub async fn connect(&self, dev: &ObjectPath<'_>) -> Result<(), String> {
+        log::info!("bluez: connect {dev}");
+        bounded(CONNECT_TIMEOUT, async {
+            self.device_proxy(dev).await?.connect().await
+        })
+        .await
+    }
+
+    pub async fn disconnect(&self, dev: &ObjectPath<'_>) -> Result<(), String> {
+        log::info!("bluez: disconnect {dev}");
+        bounded(CALL_TIMEOUT, async {
+            self.device_proxy(dev).await?.disconnect().await
+        })
+        .await
+    }
+
+    pub async fn set_trusted(&self, dev: &ObjectPath<'_>, on: bool) -> Result<(), String> {
+        log::info!("bluez: trusted {on} on {dev}");
+        bounded(CALL_TIMEOUT, async {
+            self.device_proxy(dev).await?.set_trusted(on).await
+        })
+        .await
+    }
+
+    pub async fn forget(
+        &self,
+        adapter: &ObjectPath<'_>,
+        dev: &ObjectPath<'_>,
+    ) -> Result<(), String> {
+        log::info!("bluez: forget {dev}");
+        bounded(CALL_TIMEOUT, async {
+            self.adapter_proxy(adapter).await?.remove_device(dev).await
+        })
+        .await
     }
 
     /// Snapshot first (or `Down`), then live changes. Dropping the stream stops the watcher.
@@ -139,6 +228,42 @@ impl Bluez {
     }
 }
 
+/// Holds discovery on. The count is raised before `StartDiscovery` is awaited, so a start
+/// dropped midway (page closed) still sends `StopDiscovery` from `Drop`.
+pub struct Discovery {
+    bluez: Arc<Bluez>,
+    adapter: OwnedObjectPath,
+}
+
+impl Discovery {
+    pub async fn start(bluez: &Arc<Bluez>, adapter: OwnedObjectPath) -> Result<Discovery, String> {
+        bluez.scans.lock().unwrap().push(adapter.clone());
+        let guard = Discovery {
+            bluez: bluez.clone(),
+            adapter,
+        };
+        bluez.discovery(&guard.adapter, true).await?;
+        Ok(guard)
+    }
+}
+
+impl Drop for Discovery {
+    fn drop(&mut self) {
+        let mut scans = self.bluez.scans.lock().unwrap();
+        if let Some(i) = scans.iter().position(|a| *a == self.adapter) {
+            scans.swap_remove(i);
+        }
+        drop(scans);
+        let (bluez, adapter) = (self.bluez.clone(), self.adapter.clone());
+        smol::spawn(async move {
+            if let Err(e) = bluez.discovery(&adapter, false).await {
+                log::debug!("bluez: stop discovery: {e}");
+            }
+        })
+        .detach();
+    }
+}
+
 enum Signal {
     Owner(bool),
     Event(Event),
@@ -180,6 +305,7 @@ impl Stream for Watch {
 
 #[cfg(test)]
 mod tests {
+    use std::sync::atomic::Ordering;
     use std::time::Duration;
 
     use super::*;
@@ -209,6 +335,15 @@ mod tests {
                 }
             }
             panic!("watch ended");
+        })
+        .await
+    }
+
+    async fn wait_call(fake: &FakeBluez, prefix: &str) {
+        within(async {
+            while !fake.calls().iter().any(|c| c.starts_with(prefix)) {
+                smol::Timer::after(Duration::from_millis(10)).await;
+            }
         })
         .await
     }
@@ -257,6 +392,116 @@ mod tests {
             fake.set_connected(&path, true).await;
             until(&mut events, &mut model, |bt| {
                 bt.find("AA:BB:CC:DD:EE:02").is_some_and(|d| d.connected)
+            })
+            .await;
+        });
+    }
+
+    #[test]
+    fn discovery_guard_stops_on_drop() {
+        let Some(bus) = TestBus::start() else {
+            return;
+        };
+        smol::block_on(async {
+            let fake = FakeBluez::serve(&bus).await;
+            let bluez = Bluez::new(bus.connect().await.unwrap());
+            let guard = Discovery::start(&bluez, fake.adapter()).await.unwrap();
+            assert!(fake.calls().contains(&"StartDiscovery".to_string()));
+            assert!(bluez.scanning());
+            drop(guard);
+            assert!(!bluez.scanning());
+            wait_call(&fake, "StopDiscovery").await;
+        });
+    }
+
+    #[test]
+    fn dropped_start_still_stops_discovery() {
+        let Some(bus) = TestBus::start() else {
+            return;
+        };
+        smol::block_on(async {
+            let fake = FakeBluez::serve(&bus).await;
+            fake.start_delay_ms.store(500, Ordering::SeqCst);
+            let bluez = Bluez::new(bus.connect().await.unwrap());
+            let start = smol::spawn({
+                let (bluez, adapter) = (bluez.clone(), fake.adapter());
+                async move { Discovery::start(&bluez, adapter).await.map(|_| ()) }
+            });
+            wait_call(&fake, "StartDiscovery").await;
+            drop(start);
+            wait_call(&fake, "StopDiscovery").await;
+            assert!(!bluez.scanning());
+        });
+    }
+
+    #[test]
+    fn connect_and_trust_reach_device() {
+        let Some(bus) = TestBus::start() else {
+            return;
+        };
+        smol::block_on(async {
+            let fake = FakeBluez::serve(&bus).await;
+            let dev = fake.add_device("AA:BB:CC:DD:EE:04", "Pad", None).await;
+            let bluez = Bluez::new(bus.connect().await.unwrap());
+            bluez.connect(&dev).await.unwrap();
+            bluez.set_trusted(&dev, true).await.unwrap();
+            let calls = fake.calls();
+            assert!(calls.iter().any(|c| c.starts_with("Connect ")));
+            assert!(calls.iter().any(|c| c.starts_with("Trusted ")));
+            assert!(fake.trusted(&dev).await);
+            bluez.disconnect(&dev).await.unwrap();
+            assert!(fake.calls().iter().any(|c| c.starts_with("Disconnect ")));
+        });
+    }
+
+    #[test]
+    fn connect_failure_is_err() {
+        let Some(bus) = TestBus::start() else {
+            return;
+        };
+        smol::block_on(async {
+            let fake = FakeBluez::serve(&bus).await;
+            let dev = fake.add_device("AA:BB:CC:DD:EE:05", "Pad", None).await;
+            fake.fail_connect.store(true, Ordering::SeqCst);
+            let bluez = Bluez::new(bus.connect().await.unwrap());
+            assert!(bluez.connect(&dev).await.is_err());
+        });
+    }
+
+    #[test]
+    fn forget_removes_device() {
+        let Some(bus) = TestBus::start() else {
+            return;
+        };
+        smol::block_on(async {
+            let fake = FakeBluez::serve(&bus).await;
+            let dev = fake.add_device("AA:BB:CC:DD:EE:06", "Gone", None).await;
+            let bluez = Bluez::new(bus.connect().await.unwrap());
+            let mut events = bluez.watch();
+            let mut model = Model::default();
+            until(&mut events, &mut model, |bt| has_alias(bt, "Gone")).await;
+            bluez.forget(&fake.adapter(), &dev).await.unwrap();
+            until(&mut events, &mut model, |bt| !has_alias(bt, "Gone")).await;
+        });
+    }
+
+    #[test]
+    fn set_powered_reaches_adapter() {
+        let Some(bus) = TestBus::start() else {
+            return;
+        };
+        smol::block_on(async {
+            let fake = FakeBluez::serve(&bus).await;
+            let bluez = Bluez::new(bus.connect().await.unwrap());
+            let mut events = bluez.watch();
+            let mut model = Model::default();
+            until(&mut events, &mut model, |bt| {
+                bt.adapter().is_some_and(|a| a.powered)
+            })
+            .await;
+            bluez.set_powered(&fake.adapter(), false).await.unwrap();
+            until(&mut events, &mut model, |bt| {
+                bt.adapter().is_some_and(|a| !a.powered)
             })
             .await;
         });

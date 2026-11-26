@@ -1,11 +1,13 @@
 //! A fake `org.bluez` on a test bus: ObjectManager, one adapter, devices and an agent manager.
 
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
+
+use std::time::Duration;
 
 use zbus::Connection;
 use zbus::message::Header;
-use zbus::object_server::SignalEmitter;
+use zbus::object_server::{ObjectServer, SignalEmitter};
 use zbus::zvariant::{ObjectPath, OwnedObjectPath};
 
 use crate::testbus::TestBus;
@@ -27,6 +29,7 @@ struct Shared {
     agent: Mutex<Option<(String, OwnedObjectPath)>>,
     fail_connect: Arc<AtomicBool>,
     hang_pair: Arc<AtomicBool>,
+    start_delay_ms: Arc<AtomicU64>,
 }
 
 impl Shared {
@@ -55,21 +58,41 @@ impl FakeAgentManager {
     }
 }
 
-struct FakeAdapter(Arc<Shared>);
+struct FakeAdapter(Arc<Shared>, AtomicBool);
 
 #[zbus::interface(name = "org.bluez.Adapter1")]
 impl FakeAdapter {
     async fn start_discovery(&self) {
         self.0.record("StartDiscovery");
+        let delay = self.0.start_delay_ms.load(Ordering::SeqCst);
+        if delay > 0 {
+            smol::Timer::after(Duration::from_millis(delay)).await;
+        }
     }
 
     async fn stop_discovery(&self) {
         self.0.record("StopDiscovery");
     }
 
+    async fn remove_device(
+        &self,
+        device: ObjectPath<'_>,
+        #[zbus(object_server)] server: &ObjectServer,
+    ) -> Result<(), FakeError> {
+        self.0.record(format!("RemoveDevice {device}"));
+        server.remove::<FakeDevice, _>(&device).await?;
+        Ok(())
+    }
+
     #[zbus(property)]
     fn powered(&self) -> bool {
-        true
+        self.1.load(Ordering::SeqCst)
+    }
+
+    #[zbus(property)]
+    fn set_powered(&mut self, on: bool) {
+        self.0.record(format!("Powered {on}"));
+        self.1.store(on, Ordering::SeqCst);
     }
 
     #[zbus(property)]
@@ -95,6 +118,7 @@ struct FakeDevice {
     name: String,
     paired: AtomicBool,
     connected: AtomicBool,
+    trusted: AtomicBool,
     shared: Arc<Shared>,
 }
 
@@ -170,13 +194,27 @@ impl FakeDevice {
     fn connected(&self) -> bool {
         self.connected.load(Ordering::SeqCst)
     }
+
+    #[zbus(property)]
+    fn trusted(&self) -> bool {
+        self.trusted.load(Ordering::SeqCst)
+    }
+
+    #[zbus(property)]
+    fn set_trusted(&mut self, on: bool) {
+        self.shared
+            .record(format!("Trusted {} {on}", self.path.as_str()));
+        self.trusted.store(on, Ordering::SeqCst);
+    }
 }
 
 pub(crate) struct FakeBluez {
     conn: Connection,
     shared: Arc<Shared>,
     pub fail_connect: Arc<AtomicBool>,
+    #[allow(dead_code)] // first read by the pairing tests
     pub hang_pair: Arc<AtomicBool>,
+    pub start_delay_ms: Arc<AtomicU64>,
 }
 
 impl FakeBluez {
@@ -193,7 +231,7 @@ impl FakeBluez {
             .await
             .expect("agent manager");
         server
-            .at(ADAPTER, FakeAdapter(shared.clone()))
+            .at(ADAPTER, FakeAdapter(shared.clone(), AtomicBool::new(true)))
             .await
             .expect("adapter");
         conn.request_name("org.bluez").await.expect("own org.bluez");
@@ -201,6 +239,7 @@ impl FakeBluez {
             conn,
             fail_connect: shared.fail_connect.clone(),
             hang_pair: shared.hang_pair.clone(),
+            start_delay_ms: shared.start_delay_ms.clone(),
             shared,
         }
     }
@@ -215,6 +254,7 @@ impl FakeBluez {
             name: name.unwrap_or_default().into(),
             paired: AtomicBool::new(false),
             connected: AtomicBool::new(false),
+            trusted: AtomicBool::new(false),
             shared: self.shared.clone(),
         };
         self.conn
@@ -238,6 +278,20 @@ impl FakeBluez {
             .connected_changed(iface.signal_emitter())
             .await
             .expect("emit");
+    }
+
+    pub fn adapter(&self) -> OwnedObjectPath {
+        OwnedObjectPath::try_from(ADAPTER).unwrap()
+    }
+
+    pub async fn trusted(&self, path: &OwnedObjectPath) -> bool {
+        let iface = self
+            .conn
+            .object_server()
+            .interface::<_, FakeDevice>(path)
+            .await
+            .expect("device interface");
+        iface.get().await.trusted.load(Ordering::SeqCst)
     }
 
     pub fn calls(&self) -> Vec<String> {
