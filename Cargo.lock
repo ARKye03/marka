@@ -3193,6 +3193,21 @@ dependencies = [
 ]
 
 [[package]]
+name = "marka-notifications"
+version = "0.1.0"
+dependencies = [
+ "chrono",
+ "gpui",
+ "log",
+ "marka-apps",
+ "marka-notifd",
+ "marka-quickmenu",
+ "marka-settings",
+ "marka-ui",
+ "smol",
+]
+
+[[package]]
 name = "marka-powermenu"
 version = "0.1.0"
 dependencies = [
