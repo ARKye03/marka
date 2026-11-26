@@ -86,6 +86,7 @@ pub struct Settings {
     #[serde(deserialize_with = "lenient")]
     pub mode: Mode,
     pub dock: DockSettings,
+    pub audio_boost: bool,
 }
 
 impl Default for Settings {
@@ -97,6 +98,7 @@ impl Default for Settings {
             theme: "mocha".into(),
             mode: Mode::default(),
             dock: DockSettings::default(),
+            audio_boost: false,
         }
     }
 }
@@ -399,5 +401,20 @@ mod tests {
         let out = d.path().join("out.json");
         s.save(&out).unwrap();
         assert_eq!(Settings::load(&out).dock.pinned, Some(vec![]));
+    }
+
+    #[test]
+    fn audio_boost_defaults_off_and_round_trips() {
+        let d = tempfile::tempdir().unwrap();
+        let p = d.path().join("s.json");
+        assert!(!Settings::load(&p).audio_boost);
+        std::fs::write(&p, r#"{"dnd":true}"#).unwrap();
+        assert!(!Settings::load(&p).audio_boost);
+        let s = Settings {
+            audio_boost: true,
+            ..Settings::default()
+        };
+        s.save(&p).unwrap();
+        assert!(Settings::load(&p).audio_boost);
     }
 }
