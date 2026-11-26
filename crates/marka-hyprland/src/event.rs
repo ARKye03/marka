@@ -39,6 +39,23 @@ pub fn parse_event(line: &str) -> Option<Event> {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
+pub struct LayoutChange {
+    pub keyboard: String,
+    pub layout: String,
+}
+
+/// Layout names contain commas, so only the first comma separates the keyboard.
+pub fn parse_layout_event(line: &str) -> Option<LayoutChange> {
+    let line = line.trim_end_matches(['\n', '\r']);
+    let data = line.strip_prefix("activelayout>>")?;
+    let (keyboard, layout) = data.split_once(',')?;
+    (!layout.is_empty()).then(|| LayoutChange {
+        keyboard: keyboard.to_owned(),
+        layout: layout.to_owned(),
+    })
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub enum ClientEvent {
     Refetch,
     Focused(Option<String>),
@@ -143,6 +160,28 @@ mod tests {
         ] {
             assert_eq!(parse_event(l), None, "{l}");
         }
+    }
+    #[test]
+    fn layout_event_keeps_commas() {
+        let want = Some(LayoutChange {
+            keyboard: "at-translated-set-2-keyboard".into(),
+            layout: "English (US, intl., with dead keys)".into(),
+        });
+        let line = "activelayout>>at-translated-set-2-keyboard,English (US, intl., with dead keys)";
+        assert_eq!(parse_layout_event(line), want);
+        assert_eq!(parse_layout_event(&format!("{line}\n")), want);
+    }
+    #[test]
+    fn layout_event_rejects_others() {
+        for l in [
+            "activelayout>>kb",
+            "activelayout>>kb,",
+            "workspacev2>>1,1",
+            "garbage",
+        ] {
+            assert_eq!(parse_layout_event(l), None, "{l}");
+        }
+        assert_eq!(parse_event("activelayout>>kb,us"), None);
     }
     #[test]
     fn normalize() {

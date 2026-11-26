@@ -87,6 +87,51 @@ pub fn parse_active_window(json: &str) -> serde_json::Result<Option<(String, Opt
     }))
 }
 
+#[derive(Debug, Clone, Default, PartialEq, Eq, Deserialize)]
+#[serde(default)]
+pub struct KeyboardInfo {
+    pub name: String,
+    pub layout: String,
+    pub variant: String,
+    pub active_layout_index: usize,
+    pub active_keymap: String,
+    #[serde(rename = "capsLock")]
+    pub caps_lock: bool,
+    pub main: bool,
+}
+
+impl KeyboardInfo {
+    /// Short code of the active layout: "us", or "us · intl" with a variant.
+    pub fn code(&self) -> String {
+        let at = |s: &str| {
+            s.split(',')
+                .nth(self.active_layout_index)
+                .unwrap_or("")
+                .to_owned()
+        };
+        let (layout, variant) = (at(&self.layout), at(&self.variant));
+        match (layout.is_empty(), variant.is_empty()) {
+            (true, _) => String::new(),
+            (false, true) => layout,
+            (false, false) => format!("{layout} · {variant}"),
+        }
+    }
+}
+
+#[derive(Deserialize)]
+struct Devices {
+    #[serde(default)]
+    keyboards: Vec<KeyboardInfo>,
+}
+
+pub fn parse_devices(json: &str) -> serde_json::Result<Vec<KeyboardInfo>> {
+    serde_json::from_str::<Devices>(json).map(|d| d.keyboards)
+}
+
+pub fn main_keyboard(kbs: &[KeyboardInfo]) -> Option<&KeyboardInfo> {
+    kbs.iter().find(|k| k.main).or(kbs.first())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -106,6 +151,51 @@ mod tests {
             parse_active_window(r#"{"address":"0x1","title":""}"#).unwrap(),
             Some(("1".into(), None))
         );
+    }
+    fn kb(main: bool) -> KeyboardInfo {
+        KeyboardInfo {
+            main,
+            ..Default::default()
+        }
+    }
+    #[test]
+    fn devices_json() {
+        let json = r#"{"mice":[{"address":"0x1","name":"m"}],"keyboards":[
+            {"address":"0x2","name":"kb0","rules":"","model":"","layout":"us,us","variant":",intl","options":"",
+             "active_layout_index":0,"active_keymap":"English (US)","capsLock":false,"numLock":true,"main":false},
+            {"address":"0x3","name":"kb1","layout":"us,us","variant":",intl",
+             "active_layout_index":1,"active_keymap":"English (US, intl., with dead keys)","capsLock":true,"main":true}]}"#;
+        let kbs = parse_devices(json).unwrap();
+        assert_eq!(kbs.len(), 2);
+        let main = main_keyboard(&kbs).unwrap();
+        assert_eq!(main.name, "kb1");
+        assert_eq!(main.code(), "us · intl");
+        assert!(main.caps_lock);
+        assert_eq!(kbs[0].code(), "us");
+    }
+    #[test]
+    fn main_keyboard_falls_back() {
+        let kbs = [
+            KeyboardInfo {
+                name: "a".into(),
+                ..kb(false)
+            },
+            KeyboardInfo {
+                name: "b".into(),
+                ..kb(false)
+            },
+        ];
+        assert_eq!(main_keyboard(&kbs).unwrap().name, "a");
+        assert!(main_keyboard(&[]).is_none());
+    }
+    #[test]
+    fn code_out_of_range() {
+        let k = KeyboardInfo {
+            layout: "us".into(),
+            active_layout_index: 3,
+            ..kb(false)
+        };
+        assert_eq!(k.code(), "");
     }
     #[test]
     fn clients_json() {
