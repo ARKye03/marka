@@ -78,6 +78,7 @@ impl Db {
                 .recursive(true)
                 .mode(0o700)
                 .create(parent)?;
+            fs::set_permissions(parent, fs::Permissions::from_mode(0o700))?;
         }
         let lock = Self::lock(path)?;
         let mut db = match Self::open_file(path).await {
@@ -295,6 +296,22 @@ mod tests {
                 let p = entry.unwrap().path();
                 assert_eq!(mode(&p), 0o600, "{}", p.display());
             }
+        });
+    }
+
+    #[test]
+    fn existing_parent_dir_is_tightened() {
+        smol::block_on(async {
+            let dir = tempfile::tempdir().unwrap();
+            let data = dir.path().join("share");
+            let parent = data.join("marka");
+            std::fs::create_dir_all(&parent).unwrap();
+            std::fs::set_permissions(&data, std::fs::Permissions::from_mode(0o755)).unwrap();
+            std::fs::set_permissions(&parent, std::fs::Permissions::from_mode(0o755)).unwrap();
+            drop(Db::open(&parent.join("clip.db")).await.unwrap());
+            let mode = |p: &Path| std::fs::metadata(p).unwrap().permissions().mode() & 0o777;
+            assert_eq!(mode(&parent), 0o700);
+            assert_eq!(mode(&data), 0o755);
         });
     }
 
