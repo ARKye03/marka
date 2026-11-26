@@ -4164,6 +4164,20 @@ dependencies = [
 ]
 
 [[package]]
+name = "marka-tray"
+version = "0.1.0"
+dependencies = [
+ "gpui",
+ "image",
+ "log",
+ "marka-apps",
+ "marka-sni",
+ "marka-ui",
+ "smol",
+ "tempfile",
+]
+
+[[package]]
 name = "marka-ui"
 version = "0.1.0"
 dependencies = [

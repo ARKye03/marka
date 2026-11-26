@@ -1,0 +1,17 @@
+[package]
+name = "marka-tray"
+version = "0.1.0"
+edition.workspace = true
+
+[dependencies]
+gpui.workspace = true
+smol.workspace = true
+log.workspace = true
+image = { version = "0.25", default-features = false, features = ["png"] }
+marka-ui = { path = "../marka-ui" }
+marka-apps = { path = "../marka-apps" }
+marka-sni = { path = "../marka-sni" }
+
+[dev-dependencies]
+gpui = { workspace = true, features = ["test-support"] }
+tempfile.workspace = true
