@@ -77,6 +77,17 @@ pub fn styled_body(m: &Markup, t: &Theme) -> (SharedString, Highlights, Links) {
     (m.text.clone().into(), highlights, links)
 }
 
+/// Hrefs come from untrusted markup: only web and mail schemes are opened.
+fn is_openable_link(href: &str) -> bool {
+    href.trim_start()
+        .split_once(':')
+        .is_some_and(|(scheme, _)| {
+            ["http", "https", "mailto"]
+                .iter()
+                .any(|s| scheme.eq_ignore_ascii_case(s))
+        })
+}
+
 fn thumb_image(t: &Thumb) -> Option<Arc<RenderImage>> {
     let buf = RgbaImage::from_raw(t.width, t.height, t.bgra.to_vec())?;
     Some(Arc::new(RenderImage::new(vec![Frame::new(buf)])))
@@ -200,7 +211,9 @@ pub fn card(
                 )
                 .on_click(ranges, move |i, _, cx| {
                     cx.stop_propagation();
-                    cx.open_url(&hrefs[i]);
+                    if is_openable_link(&hrefs[i]) {
+                        cx.open_url(&hrefs[i]);
+                    }
                 }),
             )
     });
@@ -404,6 +417,35 @@ mod tests {
         });
         assert!(matches!(resolve_icon(&bad), CardIcon::Bell));
         let _ = cx;
+    }
+
+    #[test]
+    fn only_web_and_mail_links_open() {
+        for ok in [
+            "http://x.y",
+            "https://x.y/p?a=1",
+            "mailto:a@b.c",
+            "HTTPS://X.Y",
+            "MailTo:a@b.c",
+            "  https://x.y",
+        ] {
+            assert!(is_openable_link(ok), "{ok}");
+        }
+        for bad in [
+            "file:///etc/passwd",
+            "javascript:alert(1)",
+            "JaVaScRiPt:alert(1)",
+            "data:text/html,x",
+            "ftp://x.y",
+            "x-scheme://y",
+            "httpx://x.y",
+            "/relative/path",
+            "example.com",
+            "",
+            ":",
+        ] {
+            assert!(!is_openable_link(bad), "{bad}");
+        }
     }
 
     #[test]
