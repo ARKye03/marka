@@ -1,0 +1,160 @@
+use std::path::PathBuf;
+use std::sync::Arc;
+use std::time::Duration;
+
+pub type Markup = String;
+
+pub const SUMMARY_MAX: usize = 200;
+pub const BODY_MAX: usize = 2000;
+pub const ACTIONS_MAX: usize = 3;
+pub const DEFAULT_TIMEOUT: Duration = Duration::from_millis(5000);
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum Urgency {
+    Low,
+    #[default]
+    Normal,
+    Critical,
+}
+
+impl Urgency {
+    pub fn from_byte(b: u8) -> Self {
+        match b {
+            0 => Self::Low,
+            2 => Self::Critical,
+            _ => Self::Normal,
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Thumb {
+    pub width: u32,
+    pub height: u32,
+    pub bgra: Arc<[u8]>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub enum Icon {
+    #[default]
+    None,
+    Themed(String),
+    Path(PathBuf),
+    Thumb(Thumb),
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub enum SoundReq {
+    #[default]
+    Default,
+    File(PathBuf),
+    Named(String),
+    Suppressed,
+}
+
+#[repr(u32)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum CloseReason {
+    Expired = 1,
+    Dismissed = 2,
+    Call = 3,
+    Undefined = 4,
+}
+
+#[derive(Debug, Clone)]
+pub struct Notification {
+    pub id: u32,
+    pub app_name: String,
+    pub app_icon: Icon,
+    pub image: Icon,
+    pub summary: String,
+    pub body: Markup,
+    pub actions: Vec<(String, String)>,
+    pub urgency: Urgency,
+    pub time: i64,
+    pub expire_timeout: i32,
+    pub transient: bool,
+    pub resident: bool,
+    pub sound: SoundReq,
+    pub desktop_entry: Option<String>,
+}
+
+pub fn truncate_chars(s: &str, max: usize) -> String {
+    s.chars().take(max).collect()
+}
+
+/// `None` means the popup stays until dismissed.
+pub fn popup_timeout(urgency: Urgency, expire_timeout: i32) -> Option<Duration> {
+    match u64::try_from(expire_timeout) {
+        Ok(ms) if ms > 0 => Some(Duration::from_millis(ms)),
+        _ if urgency == Urgency::Critical => None,
+        _ => Some(DEFAULT_TIMEOUT),
+    }
+}
+
+/// The `default` action is always kept; only non-default ones count toward the cap.
+pub fn actions_from_flat(flat: &[String]) -> Vec<(String, String)> {
+    let mut others = 0;
+    flat.as_chunks::<2>()
+        .0
+        .iter()
+        .filter(|p| {
+            if p[0] == "default" {
+                return true;
+            }
+            others += 1;
+            others <= ACTIONS_MAX
+        })
+        .map(|p| (p[0].clone(), p[1].clone()))
+        .collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn popup_timeout_rules() {
+        let s = |n| Some(Duration::from_secs(n));
+        assert_eq!(popup_timeout(Urgency::Normal, 3000), s(3));
+        assert_eq!(popup_timeout(Urgency::Normal, -1), s(5));
+        assert_eq!(popup_timeout(Urgency::Normal, 0), s(5));
+        assert_eq!(popup_timeout(Urgency::Critical, 0), None);
+        assert_eq!(popup_timeout(Urgency::Critical, -1), None);
+        assert_eq!(popup_timeout(Urgency::Critical, 4000), s(4));
+        assert_eq!(popup_timeout(Urgency::Low, -1), s(5));
+    }
+
+    #[test]
+    fn truncate_on_char_boundary() {
+        assert_eq!(truncate_chars(&"é".repeat(300), 200).chars().count(), 200);
+        assert_eq!(truncate_chars("abc", 200), "abc");
+    }
+
+    fn flat(items: &[&str]) -> Vec<String> {
+        items.iter().map(|s| s.to_string()).collect()
+    }
+
+    fn pair(a: &str, b: &str) -> (String, String) {
+        (a.to_string(), b.to_string())
+    }
+
+    #[test]
+    fn actions_pairs() {
+        let got = actions_from_flat(&flat(&["default", "Open", "reply", "Reply", "x"]));
+        assert_eq!(got, vec![pair("default", "Open"), pair("reply", "Reply")]);
+
+        let got = actions_from_flat(&flat(&[
+            "a", "A", "b", "B", "default", "D", "c", "C", "d", "D2", "e", "E",
+        ]));
+        assert_eq!(
+            got,
+            vec![
+                pair("a", "A"),
+                pair("b", "B"),
+                pair("default", "D"),
+                pair("c", "C")
+            ]
+        );
+    }
+}

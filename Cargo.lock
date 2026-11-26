@@ -3178,6 +3178,18 @@ name = "marka-math"
 version = "0.1.0"
 
 [[package]]
+name = "marka-notifd"
+version = "0.1.0"
+dependencies = [
+ "chrono",
+ "log",
+ "serde",
+ "serde_json",
+ "tempfile",
+ "zbus 5.19.0",
+]
+
+[[package]]
 name = "marka-powermenu"
 version = "0.1.0"
 dependencies = [
