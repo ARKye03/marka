@@ -10,7 +10,7 @@ use gpui::{
 };
 use image::{Frame, RgbaImage};
 use marka_apps::icons;
-use marka_notifd::model::{Icon, Markup, Notification, Thumb, Urgency};
+use marka_notifd::model::{Icon, Markup, Notification, Thumb, Urgency, is_icon_name};
 use marka_ui::theme::Theme;
 use marka_ui::widgets::icon;
 
@@ -93,19 +93,24 @@ fn thumb_image(t: &Thumb) -> Option<Arc<RenderImage>> {
     Some(Arc::new(RenderImage::new(vec![Frame::new(buf)])))
 }
 
+/// Theme lookup for a client-supplied name; `icons::resolve` would also accept paths.
+fn themed(name: &str) -> Option<CardIcon> {
+    is_icon_name(name)
+        .then(|| icons::resolve(name))
+        .flatten()
+        .map(CardIcon::Path)
+}
+
 /// Order: `image`, then `app_icon`, then the desktop entry's icon, then the bell.
 fn resolve_icon(n: &Notification) -> CardIcon {
     let from = |i: &Icon| match i {
         Icon::None => None,
-        Icon::Themed(name) => icons::resolve(name).map(CardIcon::Path),
+        Icon::Themed(name) => themed(name),
         Icon::Thumb(t) => thumb_image(t).map(CardIcon::Image),
     };
     from(&n.image)
         .or_else(|| from(&n.app_icon))
-        .or_else(|| {
-            let entry = n.desktop_entry.as_deref()?;
-            icons::resolve(entry).map(CardIcon::Path)
-        })
+        .or_else(|| themed(n.desktop_entry.as_deref()?))
         .unwrap_or(CardIcon::Bell)
 }
 
@@ -291,6 +296,22 @@ mod tests {
 
     fn theme() -> Theme {
         Theme::new(builtin(), Mode::Dark)
+    }
+
+    #[test]
+    fn client_names_never_become_paths() {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::write(dir.path().join("x.png"), b"").unwrap();
+        let traversal = format!("{}{}/x", "../".repeat(16), dir.path().display());
+        let mut n = crate::store::tests::note(1, marka_notifd::model::Urgency::Normal);
+        n.desktop_entry = Some("/dev/zero".into());
+        assert!(matches!(resolve_icon(&n), CardIcon::Bell));
+        n.desktop_entry = Some("../x".into());
+        n.app_icon = Icon::Themed(traversal.clone());
+        assert!(matches!(resolve_icon(&n), CardIcon::Bell));
+        n.app_icon = Icon::None;
+        n.image = Icon::Themed(traversal);
+        assert!(matches!(resolve_icon(&n), CardIcon::Bell));
     }
 
     #[test]

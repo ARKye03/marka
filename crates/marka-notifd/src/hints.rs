@@ -1,4 +1,4 @@
-use crate::model::{Icon, NAME_MAX, PATH_MAX, SoundReq, Thumb, Urgency};
+use crate::model::{Icon, NAME_MAX, PATH_MAX, SoundReq, Thumb, Urgency, is_icon_name};
 use crate::thumb;
 use serde::de::{self, DeserializeSeed, Deserializer, IgnoredAny, MapAccess, SeqAccess, Visitor};
 use std::collections::HashMap;
@@ -265,7 +265,7 @@ pub fn parse(hints: &RawHints) -> Hints {
         sound,
         transient: flag("transient"),
         resident: flag("resident"),
-        desktop_entry: ident("desktop-entry", NAME_MAX),
+        desktop_entry: ident("desktop-entry", NAME_MAX).filter(|s| is_icon_name(s)),
     }
 }
 
@@ -285,7 +285,7 @@ pub(crate) fn file_ref(s: &str) -> ImageRef {
 }
 
 pub(crate) fn themed_ref(s: &str) -> ImageRef {
-    if s.is_empty() || s.len() > NAME_MAX {
+    if !is_icon_name(s) {
         return ImageRef::default();
     }
     ImageRef::Icon(Icon::Themed(s.to_string()))
@@ -415,6 +415,17 @@ mod tests {
         let h = parse(&map(vec![]));
         assert!(!h.transient && !h.resident);
         assert_eq!(h.desktop_entry, None);
+    }
+
+    #[test]
+    fn path_like_names_dropped() {
+        for bad in ["/dev/zero", "../x", "..", "a\\b"] {
+            let h = parse(&map(vec![("desktop-entry", s(bad))]));
+            assert_eq!(h.desktop_entry, None, "{bad}");
+            assert_eq!(themed_ref(bad), ImageRef::default(), "{bad}");
+        }
+        let h = parse(&map(vec![("image-path", s(".."))]));
+        assert_eq!(h.image, ImageRef::default());
     }
 
     #[test]

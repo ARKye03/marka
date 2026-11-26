@@ -96,6 +96,16 @@ impl Notification {
     }
 }
 
+/// A bare freedesktop icon or desktop-entry name: never a path.
+/// Icon-theme lookups join the name onto theme dirs, so `/` or `..` would escape them.
+pub fn is_icon_name(s: &str) -> bool {
+    !s.is_empty()
+        && s.len() <= NAME_MAX
+        && !s.contains("..")
+        && s.bytes()
+            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_' | b'.' | b'+'))
+}
+
 pub fn truncate_chars(s: &str, max: usize) -> String {
     s.chars().take(max).collect()
 }
@@ -157,6 +167,33 @@ mod tests {
 
     fn pair(a: &str, b: &str) -> (String, String) {
         (a.to_string(), b.to_string())
+    }
+
+    #[test]
+    fn icon_name_rules() {
+        for ok in [
+            "firefox",
+            "org.gnome.Nautilus",
+            "dialog-information",
+            "a_b+c",
+            "x.desktop",
+        ] {
+            assert!(is_icon_name(ok), "{ok}");
+        }
+        for bad in [
+            "",
+            "/dev/zero",
+            "../x",
+            "..",
+            "a/b",
+            "a\\b",
+            "a..b",
+            "a b",
+            "é",
+            &"x".repeat(NAME_MAX + 1),
+        ] {
+            assert!(!is_icon_name(bad), "{bad}");
+        }
     }
 
     #[test]

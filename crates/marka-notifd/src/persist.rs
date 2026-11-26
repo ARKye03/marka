@@ -1,7 +1,7 @@
 use crate::hints::ImageRef;
 use crate::history::History;
 use crate::markup::Markup;
-use crate::model::{Icon, Notification, SoundReq, Urgency};
+use crate::model::{Icon, Notification, SoundReq, Urgency, is_icon_name};
 use crate::thumb::{load_png, save_png};
 use serde::{Deserialize, Serialize};
 use std::collections::HashSet;
@@ -66,7 +66,8 @@ impl IconRepr {
     fn into_icon(self, thumb: impl FnOnce() -> Icon) -> Icon {
         match self {
             Self::None | Self::Thumb(false) => Icon::None,
-            Self::Themed(s) => Icon::Themed(s),
+            Self::Themed(s) if is_icon_name(&s) => Icon::Themed(s),
+            Self::Themed(_) => Icon::None,
             Self::Path(p) => ImageRef::File(p).load(),
             Self::Thumb(true) => thumb(),
         }
@@ -141,7 +142,7 @@ fn entry_into_notification(e: Entry, dir: &Path) -> Notification {
         transient: false,
         resident: e.resident,
         sound: e.sound,
-        desktop_entry: e.desktop_entry,
+        desktop_entry: e.desktop_entry.filter(|s| is_icon_name(s)),
     };
     n.promote_app_icon_thumb();
     n
@@ -420,6 +421,31 @@ mod tests {
             assert!(w.join().unwrap().is_none(), "a save failed");
         }
         assert_eq!(ids(&load(dir.path())), [1]);
+    }
+
+    #[test]
+    fn entries_without_id_are_dropped() {
+        let dir = tempfile::tempdir().unwrap();
+        write_json(
+            dir.path(),
+            &serde_json::json!({ "next_id": 3, "items": [{ "summary": "no id" }, { "id": 2, "summary": "ok" }] }),
+        );
+        assert_eq!(ids(&load(dir.path())), [2]);
+    }
+
+    #[test]
+    fn legacy_path_like_names_are_ignored() {
+        let dir = tempfile::tempdir().unwrap();
+        write_json(
+            dir.path(),
+            &serde_json::json!({ "next_id": 2, "items": [{
+                "id": 1,
+                "app_icon": { "themed": "../../../../tmp/x" },
+                "desktop_entry": "/dev/zero",
+            }] }),
+        );
+        let n = load(dir.path()).get(1).cloned().unwrap();
+        assert_eq!((n.app_icon, n.desktop_entry), (Icon::None, None));
     }
 
     #[test]
