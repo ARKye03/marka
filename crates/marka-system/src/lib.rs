@@ -11,7 +11,7 @@ mod bounded;
 mod origin;
 
 pub use backlight::{Backlight, BacklightWatch};
-pub use battery::{Battery, BatteryInfo, ChargeState, battery_line};
+pub use battery::{Battery, BatteryInfo, ChargeState, PowerState, battery_line};
 pub use bounded::bounded;
 pub use clipboard::{ClipState, Clipboard};
 pub use coalesce::Coalescer;

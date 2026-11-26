@@ -75,10 +75,33 @@ trait Device {
     fn time_to_empty(&self) -> zbus::Result<i64>;
     #[zbus(property)]
     fn time_to_full(&self) -> zbus::Result<i64>;
+    #[zbus(property)]
+    fn warning_level(&self) -> zbus::Result<u32>;
+}
+
+#[zbus::proxy(
+    interface = "org.freedesktop.UPower",
+    default_service = "org.freedesktop.UPower",
+    default_path = "/org/freedesktop/UPower",
+    gen_blocking = false
+)]
+trait UPower {
+    #[zbus(property)]
+    fn on_battery(&self) -> zbus::Result<bool>;
+}
+
+/// `warning` is UPower's WarningLevel: 1 none, 2 discharging, 3 low, 4 critical, 5 action.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct PowerState {
+    pub present: bool,
+    pub percent: f64,
+    pub on_battery: bool,
+    pub warning: u32,
 }
 
 pub struct Battery {
     proxy: DeviceProxy<'static>,
+    upower: UPowerProxy<'static>,
 }
 
 impl Battery {
@@ -86,6 +109,7 @@ impl Battery {
         let conn = Connection::system().await?;
         Ok(Battery {
             proxy: DeviceProxy::new(&conn).await?,
+            upower: UPowerProxy::new(&conn).await?,
         })
     }
 
@@ -109,6 +133,25 @@ impl Battery {
             .or(p.receive_time_to_empty_changed().await.map(|_| ()))
             .or(p.receive_time_to_full_changed().await.map(|_| ()))
             .or(p.receive_is_present_changed().await.map(|_| ())))
+    }
+
+    pub async fn power_state(&self) -> zbus::Result<PowerState> {
+        let p = &self.proxy;
+        Ok(PowerState {
+            present: p.is_present().await?,
+            percent: p.percentage().await?,
+            on_battery: self.upower.on_battery().await?,
+            warning: p.warning_level().await?,
+        })
+    }
+
+    pub async fn power_changes(&self) -> zbus::Result<impl Stream<Item = ()> + Unpin + use<>> {
+        Ok(self
+            .upower
+            .receive_on_battery_changed()
+            .await
+            .map(|_| ())
+            .or(self.proxy.receive_warning_level_changed().await.map(|_| ())))
     }
 }
 
@@ -178,6 +221,20 @@ mod tests {
             battery_line(&b(ChargeState::NotCharging, 80.0, 0, 0)),
             "80% · not charging"
         );
+    }
+
+    #[test]
+    #[ignore = "needs system UPower"]
+    fn power_state_reads() {
+        smol::block_on(async {
+            let s = Battery::connect()
+                .await
+                .unwrap()
+                .power_state()
+                .await
+                .unwrap();
+            assert!((1..=5).contains(&s.warning));
+        });
     }
 
     #[test]
