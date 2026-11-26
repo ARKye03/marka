@@ -10,6 +10,7 @@ name = "marka_wall"
 serde.workspace = true
 serde_json.workspace = true
 log.workspace = true
+fast_image_resize = "6"
 
 [dev-dependencies]
 tempfile.workspace = true

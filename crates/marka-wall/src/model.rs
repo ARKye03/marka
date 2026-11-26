@@ -216,11 +216,17 @@ mod tests {
         s.pin("DP-1", "/p".into(), Some(Mode::Tile));
         assert_eq!(
             s.choice_for("DP-1"),
-            Some(Choice { path: "/p".into(), mode: Mode::Tile })
+            Some(Choice {
+                path: "/p".into(),
+                mode: Mode::Tile
+            })
         );
         assert_eq!(
             s.choice_for("HDMI-A-1"),
-            Some(Choice { path: "/w/1".into(), mode: Mode::Center })
+            Some(Choice {
+                path: "/w/1".into(),
+                mode: Mode::Center
+            })
         );
         assert_eq!(State::default().choice_for("DP-1"), None);
     }
@@ -251,7 +257,13 @@ mod tests {
         s.mode = Mode::Fit;
         s.pin("DP-1", "/p".into(), Some(Mode::Tile));
         s.pin("DP-1", "/q".into(), None);
-        assert_eq!(s.pins["DP-1"], Choice { path: "/q".into(), mode: Mode::Tile });
+        assert_eq!(
+            s.pins["DP-1"],
+            Choice {
+                path: "/q".into(),
+                mode: Mode::Tile
+            }
+        );
         s.pin("DP-2", "/r".into(), None);
         assert_eq!(s.pins["DP-2"].mode, Mode::Fit);
     }
@@ -284,6 +296,9 @@ mod tests {
         s.pin("DP-1", "/p".into(), Some(Mode::Fit));
         let json = serde_json::to_string(&s).unwrap();
         assert_eq!(serde_json::from_str::<State>(&json).unwrap(), s);
-        assert_eq!(serde_json::from_str::<State>("{}").unwrap(), State::default());
+        assert_eq!(
+            serde_json::from_str::<State>("{}").unwrap(),
+            State::default()
+        );
     }
 }
