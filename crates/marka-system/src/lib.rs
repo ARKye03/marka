@@ -4,6 +4,7 @@ pub mod clipboard;
 pub mod coalesce;
 pub mod logind;
 pub mod profiles;
+pub mod rfkill;
 pub mod uptime;
 
 mod bounded;
@@ -17,4 +18,5 @@ pub use coalesce::Coalescer;
 pub use logind::{Inhibitor, Logind};
 pub use origin::Origin;
 pub use profiles::{PowerProfiles, Profile, ProfilesInfo, degraded_message};
+pub use rfkill::{RadioType, Rfkill, RfkillState};
 pub use uptime::{format_uptime, uptime};
