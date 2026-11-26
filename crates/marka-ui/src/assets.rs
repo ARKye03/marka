@@ -50,6 +50,47 @@ const ICONS: &[(&str, &[u8])] = &[
         "icons/bluetooth.svg",
         include_bytes!("../assets/icons/bluetooth.svg"),
     ),
+    (
+        "icons/bt-headset.svg",
+        include_bytes!("../assets/icons/bt-headset.svg"),
+    ),
+    (
+        "icons/bt-headphones.svg",
+        include_bytes!("../assets/icons/bt-headphones.svg"),
+    ),
+    (
+        "icons/bt-speaker.svg",
+        include_bytes!("../assets/icons/bt-speaker.svg"),
+    ),
+    (
+        "icons/bt-keyboard.svg",
+        include_bytes!("../assets/icons/bt-keyboard.svg"),
+    ),
+    (
+        "icons/bt-mouse.svg",
+        include_bytes!("../assets/icons/bt-mouse.svg"),
+    ),
+    (
+        "icons/bt-gamepad.svg",
+        include_bytes!("../assets/icons/bt-gamepad.svg"),
+    ),
+    (
+        "icons/bt-phone.svg",
+        include_bytes!("../assets/icons/bt-phone.svg"),
+    ),
+    (
+        "icons/bt-computer.svg",
+        include_bytes!("../assets/icons/bt-computer.svg"),
+    ),
+    (
+        "icons/bt-scan.svg",
+        include_bytes!("../assets/icons/bt-scan.svg"),
+    ),
+    ("icons/more.svg", include_bytes!("../assets/icons/more.svg")),
+    (
+        "icons/spinner.svg",
+        include_bytes!("../assets/icons/spinner.svg"),
+    ),
     ("icons/dnd.svg", include_bytes!("../assets/icons/dnd.svg")),
     (
         "icons/clipboard.svg",
@@ -258,6 +299,17 @@ mod tests {
             "icons/vpn.svg",
             "icons/airplane.svg",
             "icons/refresh.svg",
+            "icons/bt-headset.svg",
+            "icons/bt-headphones.svg",
+            "icons/bt-speaker.svg",
+            "icons/bt-keyboard.svg",
+            "icons/bt-mouse.svg",
+            "icons/bt-gamepad.svg",
+            "icons/bt-phone.svg",
+            "icons/bt-computer.svg",
+            "icons/bt-scan.svg",
+            "icons/more.svg",
+            "icons/spinner.svg",
         ];
         for p in WORKSPACE_ICONS.iter().chain(stubs.iter()) {
             assert!(matches!(Assets.load(p), Ok(Some(_))), "missing {p}");

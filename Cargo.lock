@@ -3902,6 +3902,7 @@ dependencies = [
  "gpui",
  "log",
  "marka-bluez",
+ "marka-settings",
  "marka-ui",
  "smol",
  "zbus 5.19.0",

@@ -1,3 +1,5 @@
+mod icons;
+mod page;
 mod service;
 pub mod state;
 
@@ -9,6 +11,7 @@ use marka_ui::tile::{Tile, tile as ui_tile};
 use smol::stream::StreamExt;
 use zbus::Connection;
 
+pub use crate::page::BluetoothPage;
 pub use crate::service::{
     answer_prompt, cancel_pairing, click_device, client, forget, set_trusted, start_discovery,
     state, toggle_power,
