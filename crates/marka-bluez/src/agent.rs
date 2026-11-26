@@ -1,3 +1,4 @@
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 
 use smol::channel::{Receiver, Sender};
@@ -42,27 +43,63 @@ pub(crate) struct AgentState {
     pub(crate) events: Sender<AgentEvent>,
     pending_pair: Arc<Mutex<Option<OwnedObjectPath>>>,
     local: Sender<Event>,
-    /// The one request awaiting an answer; dropping or firing the sender cancels it.
-    inflight: Mutex<Option<(OwnedObjectPath, Sender<()>)>>,
+    /// Requests awaiting an answer, by token; firing the sender cancels one.
+    inflight: Mutex<Vec<(u64, OwnedObjectPath, Sender<()>)>>,
+    next_token: AtomicU64,
+}
+
+/// An in-flight request; leaves `inflight` when dropped.
+struct Waiting<'a> {
+    state: &'a AgentState,
+    token: u64,
+    cancel: Receiver<()>,
+}
+
+impl Drop for Waiting<'_> {
+    fn drop(&mut self) {
+        let token = self.token;
+        self.state
+            .inflight
+            .lock()
+            .unwrap()
+            .retain(|(t, ..)| *t != token);
+    }
 }
 
 impl AgentState {
-    fn begin(&self, device: &OwnedObjectPath) -> Receiver<()> {
-        let (tx, rx) = smol::channel::bounded(1);
-        *self.inflight.lock().unwrap() = Some((device.clone(), tx));
-        rx
+    fn begin(&self, device: &OwnedObjectPath) -> Waiting<'_> {
+        let (tx, cancel) = smol::channel::bounded(1);
+        let token = self.next_token.fetch_add(1, Ordering::Relaxed);
+        self.inflight
+            .lock()
+            .unwrap()
+            .push((token, device.clone(), tx));
+        Waiting {
+            state: self,
+            token,
+            cancel,
+        }
     }
 
     fn cancel(&self) {
-        let inflight = self.inflight.lock().unwrap().take();
-        let device = match inflight {
-            Some((device, cancel)) => {
-                let _ = cancel.try_send(());
-                Some(device)
-            }
-            None => self.pending_pair.lock().unwrap().clone(),
+        let waiting = std::mem::take(&mut *self.inflight.lock().unwrap());
+        let devices: Vec<_> = if waiting.is_empty() {
+            self.pending_pair
+                .lock()
+                .unwrap()
+                .clone()
+                .into_iter()
+                .collect()
+        } else {
+            waiting
+                .into_iter()
+                .map(|(_, device, cancel)| {
+                    let _ = cancel.try_send(());
+                    device
+                })
+                .collect()
         };
-        if let Some(device) = device {
+        for device in devices {
             let _ = self.events.try_send(AgentEvent::Clear(device));
         }
     }
@@ -95,13 +132,13 @@ impl Agent {
             }
             Decision::Prompt(kind) => {
                 let (tx, rx) = smol::channel::bounded(1);
-                let cancel = state.begin(&owned);
+                let waiting = state.begin(&owned);
                 let prompt = Prompt::new(owned, kind.clone(), Some(tx));
                 if state.events.send(AgentEvent::Prompt(prompt)).await.is_err() {
                     return Err(canceled());
                 }
                 let reply = smol::future::or(async { rx.recv().await.ok() }, async {
-                    let _ = cancel.recv().await;
+                    let _ = waiting.cancel.recv().await;
                     None
                 })
                 .await;
@@ -119,12 +156,12 @@ impl Agent {
                     return Err(rejected());
                 };
                 let alias = device_alias(conn, device).await;
-                let cancel = state.begin(&owned);
+                let waiting = state.begin(&owned);
                 let allowed = notifier
                     .ask(
                         &ask_body(&req, &alias),
                         async {
-                            let _ = cancel.recv().await;
+                            let _ = waiting.cancel.recv().await;
                         },
                         NOTIFY_TIMEOUT,
                     )
@@ -260,6 +297,7 @@ impl Bluez {
             pending_pair: self.pending_pair.clone(),
             local: self.local.0.clone(),
             inflight: Mutex::default(),
+            next_token: AtomicU64::new(0),
         });
         self.conn
             .object_server()
@@ -319,6 +357,45 @@ mod tests {
                 assert_eq!(unsolicited(Some("allow"), false).await, rejected);
             };
             smol::future::or(run, timeout).await
+        });
+    }
+
+    #[test]
+    fn unsolicited_request_leaves_user_prompt_alone() {
+        let Some(bus) = TestBus::start() else {
+            return;
+        };
+        smol::block_on(async {
+            let _notifications = FakeNotifications::serve(&bus, Some("deny")).await;
+            let fake = FakeBluez::serve(&bus).await;
+            let mine = fake.add_device("AA:BB:CC:DD:EE:21", "Mine", None).await;
+            let other = fake.add_device("AA:BB:CC:DD:EE:22", "Other", None).await;
+            let bluez = Bluez::new(bus.connect().await.unwrap());
+            let notifier = Notifier::new(bus.connect().await.unwrap());
+            let agent = bluez
+                .serve_agent(AgentOptions {
+                    notifier: Some(notifier),
+                    ..Default::default()
+                })
+                .await
+                .unwrap();
+            let _events = bluez.watch();
+            while !fake.calls().contains(&"RegisterAgent".to_string()) {
+                smol::Timer::after(Duration::from_millis(10)).await;
+            }
+            let pairing = smol::spawn({
+                let bluez = bluez.clone();
+                async move { bluez.pair(&mine).await }
+            });
+            let prompt = loop {
+                if let AgentEvent::Prompt(p) = agent.recv().await.unwrap() {
+                    break p;
+                }
+            };
+            let rejected = Err("org.bluez.Error.Rejected".to_string());
+            assert_eq!(fake.agent_request_confirmation(&other, 1).await, rejected);
+            prompt.answer(PromptReply::Accept);
+            assert_eq!(pairing.await, Ok(()));
         });
     }
 }
