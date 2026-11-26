@@ -2,9 +2,10 @@ use std::cell::RefCell;
 use std::collections::HashMap;
 use std::future::Future;
 use std::path::PathBuf;
+use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-use gpui::{App, AppContext as _, Context, Entity, Global, Task};
+use gpui::{App, AppContext as _, Context, Entity, Global, RenderImage, Task};
 use marka_notifd::history::History;
 use marka_notifd::model::{CloseReason, Notification, popup_timeout};
 use marka_notifd::persist;
@@ -29,6 +30,9 @@ pub struct Store {
     popup_only: HashMap<u32, Notification>,
     /// Resolved card icons (incl. decoded thumbnails), dropped with the notification.
     icons: RefCell<HashMap<u32, CardIcon>>,
+    /// Evicted images still in a window's sprite atlas; windows drain this on render.
+    pending_drops: Vec<Arc<RenderImage>>,
+    received: HashMap<u32, Instant>,
     server: Option<Server>,
     player: Option<Player>,
     dir: PathBuf,
@@ -44,6 +48,8 @@ impl Store {
             center_open: false,
             popup_only: HashMap::new(),
             icons: RefCell::new(HashMap::new()),
+            pending_drops: Vec::new(),
+            received: HashMap::new(),
             server: None,
             player,
             dir,
@@ -55,6 +61,11 @@ impl Store {
     #[cfg(test)]
     pub(crate) fn for_test(dir: PathBuf) -> Self {
         Self::new(dir, None)
+    }
+
+    #[cfg(test)]
+    pub(crate) fn set_global(store: Entity<Store>, cx: &mut App) {
+        cx.set_global(GlobalStore(store));
     }
 
     pub fn global(cx: &App) -> Entity<Store> {
@@ -73,16 +84,32 @@ impl Store {
             .clone()
     }
 
+    pub(crate) fn take_pending_drops(&mut self) -> Vec<Arc<RenderImage>> {
+        std::mem::take(&mut self.pending_drops)
+    }
+
+    /// Wall-clock time the popup for `id` was received, once; for the perf log.
+    pub(crate) fn take_received(&mut self, id: u32) -> Option<std::time::Instant> {
+        self.received.remove(&id)
+    }
+
+    fn forget_icon(&mut self, id: u32) {
+        if let Some(CardIcon::Image(img)) = self.icons.get_mut().remove(&id) {
+            self.pending_drops.push(img);
+        }
+    }
+
     pub(crate) fn on_event(&mut self, ev: Event, cx: &mut Context<Self>) {
         let now = now(cx);
         match ev {
             Event::Notified { n, .. } => {
                 let id = n.id;
-                self.icons.get_mut().remove(&id);
+                self.forget_icon(id);
                 let dnd = settings_store::settings(cx).dnd;
                 if should_popup(n.urgency, dnd, self.center_open) {
                     self.popups
                         .show(id, popup_timeout(n.urgency, n.expire_timeout), now);
+                    self.received.insert(id, Instant::now());
                 }
                 if should_sound(&n.sound, dnd)
                     && let Some(player) = &self.player
@@ -177,6 +204,7 @@ impl Store {
         if open {
             let ids: Vec<u32> = self.popups.ids().collect();
             self.popups.clear();
+            self.received.clear();
             self.retire(ids);
         }
         self.changed(cx);
@@ -189,7 +217,7 @@ impl Store {
             if self.popups.ids().any(|p| p == id) {
                 self.popup_only.insert(id, n);
             } else {
-                self.icons.get_mut().remove(&id);
+                self.forget_icon(id);
             }
         }
         self.popups.dismiss(id, now);
@@ -206,9 +234,10 @@ impl Store {
             .into_iter()
             .filter(|&id| !self.popups_or_history(id))
             .collect();
-        for id in &gone {
-            self.popup_only.remove(id);
-            self.icons.get_mut().remove(id);
+        for &id in &gone {
+            self.popup_only.remove(&id);
+            self.received.remove(&id);
+            self.forget_icon(id);
         }
         if let Some(server) = &self.server
             && !gone.is_empty()
@@ -248,6 +277,8 @@ impl Store {
                 }
                 let before: Vec<u32> = s.popups.ids().collect();
                 s.popups.tick(now(cx));
+                let popups = &s.popups;
+                s.received.retain(|id, _| popups.ids().any(|p| p == *id));
                 s.retire(before);
                 s.changed(cx);
             });
@@ -303,13 +334,13 @@ pub fn init(cx: &mut App) {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
     use crate::popups::{ANIM, Phase};
     use gpui::TestAppContext;
     use marka_notifd::model::{Icon, Markup, SoundReq, Thumb, Urgency};
 
-    fn note(id: u32, urgency: Urgency) -> Notification {
+    pub(crate) fn note(id: u32, urgency: Urgency) -> Notification {
         Notification {
             id,
             app_name: "app".into(),
@@ -331,7 +362,7 @@ mod tests {
         }
     }
 
-    fn notified(n: Notification) -> Event {
+    pub(crate) fn notified(n: Notification) -> Event {
         Event::Notified { n, replaced: false }
     }
 
@@ -434,7 +465,7 @@ mod tests {
         assert!(store.read_with(cx, |s, _| s.popups.is_empty() && s.get(1).is_none()));
     }
 
-    fn with_thumb(id: u32) -> Notification {
+    pub(crate) fn with_thumb(id: u32) -> Notification {
         let mut n = note(id, Urgency::Normal);
         n.image = Icon::Thumb(Thumb {
             width: 1,
@@ -480,6 +511,42 @@ mod tests {
         store.read_with(cx, |s, _| s.icon(1, || CardIcon::Bell));
         feed(&store, cx, notified(note(1, Urgency::Normal)));
         assert!(!cached(&store, cx, 1));
+    }
+
+    fn test_image() -> Arc<RenderImage> {
+        let buf = image::RgbaImage::new(1, 1);
+        Arc::new(RenderImage::new(vec![image::Frame::new(buf)]))
+    }
+
+    #[gpui::test]
+    fn evicted_images_are_queued_for_drop(cx: &mut TestAppContext) {
+        let (store, _dir) = setup(cx);
+        feed(&store, cx, notified(with_thumb(1)));
+        feed(&store, cx, notified(note(2, Urgency::Normal)));
+        let img = test_image();
+        store.read_with(cx, |s, _| {
+            s.icon(1, || CardIcon::Image(img.clone()));
+            s.icon(2, || CardIcon::Bell);
+        });
+        store.update(cx, |s, cx| {
+            s.dismiss(1, cx);
+            s.dismiss(2, cx);
+        });
+        cx.executor().advance_clock(ANIM);
+        cx.run_until_parked();
+        let drops = store.update(cx, |s, _| s.take_pending_drops());
+        assert_eq!(drops.len(), 1);
+        assert!(Arc::ptr_eq(&drops[0], &img));
+        assert!(store.update(cx, |s, _| s.take_pending_drops()).is_empty());
+    }
+
+    #[gpui::test]
+    fn replaced_image_is_queued_for_drop(cx: &mut TestAppContext) {
+        let (store, _dir) = setup(cx);
+        feed(&store, cx, notified(with_thumb(1)));
+        store.read_with(cx, |s, _| s.icon(1, || CardIcon::Image(test_image())));
+        feed(&store, cx, notified(with_thumb(1)));
+        assert_eq!(store.update(cx, |s, _| s.take_pending_drops()).len(), 1);
     }
 
     #[gpui::test]

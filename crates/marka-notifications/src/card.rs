@@ -250,8 +250,10 @@ pub fn card(
         })
         .when(mode == CardMode::Popup, |d| {
             let store = store.clone();
-            d.on_hover(move |hovered, _, cx| {
-                store.update(cx, |s, cx| s.hover(id, *hovered, cx));
+            d.on_hover(move |hovered, window, cx| {
+                // A new layer surface hit-tests a stale pointer position; only a pointer inside counts.
+                let hovered = *hovered && window.is_window_hovered();
+                store.update(cx, |s, cx| s.hover(id, hovered, cx));
             })
         })
         .child(header)

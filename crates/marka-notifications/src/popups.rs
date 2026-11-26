@@ -15,6 +15,8 @@ pub enum Phase {
 #[derive(Clone, Debug)]
 pub struct Popup {
     pub id: u32,
+    /// Unique per insertion: a stable element key even when an id repeats.
+    pub seq: u64,
     pub phase: Phase,
     deadline: Option<Instant>,
     remaining: Option<Duration>,
@@ -49,6 +51,7 @@ fn anim_running(since: Instant, now: Instant) -> bool {
 #[derive(Default)]
 pub struct Popups {
     items: Vec<Popup>,
+    next_seq: u64,
 }
 
 impl Popups {
@@ -67,10 +70,12 @@ impl Popups {
         }
 
         self.items.retain(|p| p.id != id);
+        self.next_seq += 1;
         self.items.insert(
             0,
             Popup {
                 id,
+                seq: self.next_seq,
                 phase: Phase::Entering(now),
                 deadline: timeout.and_then(|t| now.checked_add(t)),
                 remaining: None,
@@ -479,6 +484,26 @@ mod tests {
         p.clear();
         assert!(p.is_empty());
         assert_eq!(p.next_wake(t0), None);
+    }
+
+    #[test]
+    fn seq_is_unique_per_insertion() {
+        let t0 = Instant::now();
+        let mut p = Popups::default();
+        p.show(1, None, t0);
+        let first = p.iter().next().unwrap().seq;
+        p.show(1, None, t0);
+        assert_eq!(
+            p.iter().next().unwrap().seq,
+            first,
+            "in-place replace keeps seq"
+        );
+        p.dismiss(1, t0);
+        p.show(1, None, t0);
+        p.show(2, None, t0);
+        let seqs: Vec<u64> = p.iter().map(|x| x.seq).collect();
+        assert_eq!(seqs.len(), 2);
+        assert!(seqs.iter().all(|&s| s != first) && seqs[0] != seqs[1]);
     }
 
     #[test]
