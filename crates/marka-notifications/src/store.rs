@@ -76,9 +76,10 @@ impl Store {
                     player.play(&n.sound);
                 }
                 if n.transient {
-                    if self.history.remove(id).is_some() {
-                        self.schedule_save(cx);
-                    }
+                    self.history.remove(id);
+                    self.history
+                        .set_next_id(self.history.next_id().max(id.saturating_add(1)));
+                    self.schedule_save(cx);
                     self.popup_only.insert(id, n);
                 } else {
                     self.popup_only.remove(&id);
@@ -427,6 +428,17 @@ mod tests {
         cx.run_until_parked();
         assert!(store.read_with(cx, |s, _| s.popups.is_empty() && s.wake_task.is_none()));
         assert_eq!(history_ids(&store, cx), [1]);
+    }
+
+    #[gpui::test]
+    fn transient_id_persists_next_id(cx: &mut TestAppContext) {
+        let (store, dir) = setup(cx);
+        let mut n = note(5, Urgency::Normal);
+        n.transient = true;
+        feed(&store, cx, notified(n));
+        cx.executor().advance_clock(SAVE_DEBOUNCE);
+        cx.run_until_parked();
+        assert_eq!(persist::load(&dir.path().join("state")).next_id(), 6);
     }
 
     #[gpui::test]
