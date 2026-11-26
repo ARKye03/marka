@@ -44,6 +44,7 @@ pub fn is_down(e: &zbus::Error) -> bool {
 )]
 trait Daemon {
     fn set_recording(&self, on: bool) -> zbus::Result<()>;
+    fn put(&self, mime: &str, data: &[u8]) -> zbus::Result<i64>;
 
     #[zbus(property(emits_changed_signal = "false"))]
     fn recording(&self) -> zbus::Result<bool>;
@@ -96,6 +97,11 @@ impl Clipboard {
         self.proxy.set_recording(on).await
     }
 
+    pub async fn put(&self, mime: &str, data: &[u8]) -> zbus::Result<i64> {
+        log::info!("clipboard: put {mime} ({} bytes)", data.len());
+        self.proxy.put(mime, data).await
+    }
+
     pub async fn start_daemon(&self) -> zbus::Result<()> {
         log::info!("clipboard: start {UNIT}");
         SystemdProxy::new(&self.conn)
@@ -124,8 +130,8 @@ mod tests {
     use std::future::Future;
     use std::io::{BufRead, BufReader, ErrorKind};
     use std::process::{Child, Command, Stdio};
-    use std::sync::Arc;
     use std::sync::atomic::{AtomicBool, Ordering};
+    use std::sync::{Arc, Mutex};
     use std::time::Duration;
 
     use smol::stream::StreamExt;
@@ -244,10 +250,13 @@ mod tests {
         }
     }
 
+    type Put = Option<(String, Vec<u8>)>;
+
     #[derive(Clone)]
     struct Fake {
         recording: Arc<AtomicBool>,
         available: Arc<AtomicBool>,
+        put: Arc<Mutex<Put>>,
     }
 
     impl Fake {
@@ -255,6 +264,7 @@ mod tests {
             Fake {
                 recording: Arc::new(AtomicBool::new(recording)),
                 available: Arc::new(AtomicBool::new(available)),
+                put: Arc::default(),
             }
         }
     }
@@ -263,6 +273,11 @@ mod tests {
     impl Fake {
         async fn set_recording(&self, on: bool) {
             self.recording.store(on, Ordering::SeqCst);
+        }
+
+        async fn put(&self, mime: String, data: Vec<u8>) -> i64 {
+            *self.put.lock().unwrap() = Some((mime, data));
+            9
         }
 
         #[zbus(property(emits_changed_signal = "false"))]
@@ -360,6 +375,25 @@ mod tests {
             assert_eq!(clip.state().await.unwrap(), ClipState::Paused);
             clip.set_recording(true).await.unwrap();
             assert_eq!(clip.state().await.unwrap(), ClipState::Recording);
+        }));
+    }
+
+    #[test]
+    fn put_round_trips() {
+        let Some(bus) = PrivateBus::start() else {
+            return;
+        };
+        smol::block_on(within(async {
+            let fake = Fake::new(true, true);
+            let _service = serve(&bus, fake.clone()).await;
+            let clip = Clipboard::with_connection(bus.connect().await.unwrap())
+                .await
+                .unwrap();
+            assert_eq!(clip.put("image/png", &[1, 2, 3]).await.unwrap(), 9);
+            assert_eq!(
+                fake.put.lock().unwrap().take(),
+                Some(("image/png".to_owned(), vec![1, 2, 3]))
+            );
         }));
     }
 
