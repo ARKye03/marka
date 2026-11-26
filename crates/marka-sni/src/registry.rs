@@ -10,7 +10,10 @@ fn parse(service: &str, sender: Option<&str>) -> Option<ItemId> {
     } else {
         (service, DEFAULT_PATH)
     };
-    (!bus.is_empty()).then(|| ItemId { bus: bus.into(), path: path.into() })
+    (!bus.is_empty()).then(|| ItemId {
+        bus: bus.into(),
+        path: path.into(),
+    })
 }
 
 pub fn parse_service(service: &str, sender: &str) -> Option<ItemId> {
@@ -56,7 +59,10 @@ impl Registry {
         self.items = kept;
         let had_host = self.hosts.iter().any(|h| h == bus);
         self.hosts.retain(|h| h != bus);
-        Removed { items: gone, last_host_gone: had_host && self.hosts.is_empty() }
+        Removed {
+            items: gone,
+            last_host_gone: had_host && self.hosts.is_empty(),
+        }
     }
 
     pub fn items(&self) -> Vec<String> {
@@ -73,12 +79,18 @@ mod tests {
     use super::*;
 
     fn id(bus: &str, path: &str) -> ItemId {
-        ItemId { bus: bus.into(), path: path.into() }
+        ItemId {
+            bus: bus.into(),
+            path: path.into(),
+        }
     }
 
     #[test]
     fn parse_bus_name() {
-        assert_eq!(parse_service(":1.42", ":1.42"), Some(id(":1.42", "/StatusNotifierItem")));
+        assert_eq!(
+            parse_service(":1.42", ":1.42"),
+            Some(id(":1.42", "/StatusNotifierItem"))
+        );
         let n = "org.kde.StatusNotifierItem-1234-1";
         assert_eq!(parse_service(n, ":1.9").unwrap().bus, n);
     }

@@ -103,7 +103,9 @@ fn icon(name: String, pix: Vec<Pixmap>) -> Option<Icon> {
 }
 
 fn icon_prop(props: &HashMap<String, OwnedValue>, name: &str, pixmap: &str) -> Option<Icon> {
-    let pix = decode::<Vec<RawPixmap>>(props, pixmap).map(pixmaps).unwrap_or_default();
+    let pix = decode::<Vec<RawPixmap>>(props, pixmap)
+        .map(pixmaps)
+        .unwrap_or_default();
     icon(string(props, name), pix)
 }
 
@@ -118,7 +120,9 @@ fn strip_tags(s: &str) -> String {
             _ => {}
         }
     }
-    out.replace("&lt;", "<").replace("&gt;", ">").replace("&amp;", "&")
+    out.replace("&lt;", "<")
+        .replace("&gt;", ">")
+        .replace("&amp;", "&")
 }
 
 impl Item {
@@ -167,7 +171,9 @@ pub fn best(p: &[Pixmap], target_px: i32) -> Option<&Pixmap> {
 
 pub fn argb_to_bgra(p: &Pixmap) -> Vec<u8> {
     p.argb
-        .chunks_exact(4)
+        .as_chunks::<4>()
+        .0
+        .iter()
         .flat_map(|c| [c[3], c[2], c[1], c[0]])
         .collect()
 }
@@ -225,7 +231,10 @@ mod tests {
     }
 
     fn id() -> ItemId {
-        ItemId { bus: ":1.1".into(), path: "/StatusNotifierItem".into() }
+        ItemId {
+            bus: ":1.1".into(),
+            path: "/StatusNotifierItem".into(),
+        }
     }
 
     fn item(pairs: Vec<(&str, Value<'_>)>) -> Item {
@@ -233,7 +242,11 @@ mod tests {
     }
 
     fn px(w: i32) -> Pixmap {
-        Pixmap { w, h: w, argb: vec![0; (w * w * 4) as usize] }
+        Pixmap {
+            w,
+            h: w,
+            argb: vec![0; (w * w * 4) as usize],
+        }
     }
 
     fn pix_prop(sizes: &[(i32, i32, usize)]) -> Value<'static> {
@@ -264,7 +277,9 @@ mod tests {
     #[test]
     fn pixmap_fallback_and_malformed() {
         let i = item(vec![("IconPixmap", pix_prop(&[(2, 2, 16), (2, 2, 15)]))]);
-        let Icon::Pixmaps(p) = i.icon else { panic!("{:?}", i.icon) };
+        let Icon::Pixmaps(p) = i.icon else {
+            panic!("{:?}", i.icon)
+        };
         assert_eq!(p.len(), 1);
     }
 
@@ -284,9 +299,10 @@ mod tests {
     #[test]
     fn no_menu_paths() {
         let menu = |p: &str| {
-            item(vec![("Menu", Value::ObjectPath(
-                zbus::zvariant::ObjectPath::try_from(p.to_owned()).unwrap(),
-            ))])
+            item(vec![(
+                "Menu",
+                Value::ObjectPath(zbus::zvariant::ObjectPath::try_from(p.to_owned()).unwrap()),
+            )])
             .menu
         };
         assert_eq!(menu("/"), None);
@@ -306,7 +322,10 @@ mod tests {
             )),
         )]);
         assert_eq!(i.tooltip_text(), "Telegram\n3 unread & more");
-        assert_eq!(item(vec![("Title", "KeePassXC".into())]).tooltip_text(), "KeePassXC");
+        assert_eq!(
+            item(vec![("Title", "KeePassXC".into())]).tooltip_text(),
+            "KeePassXC"
+        );
     }
 
     #[test]
@@ -320,7 +339,11 @@ mod tests {
 
     #[test]
     fn argb_order() {
-        let p = Pixmap { w: 1, h: 1, argb: vec![1, 2, 3, 4] };
+        let p = Pixmap {
+            w: 1,
+            h: 1,
+            argb: vec![1, 2, 3, 4],
+        };
         assert_eq!(argb_to_bgra(&p), [4, 3, 2, 1]);
     }
 

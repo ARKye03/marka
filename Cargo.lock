@@ -4134,6 +4134,7 @@ name = "marka-sni"
 version = "0.1.0"
 dependencies = [
  "log",
+ "marka-system",
  "serde",
  "smol",
  "tempfile",
