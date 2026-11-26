@@ -115,6 +115,14 @@ impl Service {
             .await
     }
 
+    /// Stores `data` as a new entry and makes it the selection. Returns its id. `InvalidArgs`
+    /// when `mime` is not allowed or `data` is empty or too large.
+    async fn put(&self, mime: String, data: Vec<u8>) -> fdo::Result<i64> {
+        self.ask(|reply| Request::Put { mime, data, reply })
+            .await?
+            .ok_or_else(|| fdo::Error::InvalidArgs("unsupported or too large".into()))
+    }
+
     async fn set_recording(&self, on: bool) -> fdo::Result<()> {
         self.ask(|r| Request::SetRecording(on, r)).await
     }
@@ -148,6 +156,7 @@ pub trait Clipboard {
     fn list(&self, query: &str, kind: &str, limit: u32) -> zbus::Result<Vec<Entry>>;
     fn data(&self, id: i64, mime: &str) -> zbus::Result<Vec<u8>>;
     fn copy(&self, id: i64) -> zbus::Result<()>;
+    fn put(&self, mime: &str, data: &[u8]) -> zbus::Result<i64>;
     fn pin(&self, id: i64, pinned: bool) -> zbus::Result<bool>;
     fn delete(&self, id: i64) -> zbus::Result<bool>;
     fn clear(&self, keep_pinned: bool) -> zbus::Result<u64>;
@@ -281,6 +290,11 @@ mod tests {
             assert!(!p.recording().await.unwrap());
             assert_eq!(p.clear(false).await.unwrap(), 1);
             assert_eq!(p.count().await.unwrap(), 0);
+
+            let put = p.put("image/png", &[1, 2, 3]).await.unwrap();
+            assert_eq!(p.data(put, "image/png").await.unwrap(), [1, 2, 3]);
+            let err = p.put("bogus", &[1]).await.unwrap_err();
+            assert_eq!(error_name(&err), "org.freedesktop.DBus.Error.InvalidArgs");
 
             let second = bus.connect().await.unwrap();
             let err = serve(&second, s.requests.clone()).await.unwrap_err();
