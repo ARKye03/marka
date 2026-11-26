@@ -20,14 +20,23 @@ pub const STOP_GRACE: Duration = Duration::from_secs(5);
 const DRAIN_GRACE: Duration = Duration::from_millis(500);
 const TAIL_BYTES: usize = 4096;
 
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Target {
+    /// No `-o`: wl-screenrec picks its default output.
+    Default,
     Output(String),
-    Region { x: i32, y: i32, w: i32, h: i32 },
+    Region {
+        x: i32,
+        y: i32,
+        w: i32,
+        h: i32,
+    },
 }
 
 pub fn args(o: &Options, t: &Target, path: &Path) -> Vec<OsString> {
     let mut a: Vec<OsString> = vec!["-f".into(), path.into()];
     match t {
+        Target::Default => {}
         Target::Output(name) => a.extend(["-o".into(), name.into()]),
         Target::Region { x, y, w, h } => {
             a.extend(["-g".into(), format!("{x},{y} {w}x{h}").into()]);
@@ -295,6 +304,15 @@ mod tests {
         a.into_iter()
             .map(|s| s.to_string_lossy().into_owned())
             .collect()
+    }
+
+    #[test]
+    fn default_target_has_no_selector() {
+        let p = Path::new("/tmp/o.mp4");
+        assert_eq!(
+            strs(args(&opts(true, Audio::None), &Target::Default, p)),
+            ["-f", "/tmp/o.mp4"]
+        );
     }
 
     #[test]

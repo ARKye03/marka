@@ -3,8 +3,9 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use gpui::{
-    App, AppContext as _, Bounds, Context, IntoElement, ObjectFit, Render, RenderImage, Task,
-    Window, WindowBackgroundAppearance, WindowBounds, WindowKind, WindowOptions, div, img,
+    App, AppContext as _, Bounds, Context, IntoElement, ObjectFit, Render, RenderImage,
+    Subscription, Task, Window, WindowBackgroundAppearance, WindowBounds, WindowKind,
+    WindowOptions, div, img,
     layer_shell::{Anchor, KeyboardInteractivity, Layer, LayerShellOptions},
     point,
     prelude::*,
@@ -14,7 +15,7 @@ use image::{ImageBuffer, Rgba};
 use marka_capture::desktop::xdg_open;
 use marka_capture::frame::Frame;
 use marka_ui::pointer::clear_stale_pointer;
-use marka_ui::theme::ActiveTheme;
+use marka_ui::theme::{ActiveTheme, Theme};
 
 use crate::services::state;
 
@@ -87,6 +88,7 @@ pub struct Thumbnail {
     remaining: Duration,
     started: Option<Instant>,
     timer: Option<Task<()>>,
+    _theme: Subscription,
 }
 
 impl Thumbnail {
@@ -97,6 +99,7 @@ impl Thumbnail {
             remaining: SHOW_FOR,
             started: None,
             timer: None,
+            _theme: cx.observe_global::<Theme>(|_, cx| cx.notify()),
         };
         t.run(cx);
         t
