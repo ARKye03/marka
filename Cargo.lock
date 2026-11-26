@@ -3182,7 +3182,9 @@ name = "marka-notifd"
 version = "0.1.0"
 dependencies = [
  "chrono",
+ "image",
  "log",
+ "marka-apps",
  "serde",
  "serde_json",
  "tempfile",

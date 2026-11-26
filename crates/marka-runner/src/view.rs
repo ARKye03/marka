@@ -483,7 +483,7 @@ pub(crate) fn file_icon(icon: &ResultIcon) -> RowIcon {
             rowstride,
             has_alpha,
             ref data,
-        } => pixels_to_bgra(width, height, rowstride, has_alpha, data)
+        } => icons::pixels_to_bgra(width, height, rowstride, has_alpha, data)
             .and_then(|bgra| RgbaImage::from_raw(width, height, bgra))
             .map_or(RowIcon::Fallback, |buf| {
                 RowIcon::Image(Arc::new(RenderImage::new(vec![Frame::new(buf)])))
@@ -492,78 +492,9 @@ pub(crate) fn file_icon(icon: &ResultIcon) -> RowIcon {
     }
 }
 
-/// GdkPixbuf-style 8-bit RGB(A) rows (with `rowstride` padding) to tightly packed BGRA,
-/// which `RenderImage` expects. `None` when the dimensions don't fit `data`.
-pub(crate) fn pixels_to_bgra(
-    width: u32,
-    height: u32,
-    rowstride: u32,
-    has_alpha: bool,
-    data: &[u8],
-) -> Option<Vec<u8>> {
-    let channels = if has_alpha { 4 } else { 3 };
-    let (w, h, stride) = (width as usize, height as usize, rowstride as usize);
-    if w == 0 || h == 0 {
-        return None;
-    }
-    let row_bytes = w.checked_mul(channels)?;
-    if stride < row_bytes {
-        return None;
-    }
-    let needed = stride.checked_mul(h - 1)?.checked_add(row_bytes)?;
-    if data.len() < needed {
-        return None;
-    }
-    let mut out = Vec::with_capacity(w.checked_mul(h)?.checked_mul(4)?);
-    for y in 0..h {
-        let row = &data[y * stride..y * stride + row_bytes];
-        for px in row.chunks_exact(channels) {
-            out.extend_from_slice(&[px[2], px[1], px[0], if has_alpha { px[3] } else { 255 }]);
-        }
-    }
-    Some(out)
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn rgba_with_padding_to_bgra() {
-        // 2x2 RGBA, rowstride 12 (4 bytes padding per row).
-        let data = [
-            1, 2, 3, 4, 5, 6, 7, 8, 0, 0, 0, 0, //
-            9, 10, 11, 12, 13, 14, 15, 16,
-        ];
-        assert_eq!(
-            pixels_to_bgra(2, 2, 12, true, &data).unwrap(),
-            vec![3, 2, 1, 4, 7, 6, 5, 8, 11, 10, 9, 12, 15, 14, 13, 16]
-        );
-    }
-
-    #[test]
-    fn rgb_gets_opaque_alpha() {
-        let data = [1, 2, 3, 4, 5, 6];
-        assert_eq!(
-            pixels_to_bgra(1, 2, 3, false, &data).unwrap(),
-            vec![3, 2, 1, 255, 6, 5, 4, 255]
-        );
-    }
-
-    #[test]
-    fn bad_pixel_data_rejected() {
-        assert!(pixels_to_bgra(2, 2, 8, true, &[0; 15]).is_none());
-        assert!(pixels_to_bgra(2, 2, 4, true, &[0; 64]).is_none());
-        assert!(pixels_to_bgra(0, 2, 8, true, &[0; 64]).is_none());
-        assert!(pixels_to_bgra(2, 0, 8, true, &[0; 64]).is_none());
-        assert!(pixels_to_bgra(u32::MAX, u32::MAX, u32::MAX, true, &[0; 64]).is_none());
-    }
-
-    #[test]
-    fn short_last_row_is_enough() {
-        // Last row needs no padding.
-        assert!(pixels_to_bgra(2, 2, 12, true, &[0; 20]).is_some());
-    }
 
     #[test]
     fn bad_pixels_fall_back() {

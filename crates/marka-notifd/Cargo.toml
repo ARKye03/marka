@@ -5,7 +5,9 @@ edition.workspace = true
 
 [dependencies]
 chrono.workspace = true
+image = { version = "0.25", default-features = false, features = ["png"] }
 log.workspace = true
+marka-apps = { path = "../marka-apps" }
 serde.workspace = true
 serde_json.workspace = true
 zbus.workspace = true

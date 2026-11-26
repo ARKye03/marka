@@ -59,7 +59,7 @@ pub fn parse(hints: &HashMap<String, OwnedValue>) -> Hints {
     }
 }
 
-fn strip_variants<'a, 'b>(mut v: &'b Value<'a>) -> &'b Value<'a> {
+pub(crate) fn strip_variants<'a, 'b>(mut v: &'b Value<'a>) -> &'b Value<'a> {
     while let Value::Value(inner) = v {
         v = inner;
     }
@@ -99,40 +99,8 @@ fn uri_to_path(uri: &str) -> PathBuf {
     PathBuf::from(OsString::from_vec(out))
 }
 
-/// Parses the `(iiibiiay)` image-data struct.
 fn raw_pixels(v: &Value<'_>) -> Option<Icon> {
-    let Value::Structure(st) = v else { return None };
-    let [w, h, stride, alpha, bits, channels, data] = st.fields() else {
-        return None;
-    };
-    let int = |v: &Value<'_>| match strip_variants(v) {
-        Value::I32(n) => Some(*n),
-        _ => None,
-    };
-    let Value::Bool(has_alpha) = strip_variants(alpha) else {
-        return None;
-    };
-    let Value::Array(data) = strip_variants(data) else {
-        return None;
-    };
-    let data = data
-        .inner()
-        .iter()
-        .map(|b| match strip_variants(b) {
-            Value::U8(b) => Some(*b),
-            _ => None,
-        })
-        .collect::<Option<Vec<u8>>>()?;
-    crate::thumb::from_pixels(
-        int(w)?,
-        int(h)?,
-        int(stride)?,
-        *has_alpha,
-        int(bits)?,
-        int(channels)?,
-        &data,
-    )
-    .map(Icon::Thumb)
+    crate::thumb::from_value(v).map(Icon::Thumb)
 }
 
 #[cfg(test)]
@@ -222,5 +190,25 @@ mod tests {
         ]));
         assert_eq!(h.image, Icon::Path(PathBuf::from("/a.png")));
         assert_eq!(parse(&map(vec![])).image, Icon::None);
+    }
+
+    #[test]
+    fn image_data_hint() {
+        let arr = zbus::zvariant::Array::from(vec![9u8, 8, 7, 255]);
+        let st = zbus::zvariant::Structure::from((
+            1i32,
+            1i32,
+            4i32,
+            true,
+            8i32,
+            4i32,
+            Value::Array(arr),
+        ));
+        let h = parse(&map(vec![("image-data", Value::Structure(st))]));
+        let Icon::Thumb(t) = h.image else {
+            panic!("expected thumb");
+        };
+        assert_eq!((t.width, t.height), (1, 1));
+        assert_eq!(&t.bgra[..], &[7, 8, 9, 255]);
     }
 }
