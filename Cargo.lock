@@ -3934,9 +3934,14 @@ dependencies = [
  "marka-hyprland",
  "marka-settings",
  "png 0.18.1",
+ "rustix 1.1.6",
  "serde",
  "serde_json",
+ "smol",
  "tempfile",
+ "wayland-client",
+ "wayland-protocols",
+ "wayland-protocols-wlr",
 ]
 
 [[package]]
