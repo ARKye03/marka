@@ -1,3 +1,6 @@
+#[cfg(test)]
+mod fake;
+mod host;
 mod item;
 mod layout;
 mod model;
@@ -6,6 +9,7 @@ mod registry;
 mod testbus;
 mod watcher;
 
+pub use host::*;
 pub use item::CALL_TIMEOUT;
 pub use layout::*;
 pub use model::*;
