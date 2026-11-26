@@ -1,4 +1,5 @@
 pub mod core;
+pub mod daemon;
 mod db;
 pub mod dbus;
 pub mod engine;
