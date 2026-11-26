@@ -214,7 +214,12 @@ fn write_thumb(dir: &Path, n: &Notification) -> io::Result<()> {
     };
     let path = thumb_path(dir, n.id);
     match std::fs::symlink_metadata(&path) {
-        Ok(m) if m.is_file() => return Ok(()),
+        Ok(m) if m.is_file() => {
+            // A replaced notification reuses its id, so the PNG may be stale.
+            if load_png(&path).as_ref() == Some(t) {
+                return Ok(());
+            }
+        }
         Ok(m) if m.is_dir() => return Err(io::Error::other("thumb path is a directory")),
         Ok(_) => std::fs::remove_file(&path)?,
         Err(_) => {}
@@ -303,7 +308,7 @@ mod tests {
     use crate::history::sample;
     use crate::markup;
     use crate::model::{Icon, SoundReq, Thumb, Urgency};
-    use crate::thumb::{load_png, save_png};
+    use crate::thumb::load_png;
 
     fn thumb(seed: u8) -> Thumb {
         Thumb {
@@ -380,15 +385,46 @@ mod tests {
     }
 
     #[test]
-    fn existing_png_not_rewritten() {
+    fn replace_with_different_thumb_rewrites_png() {
         let dir = tempfile::tempdir().unwrap();
         let mut h = History::new(1);
-        h.upsert(with_thumb(4, 1));
+        h.upsert(with_thumb(1, 1));
         save(dir.path(), &h).unwrap();
-        let t2 = thumb(9);
-        save_png(&t2, &thumb_path(dir.path(), 4)).unwrap();
+        h.upsert(with_thumb(1, 9));
         save(dir.path(), &h).unwrap();
-        assert_eq!(load_png(&thumb_path(dir.path(), 4)), Some(t2));
+        assert_eq!(load_png(&thumb_path(dir.path(), 1)), Some(thumb(9)));
+        assert_eq!(
+            load(dir.path()).get(1).unwrap().image,
+            Icon::Thumb(thumb(9))
+        );
+    }
+
+    #[test]
+    fn unchanged_thumb_not_rewritten() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut h = History::new(1);
+        h.upsert(with_thumb(1, 1));
+        save(dir.path(), &h).unwrap();
+        let path = thumb_path(dir.path(), 1);
+        let before = std::fs::metadata(&path).unwrap().modified().unwrap();
+        std::thread::sleep(std::time::Duration::from_millis(20));
+        save(dir.path(), &h).unwrap();
+        assert_eq!(
+            std::fs::metadata(&path).unwrap().modified().unwrap(),
+            before
+        );
+    }
+
+    #[test]
+    fn replace_without_image_removes_png() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut h = History::new(1);
+        h.upsert(with_thumb(1, 1));
+        save(dir.path(), &h).unwrap();
+        h.upsert(sample(1, "plain"));
+        save(dir.path(), &h).unwrap();
+        assert!(!thumb_path(dir.path(), 1).exists());
+        assert_eq!(load(dir.path()).get(1).unwrap().image, Icon::None);
     }
 
     #[test]
