@@ -38,6 +38,7 @@ pub fn init(cx: &mut App) {
     source::backlight::spawn(cx);
     source::battery::spawn(cx);
     source::hyprland::spawn(cx);
+    source::audio::spawn(cx);
     commands::register(cx, Topic::Osd, Box::new(handle));
 }
 

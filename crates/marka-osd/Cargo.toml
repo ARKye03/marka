@@ -13,6 +13,8 @@ marka-system = { path = "../marka-system" }
 marka-hyprland = { path = "../marka-hyprland" }
 marka-sound = { path = "../marka-sound" }
 marka-notifd = { path = "../marka-notifd" }
+marka-volume = { path = "../marka-volume" }
+marka-audio = { path = "../marka-audio" }
 
 [dev-dependencies]
 gpui = { workspace = true, features = ["test-support"] }
