@@ -8,7 +8,7 @@ use marka_settings::{Mode, NIGHT_TEMP_MAX, NIGHT_TEMP_MIN, NIGHT_TEMP_STEP, Sett
 use marka_system::backlight::SYS_ROOT;
 use marka_system::{
     Backlight, BacklightWatch, ClipState, Clipboard, Coalescer, Inhibitor, Logind, PowerProfiles,
-    Profile,
+    Profile, bounded,
 };
 use marka_ui::settings_store;
 use marka_ui::slider::snap;
@@ -17,7 +17,7 @@ use marka_ui::theme::{self, ThemeDef};
 use crate::caffeine::Preset;
 use crate::clip::{self, Toggle};
 use crate::layout::Visible;
-use crate::live::{self, BUS_TIMEOUT, Live, bounded};
+use crate::live::{self, BUS_TIMEOUT, Live};
 use crate::view::QuickMenu;
 
 const START_POLL: Duration = Duration::from_millis(300);
