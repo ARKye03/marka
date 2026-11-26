@@ -1,40 +1,39 @@
 mod cli;
 
+use std::ffi::OsString;
+use std::os::unix::process::CommandExt;
+use std::process::ExitCode;
+
+use clap::Parser;
+use cli::Cli;
 use gpui::{App, AppContext as _};
 use marka_bar::open_bar;
-use marka_ipc::{BindError, Command, bind, send, serve, socket_path};
+use marka_ipc::{BindError, Reply, Request, Responder, SendError, bind, send, serve, socket_path};
 use marka_ui::assets::Assets;
-use marka_ui::settings_store;
 use marka_ui::theme::{apply, discover, find_in};
+use marka_ui::{commands, settings_store};
 
-const USAGE: &str = "usage: marka [-t <window>]";
-
-fn main() {
+fn main() -> ExitCode {
     env_logger::init();
-    let args: Vec<String> = std::env::args().skip(1).collect();
-    match args.as_slice() {
-        [] => run_shell(),
-        [flag, window]
-            if flag == "-t" && !window.is_empty() && !window.contains(char::is_whitespace) =>
-        {
-            run_client(window)
-        }
-        _ => {
-            eprintln!("{USAGE}");
-            std::process::exit(2);
-        }
+    match Cli::parse().request() {
+        Ok(None) => run_shell(),
+        Ok(Some(req)) => run_client(&req),
+        Err(e) => e.exit(),
     }
 }
 
-fn run_client(window: &str) {
-    let sent = socket_path().and_then(|path| send(&path, &Command::Toggle(window.to_owned())));
-    if sent.is_err() {
-        eprintln!("marka is not running");
-        std::process::exit(1);
+fn run_client(req: &Request) -> ExitCode {
+    let sent = socket_path()
+        .map_err(SendError::Connect)
+        .and_then(|path| send(&path, req));
+    let out = cli::outcome(req, sent);
+    if let Some(msg) = out.stderr {
+        eprintln!("{msg}");
     }
+    ExitCode::from(out.code)
 }
 
-fn run_shell() {
+fn run_shell() -> ExitCode {
     let path = match socket_path() {
         Ok(p) => p,
         Err(e) => {
@@ -69,32 +68,84 @@ fn run_shell() {
 
             let (tx, rx) = smol::channel::unbounded();
             cx.background_spawn(async move {
-                serve(listener, move |cmd| {
-                    let _ = tx.send_blocking(cmd);
+                serve(listener, move |req, responder| {
+                    let _ = tx.send_blocking((req, responder));
                 })
                 .await
             })
             .detach();
             cx.spawn(async move |cx| {
-                while let Ok(cmd) = rx.recv().await {
-                    cx.update(|cx| handle(cmd, cx));
+                while let Ok((req, responder)) = rx.recv().await {
+                    cx.update(|cx| handle(req, responder, cx));
                 }
             })
             .detach();
         });
+    ExitCode::SUCCESS
 }
 
-fn handle(cmd: Command, cx: &mut App) {
-    match cmd {
-        Command::Toggle(window) => {
+fn handle(req: Request, responder: Responder, cx: &mut App) {
+    match req {
+        Request::Toggle(window) => {
             log::debug!(target: "marka_runner::perf", "toggle {window} received");
-            match window.as_str() {
-                "runner" => marka_runner::toggle(cx),
-                "powermenu" => marka_powermenu::toggle(cx),
-                "quickmenu" => marka_quickmenu::toggle(cx),
-                "notifications" => marka_notifications::toggle(cx),
-                _ => log::error!("unknown window {window}"),
-            }
+            responder.send(commands::toggle_window(cx, &window));
         }
+        Request::Quit | Request::Restart if commands::shutting_down(cx) => {
+            responder.send(Reply::Err("already shutting down".into()));
+        }
+        Request::Quit => stop(responder, false, cx),
+        Request::Restart => stop(responder, true, cx),
+        Request::Reload => responder.send(reload(cx)),
+        _ => responder.send(commands::dispatch(cx, &req)),
+    }
+}
+
+fn reload(cx: &mut App) -> Reply {
+    if let Err(m) = settings_store::reload(cx) {
+        return Reply::Err(m);
+    }
+    let settings = settings_store::settings(cx).clone();
+    apply(cx, &find_in(&discover(), &settings.theme), settings.mode);
+    Reply::Ok
+}
+
+fn stop(responder: Responder, restart: bool, cx: &mut App) {
+    responder.send(Reply::Ok);
+    let done = commands::shutdown(cx);
+    cx.spawn(async move |cx| {
+        done.await;
+        cx.update(|cx| {
+            if !restart {
+                cx.quit();
+                return;
+            }
+            let err = match restart_command(std::env::args_os()) {
+                Some(mut cmd) => cmd.exec(),
+                None => std::io::Error::other("no program name"),
+            };
+            log::error!("restart failed: {err}");
+            commands::cancel_shutdown(cx);
+        });
+    })
+    .detach();
+}
+
+fn restart_command(args: impl IntoIterator<Item = OsString>) -> Option<std::process::Command> {
+    let mut args = args.into_iter();
+    let mut cmd = std::process::Command::new(args.next()?);
+    cmd.args(args);
+    Some(cmd)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn restart_command_keeps_args() {
+        let cmd = restart_command(["marka", "-v"].map(OsString::from)).unwrap();
+        assert_eq!(cmd.get_program(), "marka");
+        assert_eq!(cmd.get_args().collect::<Vec<_>>(), ["-v"]);
+        assert!(restart_command(Vec::<OsString>::new()).is_none());
     }
 }

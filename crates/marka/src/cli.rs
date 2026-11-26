@@ -308,7 +308,8 @@ mod tests {
         };
         let connect = || SendError::Connect(std::io::ErrorKind::NotFound.into());
         let msg = |s: &str| Some(s.to_owned());
-        let cases: [(Request, [(u8, Option<String>); 5]); 3] = [
+        type Row = (u8, Option<String>);
+        let cases: [(Request, [Row; 5]); 3] = [
             (
                 Request::Quit,
                 [

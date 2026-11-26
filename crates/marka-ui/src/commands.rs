@@ -34,7 +34,12 @@ pub fn dispatch(cx: &mut App, req: &Request) -> Reply {
     let Some(topic) = req.topic() else {
         return Reply::Err("unknown request".into());
     };
-    let Some(handler) = cx.default_global::<Registry>().handlers.get(&topic).cloned() else {
+    let Some(handler) = cx
+        .default_global::<Registry>()
+        .handlers
+        .get(&topic)
+        .cloned()
+    else {
         return Reply::Err(format!("{} not available", topic.name()));
     };
     match handler(req, cx) {

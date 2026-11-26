@@ -1,41 +1,18 @@
 use std::fmt;
-use std::io::{self, Write};
+use std::future::Future;
+use std::io::{self, BufRead, Read, Write};
 use std::os::unix::net::{UnixListener, UnixStream};
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use smol::Async;
-use smol::io::{AsyncBufReadExt, AsyncReadExt, BufReader};
+use smol::io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt};
 
 const WRITE_TIMEOUT: Duration = Duration::from_secs(1);
 const READ_TIMEOUT: Duration = Duration::from_secs(1);
+const REPLY_TIMEOUT: Duration = Duration::from_millis(1500);
+const CLIENT_TIMEOUT: Duration = Duration::from_secs(2);
 const MAX_LINE: u64 = 1024;
-
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub enum Command {
-    Toggle(String),
-}
-
-impl Command {
-    pub fn to_line(&self) -> String {
-        match self {
-            Command::Toggle(window) => format!("toggle {window}\n"),
-        }
-    }
-}
-
-pub fn parse_command(line: &str) -> Option<Command> {
-    let mut parts = line.split_whitespace();
-    let verb = parts.next()?;
-    let arg = parts.next()?;
-    if parts.next().is_some() {
-        return None;
-    }
-    match verb {
-        "toggle" => Some(Command::Toggle(arg.to_owned())),
-        _ => None,
-    }
-}
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Request {
@@ -282,14 +259,78 @@ pub fn bind(path: &Path) -> Result<UnixListener, BindError> {
     Ok(UnixListener::bind(path)?)
 }
 
-pub fn send(path: &Path, cmd: &Command) -> io::Result<()> {
-    let mut stream = UnixStream::connect(path)?;
-    stream.set_write_timeout(Some(WRITE_TIMEOUT))?;
-    stream.write_all(cmd.to_line().as_bytes())?;
-    stream.flush()
+pub struct Responder(smol::channel::Sender<Reply>);
+
+impl Responder {
+    pub fn send(self, reply: Reply) {
+        let _ = self.0.try_send(reply);
+    }
 }
 
-pub async fn serve(listener: UnixListener, on_cmd: impl Fn(Command)) {
+pub fn send(path: &Path, req: &Request) -> Result<Reply, SendError> {
+    let mut stream = UnixStream::connect(path).map_err(SendError::Connect)?;
+    let io = |e: io::Error| match e.kind() {
+        io::ErrorKind::WouldBlock | io::ErrorKind::TimedOut => SendError::Timeout,
+        _ => SendError::Closed,
+    };
+    stream
+        .set_write_timeout(Some(WRITE_TIMEOUT))
+        .and_then(|()| stream.set_read_timeout(Some(CLIENT_TIMEOUT)))
+        .map_err(io)?;
+    stream
+        .write_all(req.to_line().as_bytes())
+        .and_then(|()| stream.flush())
+        .map_err(|_| SendError::Closed)?;
+    let mut line = String::new();
+    match std::io::BufReader::new((&stream).take(MAX_LINE)).read_line(&mut line) {
+        Ok(0) => Err(SendError::Closed),
+        Ok(_) => parse_reply(&line).ok_or(SendError::Closed),
+        Err(e) => Err(io(e)),
+    }
+}
+
+async fn timed<T>(limit: Duration, fut: impl Future<Output = io::Result<T>>) -> io::Result<T> {
+    let timeout = async {
+        smol::Timer::after(limit).await;
+        Err(io::ErrorKind::TimedOut.into())
+    };
+    smol::future::or(fut, timeout).await
+}
+
+async fn exchange(mut stream: &Async<UnixStream>, on_request: &impl Fn(Request, Responder)) {
+    let mut line = String::new();
+    let read = timed(READ_TIMEOUT, async {
+        smol::io::BufReader::new(stream.take(MAX_LINE))
+            .read_line(&mut line)
+            .await
+    })
+    .await;
+    if let Err(e) = read {
+        log::warn!("ipc: read failed: {e}");
+        return;
+    }
+    let reply = match parse_request(&line) {
+        None => {
+            log::warn!("ipc: unparseable request {:?}", line.trim_end());
+            Reply::Err("unknown request".into())
+        }
+        Some(req) => {
+            let (tx, rx) = smol::channel::bounded(1);
+            on_request(req, Responder(tx));
+            let answer = async { Ok(rx.recv().await) };
+            match timed(REPLY_TIMEOUT, answer).await {
+                Ok(Ok(reply)) => reply,
+                Ok(Err(_)) => Reply::Err("shell dropped the request".into()),
+                Err(_) => Reply::Err("shell did not answer in time".into()),
+            }
+        }
+    };
+    if let Err(e) = timed(WRITE_TIMEOUT, stream.write_all(reply.to_line().as_bytes())).await {
+        log::warn!("ipc: write failed: {e}");
+    }
+}
+
+pub async fn serve(listener: UnixListener, on_request: impl Fn(Request, Responder)) {
     let listener = match Async::new(listener) {
         Ok(l) => l,
         Err(e) => {
@@ -298,30 +339,13 @@ pub async fn serve(listener: UnixListener, on_cmd: impl Fn(Command)) {
         }
     };
     loop {
-        let stream = match listener.accept().await {
-            Ok((stream, _)) => stream,
+        match listener.accept().await {
+            Ok((stream, _)) => exchange(&stream, &on_request).await,
             Err(e) => {
                 log::warn!("ipc: accept failed: {e}");
                 // Persistent errors (e.g. EMFILE) would otherwise spin.
                 smol::Timer::after(Duration::from_millis(50)).await;
-                continue;
             }
-        };
-        let read = async {
-            let mut line = String::new();
-            let mut reader = BufReader::new(stream.take(MAX_LINE));
-            reader.read_line(&mut line).await.map(|_| line)
-        };
-        let timeout = async {
-            smol::Timer::after(READ_TIMEOUT).await;
-            Err(io::ErrorKind::TimedOut.into())
-        };
-        match smol::future::or(read, timeout).await {
-            Ok(line) => match parse_command(&line) {
-                Some(cmd) => on_cmd(cmd),
-                None => log::warn!("ipc: ignoring unparseable command {:?}", line.trim_end()),
-            },
-            Err(e) => log::warn!("ipc: read failed: {e}"),
         }
     }
 }
@@ -329,28 +353,18 @@ pub async fn serve(listener: UnixListener, on_cmd: impl Fn(Command)) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::cell::RefCell;
+    use std::io::BufRead;
     use std::path::PathBuf;
-    use std::sync::{Arc, Mutex};
+    use std::rc::Rc;
+    use std::sync::Arc;
+    use std::sync::atomic::{AtomicUsize, Ordering};
     use std::time::{Duration, Instant};
 
     fn tmp(name: &str) -> PathBuf {
         let p = std::env::temp_dir().join(format!("marka-ipc-{}-{name}", std::process::id()));
         let _ = std::fs::remove_file(&p);
         p
-    }
-
-    #[test]
-    fn parses() {
-        assert!(
-            matches!(parse_command("toggle runner\n"), Some(Command::Toggle(w)) if w == "runner")
-        );
-        assert!(parse_command("toggle").is_none());
-        assert!(parse_command("").is_none());
-        assert!(parse_command("frob x").is_none());
-        assert_eq!(
-            Command::Toggle("runner".into()).to_line(),
-            "toggle runner\n"
-        );
     }
 
     fn all_requests() -> Vec<Request> {
@@ -489,53 +503,149 @@ mod tests {
     fn send_without_server_fails_fast() {
         let p = tmp("nobody.sock");
         let t = Instant::now();
-        assert!(send(&p, &Command::Toggle("runner".into())).is_err());
+        assert!(matches!(
+            send(&p, &Request::Toggle("runner".into())),
+            Err(SendError::Connect(_))
+        ));
+        assert!(t.elapsed() < Duration::from_secs(2));
+    }
+
+    fn with_server<T: Send + 'static>(
+        name: &str,
+        on_request: impl Fn(Request, Responder) + 'static,
+        client: impl FnOnce(PathBuf) -> T + Send + 'static,
+    ) -> T {
+        let p = tmp(name);
+        let listener = bind(&p).unwrap();
+        let (tx, rx) = smol::channel::bounded(1);
+        let path = p.clone();
+        let out = smol::block_on(smol::future::race(
+            async move {
+                serve(listener, on_request).await;
+                unreachable!()
+            },
+            async move {
+                std::thread::spawn(move || tx.send_blocking(client(path)).unwrap());
+                rx.recv().await.unwrap()
+            },
+        ));
+        let _ = std::fs::remove_file(&p);
+        out
+    }
+
+    #[test]
+    fn replies_ok_and_err() {
+        let (quit, toggle) = with_server(
+            "replies.sock",
+            |req, responder| match req {
+                Request::Toggle(w) => responder.send(Reply::Err(format!("unknown window {w}"))),
+                _ => responder.send(Reply::Ok),
+            },
+            |p| {
+                (
+                    send(&p, &Request::Quit).unwrap(),
+                    send(&p, &Request::Toggle("foo".into())).unwrap(),
+                )
+            },
+        );
+        assert_eq!(quit, Reply::Ok);
+        assert_eq!(toggle, Reply::Err("unknown window foo".into()));
+    }
+
+    #[test]
+    fn garbage_gets_unknown_request() {
+        let calls = Arc::new(AtomicUsize::new(0));
+        let seen = calls.clone();
+        let line = with_server(
+            "garbage.sock",
+            move |_, responder| {
+                seen.fetch_add(1, Ordering::SeqCst);
+                responder.send(Reply::Ok);
+            },
+            |p| {
+                let mut s = UnixStream::connect(p).unwrap();
+                s.write_all(b"frob x\n").unwrap();
+                let mut line = String::new();
+                std::io::BufReader::new(s).read_line(&mut line).unwrap();
+                line
+            },
+        );
+        assert_eq!(line, "err unknown request\n");
+        assert_eq!(calls.load(Ordering::SeqCst), 0);
+    }
+
+    #[test]
+    fn dropped_responder_errs() {
+        let reply = with_server(
+            "dropped.sock",
+            |_, responder| drop(responder),
+            |p| send(&p, &Request::Quit).unwrap(),
+        );
+        assert_eq!(reply, Reply::Err("shell dropped the request".into()));
+    }
+
+    #[test]
+    fn unanswered_request_times_out() {
+        let t = Instant::now();
+        let held = Rc::new(RefCell::new(Vec::new()));
+        let sink = held.clone();
+        let reply = with_server(
+            "unanswered.sock",
+            move |_, responder| sink.borrow_mut().push(responder),
+            |p| send(&p, &Request::Quit).unwrap(),
+        );
+        assert_eq!(reply, Reply::Err("shell did not answer in time".into()));
         assert!(t.elapsed() < Duration::from_secs(2));
     }
 
     #[test]
-    fn roundtrip() {
-        let p = tmp("roundtrip.sock");
-        let listener = bind(&p).unwrap();
-        let got: Arc<Mutex<Vec<Command>>> = Arc::default();
-        let sink = got.clone();
-        let path = p.clone();
-        smol::block_on(smol::future::race(
-            async move { serve(listener, move |c| sink.lock().unwrap().push(c)).await },
-            async {
-                std::thread::spawn(move || send(&path, &Command::Toggle("runner".into())).unwrap());
-                while got.lock().unwrap().is_empty() {
-                    smol::Timer::after(Duration::from_millis(10)).await;
-                }
+    fn silent_reader_does_not_block_next() {
+        let t = Instant::now();
+        let reply = with_server(
+            "silent-reader.sock",
+            |_, responder| responder.send(Reply::Ok),
+            |p| {
+                let mut s = UnixStream::connect(&p).unwrap();
+                s.write_all(b"quit\n").unwrap();
+                let reply = send(&p, &Request::Quit).unwrap();
+                drop(s);
+                reply
             },
-        ));
-        assert_eq!(*got.lock().unwrap(), vec![Command::Toggle("runner".into())]);
+        );
+        assert_eq!(reply, Reply::Ok);
+        assert!(t.elapsed() < Duration::from_secs(3));
+    }
+
+    #[test]
+    fn send_times_out_on_silent_shell() {
+        let p = tmp("silent-shell.sock");
+        let listener = UnixListener::bind(&p).unwrap();
+        let holder = std::thread::spawn(move || {
+            let (stream, _) = listener.accept().unwrap();
+            std::thread::sleep(Duration::from_secs(3));
+            drop(stream);
+        });
+        let t = Instant::now();
+        assert!(matches!(send(&p, &Request::Quit), Err(SendError::Timeout)));
+        let took = t.elapsed();
+        assert!(took >= Duration::from_secs(2) && took < Duration::from_secs(3));
+        holder.join().unwrap();
         let _ = std::fs::remove_file(&p);
     }
 
     #[test]
-    fn serve_skips_garbage_lines() {
-        use std::io::Write;
-        let p = tmp("garbage.sock");
-        let listener = bind(&p).unwrap();
-        let got: Arc<Mutex<Vec<Command>>> = Arc::default();
-        let sink = got.clone();
-        let path = p.clone();
-        smol::block_on(smol::future::race(
-            async move { serve(listener, move |c| sink.lock().unwrap().push(c)).await },
-            async {
-                std::thread::spawn(move || {
-                    let mut s = std::os::unix::net::UnixStream::connect(&path).unwrap();
-                    s.write_all(b"frob x\n").unwrap();
-                    drop(s);
-                    send(&path, &Command::Toggle("runner".into())).unwrap();
-                });
-                while got.lock().unwrap().is_empty() {
-                    smol::Timer::after(Duration::from_millis(10)).await;
-                }
-            },
-        ));
-        assert_eq!(*got.lock().unwrap(), vec![Command::Toggle("runner".into())]);
+    fn send_reports_eof() {
+        let p = tmp("eof.sock");
+        let listener = UnixListener::bind(&p).unwrap();
+        let server = std::thread::spawn(move || {
+            let (stream, _) = listener.accept().unwrap();
+            let mut line = String::new();
+            std::io::BufReader::new(&stream)
+                .read_line(&mut line)
+                .unwrap();
+        });
+        assert!(matches!(send(&p, &Request::Quit), Err(SendError::Closed)));
+        server.join().unwrap();
         let _ = std::fs::remove_file(&p);
     }
 }
