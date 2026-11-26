@@ -16,3 +16,4 @@ marka-sni = { path = "../marka-sni" }
 [dev-dependencies]
 gpui = { workspace = true, features = ["test-support"] }
 tempfile.workspace = true
+marka-settings = { path = "../marka-settings" }

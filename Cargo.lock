@@ -4173,6 +4173,7 @@ dependencies = [
  "image",
  "log",
  "marka-apps",
+ "marka-settings",
  "marka-sni",
  "marka-ui",
  "smol",

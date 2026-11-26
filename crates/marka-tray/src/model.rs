@@ -10,6 +10,7 @@ pub(crate) struct Entry {
     pub icons: Resolved,
 }
 
+#[expect(clippy::large_enum_variant, reason = "short-lived, one per event")]
 pub(crate) enum Update {
     Upsert(Item, Resolved),
     Removed(ItemId),

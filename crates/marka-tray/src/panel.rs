@@ -1,20 +1,29 @@
+use std::collections::HashMap;
+use std::path::{Path, PathBuf};
+use std::sync::Arc;
+
 use gpui::{
-    AnyElement, App, AppContext as _, Bounds, ClickEvent, Context, ElementId, FocusHandle,
-    IntoElement, KeyBinding, Pixels, Point, Render, ScrollDelta, ScrollEvent, SharedString, Size,
-    Subscription, Window, WindowBackgroundAppearance, WindowBounds, WindowHandle, WindowKind,
-    WindowOptions, actions, div, img,
+    AnyElement, App, AppContext as _, AsyncApp, Bounds, ClickEvent, Context, ElementId,
+    FocusHandle, IntoElement, KeyBinding, Pixels, Point, Render, RenderImage, ScrollDelta,
+    ScrollEvent, SharedString, Size, Subscription, Task, WeakEntity, Window,
+    WindowBackgroundAppearance, WindowBounds, WindowHandle, WindowKind, WindowOptions, actions,
+    div,
     layer_shell::{Anchor as Edge, KeyboardInteractivity, Layer, LayerShellOptions},
     point,
     prelude::*,
-    px, size, svg,
+    px, size,
 };
-use marka_sni::{Host, ItemId, Orientation, ScrollAccum, Status};
+use marka_sni::{Host, ItemId, MenuClient, MenuNode, MenuUpdate, Orientation, ScrollAccum, Status};
 use marka_ui::pointer::clear_stale_pointer;
 use marka_ui::slider::PX_PER_NOTCH;
 use marka_ui::theme::{ActiveTheme, BAR_HEIGHT, Shape};
+use marka_ui::widgets::icon_button;
+use smol::stream::StreamExt;
 
-use crate::icon::{ICON_PX, TrayIcon};
-use crate::menu::MenuView;
+use crate::icon::{ICON_PX, TrayIcon, icon_element};
+use crate::menu::{
+    Load, MenuView, ROW_H, item_gone, missing_icons, resolve_menu_icon, row, separator,
+};
 use crate::model::{Entry, Tray};
 use crate::{Anchor, Services, right_margin};
 
@@ -24,6 +33,8 @@ const CONTEXT: &str = "Tray";
 const COLS: usize = 4;
 const CELL: f32 = 40.;
 const LINE: f32 = 20.;
+const MENU_W: f32 = 280.;
+const MENU_MAX_H: f32 = 480.;
 const TOOLTIP_MAX_W: f32 = 280.;
 // Matches the scroll step SNI expects: one wheel notch.
 const NOTCH: f32 = 120.;
@@ -34,7 +45,94 @@ pub(crate) fn bind_keys(cx: &mut App) {
 
 pub(crate) enum Page {
     Grid,
-    Menu(MenuView),
+    Menu(Box<MenuView>),
+}
+
+enum Change {
+    Layout(Result<MenuNode, String>),
+    Patch(
+        Vec<(i32, HashMap<String, zbus::zvariant::OwnedValue>)>,
+        Vec<(i32, Vec<String>)>,
+    ),
+}
+
+/// Whether a property change can alter the icon a node shows.
+fn touches_icon(keys: impl IntoIterator<Item = impl AsRef<str>>) -> bool {
+    keys.into_iter()
+        .any(|k| matches!(k.as_ref(), "icon-name" | "icon-data"))
+}
+
+async fn apply(
+    this: &WeakEntity<TrayPanel>,
+    cx: &mut AsyncApp,
+    theme: Option<&Path>,
+    change: Change,
+) -> Option<()> {
+    let wanted = this
+        .update(cx, |this, cx| {
+            let Page::Menu(view) = &mut this.page else {
+                return Vec::new();
+            };
+            let stale: Vec<i32> = match change {
+                Change::Layout(Ok(root)) => {
+                    view.set_layout(root);
+                    Vec::new()
+                }
+                Change::Layout(Err(e)) => {
+                    log::warn!("tray menu: {e}");
+                    if matches!(view.load, Load::Loading) {
+                        view.load = Load::Unavailable;
+                    }
+                    Vec::new()
+                }
+                Change::Patch(updated, removed) => {
+                    view.patch(&updated, &removed);
+                    let changed = updated.iter().filter(|(_, p)| touches_icon(p.keys()));
+                    let dropped = removed.iter().filter(|(_, k)| touches_icon(k));
+                    changed
+                        .map(|(id, _)| *id)
+                        .chain(dropped.map(|(id, _)| *id))
+                        .collect()
+                }
+            };
+            for id in stale {
+                if let Some(TrayIcon::Image(image)) = this.menu_icons.remove(&id) {
+                    this.drops.push(image);
+                }
+            }
+            cx.notify();
+            match &view.load {
+                Load::Ready(root) => missing_icons(root, &this.menu_icons),
+                _ => Vec::new(),
+            }
+        })
+        .ok()?;
+    if wanted.is_empty() {
+        return Some(());
+    }
+    let theme = theme.map(Path::to_path_buf);
+    let resolved = cx
+        .background_spawn(async move {
+            wanted
+                .into_iter()
+                .map(|(id, icon)| (id, resolve_menu_icon(&icon, theme.as_deref())))
+                .collect::<Vec<_>>()
+        })
+        .await;
+    this.update(cx, |this, cx| {
+        let keep = matches!(this.page, Page::Menu(_));
+        for (id, icon) in resolved {
+            match icon {
+                TrayIcon::Image(image) if !keep => this.drops.push(image),
+                icon if keep => {
+                    this.menu_icons.insert(id, icon);
+                }
+                _ => {}
+            }
+        }
+        cx.notify();
+    })
+    .ok()
 }
 
 fn chrome(s: &Shape) -> f32 {
@@ -113,6 +211,12 @@ pub(crate) struct TrayPanel {
     tray: gpui::Entity<Tray>,
     page: Page,
     scroll: ScrollAccum,
+    client: Option<MenuClient>,
+    menu_task: Option<Task<()>>,
+    /// Resolved menu icons by node id; `Fallback` marks a miss.
+    menu_icons: HashMap<i32, TrayIcon>,
+    /// Images to release from the window's atlas on the next render.
+    drops: Vec<Arc<RenderImage>>,
     focus: FocusHandle,
     /// Deactivation closes only after the first activation: one can arrive on map
     /// before the compositor grants focus.
@@ -133,12 +237,23 @@ impl TrayPanel {
                     this.close(window, cx);
                 }
             }),
-            cx.observe(&tray, |_, _, cx| cx.notify()),
+            cx.observe_in(&tray, window, |this, tray, window, cx| {
+                if let Page::Menu(view) = &this.page
+                    && item_gone(view, tray.read(cx))
+                {
+                    this.leave_menu(window, cx);
+                }
+                cx.notify();
+            }),
         ];
         Self {
             tray,
             page: Page::Grid,
             scroll: ScrollAccum::default(),
+            client: None,
+            menu_task: None,
+            menu_icons: HashMap::new(),
+            drops: Vec::new(),
             focus,
             was_active: false,
             _subscriptions: subscriptions,
@@ -155,7 +270,88 @@ impl TrayPanel {
     }
 
     fn escape(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        self.close(window, cx);
+        if matches!(self.page, Page::Menu(_)) {
+            self.back(window, cx);
+        } else {
+            self.close(window, cx);
+        }
+    }
+
+    /// Pops one submenu, or leaves the menu from its root.
+    fn back(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Page::Menu(view) = &mut self.page else {
+            return;
+        };
+        match view.pop() {
+            Some(id) => {
+                self.menu_event(id, "closed", cx);
+                cx.notify();
+            }
+            None => {
+                self.menu_event(0, "closed", cx);
+                self.leave_menu(window, cx);
+            }
+        }
+    }
+
+    fn leave_menu(&mut self, _window: &mut Window, cx: &mut Context<Self>) {
+        self.page = Page::Grid;
+        self.menu_task = None;
+        self.client = None;
+        for (_, icon) in self.menu_icons.drain() {
+            if let TrayIcon::Image(image) = icon {
+                self.drops.push(image);
+            }
+        }
+        cx.notify();
+    }
+
+    fn menu_event(&self, id: i32, kind: &'static str, cx: &mut Context<Self>) {
+        let Some(client) = self.client.clone() else {
+            return;
+        };
+        cx.spawn(async move |_, _| {
+            if let Err(e) = client.event(id, kind).await {
+                log::warn!("tray menu {kind}: {e}");
+            }
+        })
+        .detach();
+    }
+
+    fn open_submenu(&self, id: i32, cx: &mut Context<Self>) {
+        let (Some(client), Page::Menu(view)) = (self.client.clone(), &self.page) else {
+            return;
+        };
+        let theme = self.theme_path(&view.item, cx);
+        cx.spawn(async move |this, cx| {
+            let refetch = client.about_to_show(id).await.unwrap_or_else(|e| {
+                log::debug!("tray menu about-to-show: {e}");
+                false
+            });
+            let layout = if refetch {
+                Some(client.layout().await)
+            } else {
+                None
+            };
+            if let Some(layout) = layout {
+                apply(&this, cx, theme.as_deref(), Change::Layout(layout)).await;
+            }
+            if let Err(e) = client.event(id, "opened").await {
+                log::warn!("tray menu opened: {e}");
+            }
+            let _ = this.update(cx, |this, cx| {
+                if let Page::Menu(view) = &mut this.page {
+                    view.push(id);
+                    view.reconcile();
+                    cx.notify();
+                }
+            });
+        })
+        .detach();
+    }
+
+    fn theme_path(&self, id: &ItemId, cx: &App) -> Option<PathBuf> {
+        self.tray.read(cx).get(id)?.item.theme_path.clone()
     }
 
     fn act(&self, id: ItemId, act: Act, cx: &mut Context<Self>) {
@@ -191,14 +387,146 @@ impl TrayPanel {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let (x, y) = self.screen_pos(pos, window, cx);
-        self.act(id, Act::Context(x, y), cx);
+        let tray = self.tray.read(cx);
+        let Some(entry) = tray.get(&id) else {
+            return;
+        };
+        let client = tray.host.as_ref().and_then(|h| h.menu(&entry.item));
+        let Some(client) = client else {
+            let (x, y) = self.screen_pos(pos, window, cx);
+            self.act(id, Act::Context(x, y), cx);
+            return;
+        };
+        let (title, theme) = (entry.item.title.clone(), entry.item.theme_path.clone());
+        self.page = Page::Menu(Box::new(MenuView::new(id, title)));
+        self.client = Some(client.clone());
+        self.menu_task = Some(cx.spawn(async move |this, cx| {
+            // Subscribed before the first fetch, so no update lands in the gap.
+            let updates = client
+                .updates()
+                .await
+                .inspect_err(|e| log::warn!("tray menu updates: {e}"))
+                .ok();
+            if let Err(e) = client.about_to_show(0).await {
+                log::debug!("tray menu about-to-show: {e}");
+            }
+            if let Err(e) = client.event(0, "opened").await {
+                log::warn!("tray menu opened: {e}");
+            }
+            let layout = client.layout().await;
+            if apply(&this, cx, theme.as_deref(), Change::Layout(layout))
+                .await
+                .is_none()
+            {
+                return;
+            }
+            let Some(mut updates) = updates else {
+                return;
+            };
+            while let Some(update) = updates.next().await {
+                let change = match update {
+                    MenuUpdate::Layout => Change::Layout(client.layout().await),
+                    MenuUpdate::Props { updated, removed } => Change::Patch(updated, removed),
+                };
+                if apply(&this, cx, theme.as_deref(), change).await.is_none() {
+                    return;
+                }
+            }
+        }));
+        cx.notify();
     }
 
     fn width(&self, s: &Shape) -> f32 {
         match &self.page {
-            Page::Grid | Page::Menu(_) => grid_width(s),
+            Page::Grid => grid_width(s),
+            Page::Menu(_) => MENU_W,
         }
+    }
+
+    fn menu_page(&self, view: &MenuView, cx: &Context<Self>) -> AnyElement {
+        let t = cx.theme().clone();
+        let header = div()
+            .flex()
+            .flex_none()
+            .items_center()
+            .gap(px(t.shape.gap))
+            .child(icon_button(
+                &t,
+                "menu-back",
+                "icons/chevron-left.svg",
+                cx.listener(|this, _, window, cx| this.back(window, cx)),
+            ))
+            .child(
+                div()
+                    .flex_1()
+                    .overflow_hidden()
+                    .whitespace_nowrap()
+                    .text_ellipsis()
+                    .text_sm()
+                    .child(view.header()),
+            );
+        let note = |text: &'static str| {
+            div()
+                .h(px(ROW_H))
+                .flex()
+                .items_center()
+                .justify_center()
+                .text_sm()
+                .text_color(t.palette.muted_foreground)
+                .child(text)
+                .into_any_element()
+        };
+        let body = match (&view.load, view.current()) {
+            (Load::Loading, _) => note("Loading..."),
+            (Load::Unavailable, _) | (_, None) => note("Menu unavailable"),
+            (Load::Ready(_), Some(node)) => {
+                let rows: Vec<AnyElement> = node.rows().map(|n| self.menu_row(n, cx)).collect();
+                div()
+                    .id("menu-rows")
+                    .flex()
+                    .flex_col()
+                    .max_h(px(MENU_MAX_H))
+                    .overflow_y_scroll()
+                    .children(rows)
+                    .into_any_element()
+            }
+        };
+        div()
+            .flex()
+            .flex_col()
+            .gap(px(t.shape.gap))
+            .child(header)
+            .child(body)
+            .into_any_element()
+    }
+
+    fn menu_row(&self, node: &MenuNode, cx: &Context<Self>) -> AnyElement {
+        let t = cx.theme().clone();
+        if node.kind == marka_sni::Kind::Separator {
+            return separator(&t).into_any_element();
+        }
+        let (id, submenu) = (node.id, node.submenu);
+        row(&t, node, self.menu_icons.get(&id))
+            .id(ElementId::NamedInteger(
+                "menu-row".into(),
+                u64::from(id as u32),
+            ))
+            .when(node.enabled, |d| {
+                d.cursor_pointer()
+                    .hover(|s| s.bg(t.palette.foreground.opacity(0.12)))
+                    .on_click(cx.listener(move |this, ev: &ClickEvent, window, cx| {
+                        if !ev.standard_click() {
+                            return;
+                        }
+                        if submenu {
+                            this.open_submenu(id, cx);
+                        } else {
+                            this.menu_event(id, "clicked", cx);
+                            this.close(window, cx);
+                        }
+                    }))
+            })
+            .into_any_element()
     }
 
     fn cell(&self, ix: usize, e: &Entry, cx: &Context<Self>) -> impl IntoElement {
@@ -305,29 +633,6 @@ impl TrayPanel {
     }
 }
 
-fn icon_element(icon: &TrayIcon, side: f32, color: gpui::Hsla) -> AnyElement {
-    let generic = move || {
-        svg()
-            .path("icons/tray.svg")
-            .size_full()
-            .text_color(color)
-            .into_any_element()
-    };
-    let inner = match icon {
-        TrayIcon::Path(p) => img(p.clone())
-            .size_full()
-            .with_fallback(generic)
-            .into_any_element(),
-        TrayIcon::Image(i) => img(i.clone()).size_full().into_any_element(),
-        TrayIcon::Fallback => generic(),
-    };
-    div()
-        .size(px(side))
-        .flex_none()
-        .child(inner)
-        .into_any_element()
-}
-
 struct Tip(SharedString);
 
 impl Render for Tip {
@@ -352,16 +657,17 @@ impl Render for Tip {
 
 impl Render for TrayPanel {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        for image in self
+        let pending = self
             .tray
-            .update(cx, |t, _| std::mem::take(&mut t.pending_drops))
-        {
+            .update(cx, |t, _| std::mem::take(&mut t.pending_drops));
+        for image in pending.into_iter().chain(std::mem::take(&mut self.drops)) {
             cx.drop_image(image, Some(window));
         }
         let t = cx.theme().clone();
         let want_w = px(self.width(&t.shape));
         let body = match &self.page {
-            Page::Grid | Page::Menu(_) => self.grid(cx),
+            Page::Grid => self.grid(cx),
+            Page::Menu(view) => self.menu_page(view, cx),
         };
         div()
             .size_full()
@@ -399,7 +705,124 @@ impl Render for TrayPanel {
 
 #[cfg(test)]
 mod tests {
+    use gpui::TestAppContext;
+    use marka_sni::{Kind, Toggle};
+
     use super::*;
+    use crate::button::TrayButton;
+
+    fn node(id: i32, children: Vec<MenuNode>) -> MenuNode {
+        MenuNode {
+            id,
+            kind: Kind::Standard,
+            label: format!("n{id}"),
+            enabled: true,
+            visible: true,
+            icon: None,
+            toggle: Toggle::None,
+            submenu: !children.is_empty(),
+            children,
+        }
+    }
+
+    fn open_panel(cx: &mut TestAppContext) -> WindowHandle<TrayPanel> {
+        let item = ItemId {
+            bus: ":1.1".into(),
+            path: "/StatusNotifierItem".into(),
+        };
+        let handle = cx.update(|cx| {
+            marka_ui::theme::apply(cx, marka_ui::theme::builtin(), marka_settings::Mode::Dark);
+            let tray = cx.new(|_| Tray::new());
+            let button = cx.new(|cx| TrayButton::new(tray.clone(), cx));
+            cx.set_global(Services {
+                tray: tray.clone(),
+                button,
+                panel: None,
+                anchor: Anchor::default(),
+            });
+            let handle = cx
+                .open_window(WindowOptions::default(), |window, cx| {
+                    cx.new(|cx| TrayPanel::new(tray, window, cx))
+                })
+                .unwrap();
+            cx.global_mut::<Services>().panel = Some(handle);
+            handle
+        });
+        handle
+            .update(cx, |panel, _, _| {
+                let mut view = MenuView::new(item, "app".into());
+                view.set_layout(node(0, vec![node(7, vec![node(8, vec![])])]));
+                view.push(7);
+                panel.page = Page::Menu(Box::new(view));
+            })
+            .unwrap();
+        handle
+    }
+
+    fn stack(cx: &mut TestAppContext, h: WindowHandle<TrayPanel>) -> Option<Vec<i32>> {
+        h.read_with(cx, |p, _| match &p.page {
+            Page::Menu(v) => Some(v.stack.clone()),
+            Page::Grid => None,
+        })
+        .unwrap()
+    }
+
+    #[gpui::test]
+    fn escape_pops_leaves_then_closes(cx: &mut TestAppContext) {
+        let handle = open_panel(cx);
+        let esc = |cx: &mut TestAppContext| {
+            handle
+                .update(cx, |p, window, cx| p.escape(window, cx))
+                .unwrap();
+        };
+        assert_eq!(stack(cx, handle), Some(vec![7]));
+        esc(cx);
+        assert_eq!(stack(cx, handle), Some(vec![]));
+        esc(cx);
+        assert_eq!(stack(cx, handle), None);
+        esc(cx);
+        assert!(cx.update(|cx| cx.global::<Services>().panel.is_none()));
+    }
+
+    #[gpui::test]
+    fn pages_render(cx: &mut TestAppContext) {
+        let handle = open_panel(cx);
+        let draw = |cx: &mut TestAppContext| {
+            cx.update_window(handle.into(), |_, window, cx| window.draw(cx).clear(cx))
+                .unwrap();
+        };
+        draw(cx);
+        handle
+            .update(cx, |p, window, cx| p.leave_menu(window, cx))
+            .unwrap();
+        draw(cx);
+    }
+
+    #[gpui::test]
+    fn leaving_menu_releases_icons(cx: &mut TestAppContext) {
+        let handle = open_panel(cx);
+        let image = png_image_1px();
+        handle
+            .update(cx, |p, window, cx| {
+                p.menu_icons.insert(8, TrayIcon::Image(image));
+                p.menu_icons.insert(9, TrayIcon::Fallback);
+                p.leave_menu(window, cx);
+                assert!(p.menu_icons.is_empty());
+                assert_eq!(p.drops.len(), 1);
+            })
+            .unwrap();
+    }
+
+    fn png_image_1px() -> Arc<RenderImage> {
+        let mut bytes = Vec::new();
+        image::RgbaImage::from_pixel(1, 1, image::Rgba([1, 2, 3, 255]))
+            .write_to(
+                &mut std::io::Cursor::new(&mut bytes),
+                image::ImageFormat::Png,
+            )
+            .unwrap();
+        crate::icon::png_image(&bytes).unwrap()
+    }
 
     #[test]
     fn origin_follows_margin() {

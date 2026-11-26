@@ -1,7 +1,7 @@
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
-use gpui::RenderImage;
+use gpui::{AnyElement, Hsla, IntoElement, RenderImage, div, img, prelude::*, px, svg};
 use image::{Frame, ImageFormat, RgbaImage};
 use marka_apps::icons;
 use marka_sni::{Icon, Item, Pixmap, argb_to_bgra, best};
@@ -100,6 +100,29 @@ pub(crate) fn resolve(item: &Item) -> Resolved {
         attention: extra(&item.attention),
         overlay: extra(&item.overlay),
     }
+}
+
+pub(crate) fn icon_element(icon: &TrayIcon, side: f32, color: Hsla) -> AnyElement {
+    let generic = move || {
+        svg()
+            .path("icons/tray.svg")
+            .size_full()
+            .text_color(color)
+            .into_any_element()
+    };
+    let inner = match icon {
+        TrayIcon::Path(p) => img(p.clone())
+            .size_full()
+            .with_fallback(generic)
+            .into_any_element(),
+        TrayIcon::Image(i) => img(i.clone()).size_full().into_any_element(),
+        TrayIcon::Fallback => generic(),
+    };
+    div()
+        .size(px(side))
+        .flex_none()
+        .child(inner)
+        .into_any_element()
 }
 
 /// Menu icons arrive as PNG (RGBA); `RenderImage` wants BGRA.

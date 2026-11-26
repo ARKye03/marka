@@ -1,9 +1,17 @@
 use std::collections::HashMap;
+use std::path::Path;
 
-use marka_sni::{ItemId, MenuNode};
+use gpui::{Div, IntoElement, ParentElement, Styled, div, prelude::*, px, svg};
+use marka_sni::{ItemId, MenuIcon, MenuNode, Toggle};
+use marka_ui::theme::Theme;
 use zbus::zvariant::OwnedValue;
 
+use crate::icon::{TrayIcon, icon_element, lookup_name, png_image};
 use crate::model::Tray;
+
+pub(crate) const ROW_H: f32 = 28.;
+const SLOT: f32 = 16.;
+const RADIO_DOT: f32 = 6.;
 
 pub(crate) enum Load {
     Loading,
@@ -88,12 +96,112 @@ pub(crate) fn item_gone(view: &MenuView, tray: &Tray) -> bool {
     tray.get(&view.item).is_none()
 }
 
+/// Nodes with an icon that `have` holds no result for.
+pub(crate) fn missing_icons(
+    root: &MenuNode,
+    have: &HashMap<i32, TrayIcon>,
+) -> Vec<(i32, MenuIcon)> {
+    let mut out = Vec::new();
+    let mut stack = vec![root];
+    while let Some(n) = stack.pop() {
+        if let Some(icon) = &n.icon
+            && !have.contains_key(&n.id)
+        {
+            out.push((n.id, icon.clone()));
+        }
+        stack.extend(&n.children);
+    }
+    out
+}
+
+/// `Fallback` records a miss so it is not looked up again.
+pub(crate) fn resolve_menu_icon(icon: &MenuIcon, theme: Option<&Path>) -> TrayIcon {
+    match icon {
+        MenuIcon::Name(name) => lookup_name(name, theme).map(TrayIcon::Path),
+        MenuIcon::Png(bytes) => png_image(bytes).map(TrayIcon::Image),
+    }
+    .unwrap_or(TrayIcon::Fallback)
+}
+
+pub(crate) fn separator(t: &Theme) -> Div {
+    div()
+        .h(px(t.shape.border_width.max(1.)))
+        .my(px(t.shape.gap / 2.))
+        .bg(t.palette.border)
+}
+
+pub(crate) fn row(t: &Theme, node: &MenuNode, icon: Option<&TrayIcon>) -> Div {
+    let fg = if node.enabled {
+        t.palette.foreground
+    } else {
+        t.palette.muted_foreground
+    };
+    let marker = match node.toggle {
+        Toggle::Check(true) => Some(
+            svg()
+                .path("icons/check.svg")
+                .size(px(SLOT))
+                .text_color(fg)
+                .into_any_element(),
+        ),
+        Toggle::Radio(true) => Some(
+            div()
+                .size(px(RADIO_DOT))
+                .rounded_full()
+                .bg(fg)
+                .into_any_element(),
+        ),
+        _ => None,
+    };
+    div()
+        .flex()
+        .flex_none()
+        .items_center()
+        .gap(px(t.shape.gap))
+        .h(px(ROW_H))
+        .px(px(t.shape.padding))
+        .rounded(px(t.shape.inner_radius().max(4.)))
+        .text_sm()
+        .text_color(fg)
+        .child(
+            div()
+                .size(px(SLOT))
+                .flex_none()
+                .flex()
+                .items_center()
+                .justify_center()
+                .children(marker),
+        )
+        .children(
+            icon.filter(|i| !matches!(i, TrayIcon::Fallback))
+                .map(|i| icon_element(i, SLOT, fg)),
+        )
+        .child(
+            div()
+                .flex_1()
+                .overflow_hidden()
+                .whitespace_nowrap()
+                .text_ellipsis()
+                .child(node.label.clone()),
+        )
+        .when(node.submenu, |d| {
+            d.child(
+                svg()
+                    .path("icons/chevron-right.svg")
+                    .size(px(SLOT))
+                    .flex_none()
+                    .text_color(fg),
+            )
+        })
+}
+
 #[cfg(test)]
 mod tests {
-    use marka_sni::{Icon, Item, Kind, Status, Toggle};
+    use marka_sni::{Icon, Item, Kind, MenuIcon, Status, Toggle};
     use zbus::zvariant::Value;
 
     use super::*;
+    use crate::icon::TrayIcon;
     use crate::icon::resolve;
     use crate::model::Update;
 
@@ -182,6 +290,52 @@ mod tests {
             .map(|r| r.label.as_str())
             .collect();
         assert_eq!(labels, ["On", "More"]);
+    }
+
+    fn with_icon(id: i32, icon: Option<MenuIcon>) -> MenuNode {
+        MenuNode {
+            icon,
+            ..node(id, "x", vec![])
+        }
+    }
+
+    #[test]
+    fn missing_icons_skips_cached() {
+        let root = node(
+            0,
+            "",
+            vec![
+                with_icon(1, Some(MenuIcon::Name("a".into()))),
+                with_icon(2, None),
+                node(3, "sub", vec![with_icon(4, Some(MenuIcon::Png(vec![1])))]),
+            ],
+        );
+        let mut have = HashMap::new();
+        let ids = |m: &HashMap<i32, TrayIcon>| {
+            let mut ids: Vec<_> = missing_icons(&root, m)
+                .into_iter()
+                .map(|(i, _)| i)
+                .collect();
+            ids.sort();
+            ids
+        };
+        assert_eq!(ids(&have), [1, 4]);
+        have.insert(1, TrayIcon::Fallback);
+        assert_eq!(ids(&have), [4]);
+    }
+
+    #[test]
+    fn menu_icon_resolution() {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::write(dir.path().join("hit.png"), b"").unwrap();
+        let hit = resolve_menu_icon(&MenuIcon::Name("hit".into()), Some(dir.path()));
+        assert!(matches!(hit, TrayIcon::Path(_)));
+        let miss = resolve_menu_icon(&MenuIcon::Name("no-such-icon-xyzzy".into()), None);
+        assert!(matches!(miss, TrayIcon::Fallback));
+        assert!(matches!(
+            resolve_menu_icon(&MenuIcon::Png(vec![0, 1]), None),
+            TrayIcon::Fallback
+        ));
     }
 
     #[test]
