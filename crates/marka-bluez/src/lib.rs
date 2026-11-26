@@ -1,5 +1,6 @@
 mod agent;
 mod blocked;
+pub mod cli;
 mod client;
 #[cfg(test)]
 mod fake;

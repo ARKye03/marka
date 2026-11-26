@@ -3898,8 +3898,12 @@ dependencies = [
 name = "marka-bluez"
 version = "0.1.0"
 dependencies = [
+ "clap",
+ "env_logger",
  "log",
  "marka-system",
+ "serde",
+ "serde_json",
  "smol",
  "tempfile",
  "zbus 5.19.0",
