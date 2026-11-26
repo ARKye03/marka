@@ -9,6 +9,12 @@ pub use crate::markup::{Markup, Span};
 pub const SUMMARY_MAX: usize = 200;
 pub const BODY_MAX: usize = 2000;
 pub const ACTIONS_MAX: usize = 3;
+/// Display strings (app name, action labels) are truncated to this many chars.
+pub const LABEL_MAX: usize = 64;
+/// Identifiers that can't be truncated meaningfully are dropped past these.
+pub const KEY_MAX: usize = 256;
+pub const NAME_MAX: usize = 256;
+pub const PATH_MAX: usize = 4096;
 pub const DEFAULT_TIMEOUT: Duration = Duration::from_millis(5000);
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
@@ -103,20 +109,23 @@ pub fn popup_timeout(urgency: Urgency, expire_timeout: i32) -> Option<Duration> 
     }
 }
 
-/// The `default` action is always kept; only non-default ones count toward the cap.
+/// The first `default` action is always kept; only non-default ones count toward the cap.
+/// Pairs with an overlong key are dropped: a truncated key would invoke an action the app never offered.
 pub fn actions_from_flat(flat: &[String]) -> Vec<(String, String)> {
+    let mut has_default = false;
     let mut others = 0;
     flat.as_chunks::<2>()
         .0
         .iter()
+        .filter(|p| p[0].len() <= KEY_MAX)
         .filter(|p| {
             if p[0] == "default" {
-                return true;
+                return !std::mem::replace(&mut has_default, true);
             }
             others += 1;
             others <= ACTIONS_MAX
         })
-        .map(|p| (p[0].clone(), p[1].clone()))
+        .map(|p| (p[0].clone(), truncate_chars(&p[1], LABEL_MAX)))
         .collect()
 }
 
@@ -148,6 +157,19 @@ mod tests {
 
     fn pair(a: &str, b: &str) -> (String, String) {
         (a.to_string(), b.to_string())
+    }
+
+    #[test]
+    fn actions_capped() {
+        let long = "k".repeat(KEY_MAX + 1);
+        let label = "é".repeat(100);
+        let got = actions_from_flat(&flat(&[
+            "default", "One", "default", "Two", &long, "L", "ok", &label,
+        ]));
+        assert_eq!(
+            got,
+            vec![pair("default", "One"), pair("ok", &"é".repeat(LABEL_MAX))]
+        );
     }
 
     #[test]

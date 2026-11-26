@@ -1,4 +1,4 @@
-use crate::model::{Icon, SoundReq, Thumb, Urgency};
+use crate::model::{Icon, NAME_MAX, PATH_MAX, SoundReq, Thumb, Urgency};
 use crate::thumb;
 use serde::de::{self, DeserializeSeed, Deserializer, IgnoredAny, MapAccess, SeqAccess, Visitor};
 use std::collections::HashMap;
@@ -222,9 +222,11 @@ pub struct Hints {
 pub fn parse(hints: &RawHints) -> Hints {
     let get = |key: &str| hints.0.get(key);
     let string = |key: &str| match get(key) {
-        Some(HintValue::Str(s)) if !s.is_empty() => Some(s.clone()),
+        Some(HintValue::Str(s)) if !s.is_empty() => Some(s.as_str()),
         _ => None,
     };
+    // Identifiers past their cap are dropped, not truncated into a different name.
+    let ident = |key: &str, max: usize| string(key).filter(|s| s.len() <= max).map(str::to_string);
     let flag = |key: &str| matches!(get(key), Some(HintValue::Bool(true)));
     let image_data = |key: &str| match get(key) {
         Some(HintValue::Image(t)) => Some(ImageRef::Icon(Icon::Thumb(t.clone()))),
@@ -238,9 +240,9 @@ pub fn parse(hints: &RawHints) -> Hints {
 
     let sound = if flag("suppress-sound") {
         SoundReq::Suppressed
-    } else if let Some(file) = string("sound-file") {
+    } else if let Some(file) = ident("sound-file", PATH_MAX) {
         SoundReq::File(PathBuf::from(file))
-    } else if let Some(name) = string("sound-name") {
+    } else if let Some(name) = ident("sound-name", NAME_MAX) {
         SoundReq::Named(name)
     } else {
         SoundReq::Default
@@ -252,7 +254,7 @@ pub fn parse(hints: &RawHints) -> Hints {
         .or_else(|| {
             ["image-path", "image_path"]
                 .into_iter()
-                .find_map(|k| string(k).map(|s| image_ref(&s)))
+                .find_map(|k| string(k).map(image_ref))
         })
         .or_else(|| image_data("icon_data"))
         .unwrap_or_default();
@@ -263,16 +265,30 @@ pub fn parse(hints: &RawHints) -> Hints {
         sound,
         transient: flag("transient"),
         resident: flag("resident"),
-        desktop_entry: string("desktop-entry"),
+        desktop_entry: ident("desktop-entry", NAME_MAX),
     }
 }
 
 pub(crate) fn image_ref(s: &str) -> ImageRef {
     if s.starts_with("file://") || s.contains('/') {
-        ImageRef::File(uri_to_path(s))
+        file_ref(s)
     } else {
-        ImageRef::Icon(Icon::Themed(s.to_string()))
+        themed_ref(s)
     }
+}
+
+pub(crate) fn file_ref(s: &str) -> ImageRef {
+    if s.len() > PATH_MAX {
+        return ImageRef::default();
+    }
+    ImageRef::File(uri_to_path(s))
+}
+
+pub(crate) fn themed_ref(s: &str) -> ImageRef {
+    if s.is_empty() || s.len() > NAME_MAX {
+        return ImageRef::default();
+    }
+    ImageRef::Icon(Icon::Themed(s.to_string()))
 }
 
 pub(crate) fn uri_to_path(uri: &str) -> PathBuf {
@@ -303,7 +319,7 @@ pub(crate) fn uri_to_path(uri: &str) -> PathBuf {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::model::{Icon, SoundReq, Urgency};
+    use crate::model::{Icon, NAME_MAX, PATH_MAX, SoundReq, Urgency};
     use std::collections::HashMap;
     use std::path::PathBuf;
     use zbus::zvariant::serialized::Context;
@@ -399,6 +415,27 @@ mod tests {
         let h = parse(&map(vec![]));
         assert!(!h.transient && !h.resident);
         assert_eq!(h.desktop_entry, None);
+    }
+
+    #[test]
+    fn overlong_identifiers_dropped() {
+        let long = "x".repeat(NAME_MAX + 1);
+        let h = parse(&map(vec![
+            ("desktop-entry", s(&long)),
+            ("sound-name", s(&long)),
+            ("image-path", s(&long)),
+        ]));
+        assert_eq!(h.desktop_entry, None);
+        assert_eq!(h.sound, SoundReq::Default);
+        assert_eq!(h.image, ImageRef::default());
+        let h = parse(&map(vec![(
+            "sound-file",
+            s(&format!("/{}", "a".repeat(PATH_MAX))),
+        )]));
+        assert_eq!(h.sound, SoundReq::Default);
+        let ok = "y".repeat(NAME_MAX);
+        let h = parse(&map(vec![("desktop-entry", s(&ok))]));
+        assert_eq!(h.desktop_entry, Some(ok));
     }
 
     #[test]

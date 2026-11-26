@@ -8,7 +8,8 @@ use zbus::fdo::{RequestNameFlags, RequestNameReply};
 use crate::hints::{self, ImageRef};
 use crate::markup;
 use crate::model::{
-    BODY_MAX, CloseReason, Icon, Notification, SUMMARY_MAX, actions_from_flat, truncate_chars,
+    BODY_MAX, CloseReason, Icon, LABEL_MAX, Notification, SUMMARY_MAX, actions_from_flat,
+    truncate_chars,
 };
 
 pub const BUS_NAME: &str = "org.freedesktop.Notifications";
@@ -147,7 +148,7 @@ impl Notifications {
         let (id, replaced) = lock(&self.ids).resolve(replaces_id);
         let mut n = Notification {
             id,
-            app_name,
+            app_name: truncate_chars(&app_name, LABEL_MAX),
             app_icon,
             image,
             summary: truncate_chars(&summary, SUMMARY_MAX),
@@ -183,12 +184,10 @@ impl Notifications {
 }
 
 fn app_icon(s: &str) -> ImageRef {
-    if s.is_empty() {
-        ImageRef::Icon(Icon::None)
-    } else if s.starts_with('/') || s.starts_with("file://") {
-        hints::image_ref(s)
+    if s.starts_with('/') || s.starts_with("file://") {
+        hints::file_ref(s)
     } else {
-        ImageRef::Icon(Icon::Themed(s.to_string()))
+        hints::themed_ref(s)
     }
 }
 
@@ -395,6 +394,24 @@ mod tests {
             assert_eq!(n.body.text.chars().count(), crate::model::BODY_MAX);
             assert_eq!(n.actions.len(), 4);
             assert_eq!((n.app_icon, n.image), (Icon::None, Icon::None));
+        });
+    }
+
+    #[test]
+    fn app_name_capped_and_long_icon_names_dropped() {
+        smol::block_on(async {
+            let r = rig(1).await;
+            let name = "n".repeat(500);
+            let icon = "i".repeat(crate::model::NAME_MAX + 1);
+            r.proxy
+                .notify(&name, 0, &icon, "Hi", "", &[], HashMap::new(), -1)
+                .await
+                .unwrap();
+            let Event::Notified { n, .. } = r.rx.recv().await.unwrap() else {
+                panic!("expected Notified");
+            };
+            assert_eq!(n.app_name.chars().count(), crate::model::LABEL_MAX);
+            assert_eq!(n.app_icon, Icon::None);
         });
     }
 
