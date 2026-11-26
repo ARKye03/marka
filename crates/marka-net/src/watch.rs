@@ -2,11 +2,38 @@ use std::time::{Duration, Instant};
 
 use smol::stream::{Stream, StreamExt};
 
+use crate::Snapshot;
+
 pub const SETTLE: Duration = Duration::from_millis(100);
 
 /// NetworkManager spreads one change over several messages, but continuous signals (AP strength)
 /// must not starve the snapshot, so a burst is cut off after this long.
 const BURST_CAP: Duration = Duration::from_secs(1);
+
+pub fn status_line(s: &Snapshot) -> String {
+    let wifi = s.wifi.as_ref().map_or("none", |w| match w.enabled {
+        true => "on",
+        false => "off",
+    });
+    let connected = s
+        .connected()
+        .map_or("-".to_owned(), |n| format!("\"{}\"", n.name));
+    let networks = s.wifi.as_ref().map_or(0, |w| w.networks.len());
+    let wired = s.wired.as_ref().map_or("-".to_owned(), |w| {
+        format!("{}:{}", w.iface, if w.connected { "up" } else { "down" })
+    });
+    let vpns: Vec<&str> = s.vpns.iter().map(|v| v.name.as_str()).collect();
+    let vpn = if vpns.is_empty() {
+        "-".to_owned()
+    } else {
+        vpns.join(",")
+    };
+    let airplane = s.airplane.map_or("-", |a| if a { "on" } else { "off" });
+    format!(
+        "nm={} wifi={wifi} connected={connected} networks={networks} wired={wired} vpn={vpn} airplane={airplane}",
+        if s.nm { "up" } else { "down" }
+    )
+}
 
 /// Waits for one item, then drains until `settle` passes quietly or the burst cap is reached.
 /// `false` when the stream has ended.
