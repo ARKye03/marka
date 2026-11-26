@@ -143,6 +143,14 @@ const ICONS: &[(&str, &[u8])] = &[
         include_bytes!("../assets/icons/mic-off.svg"),
     ),
     ("icons/swap.svg", include_bytes!("../assets/icons/swap.svg")),
+    (
+        "icons/caps-lock.svg",
+        include_bytes!("../assets/icons/caps-lock.svg"),
+    ),
+    (
+        "icons/keyboard.svg",
+        include_bytes!("../assets/icons/keyboard.svg"),
+    ),
 ];
 
 impl AssetSource for Assets {
@@ -206,6 +214,8 @@ mod tests {
             "icons/mic.svg",
             "icons/mic-off.svg",
             "icons/swap.svg",
+            "icons/caps-lock.svg",
+            "icons/keyboard.svg",
         ];
         for p in WORKSPACE_ICONS.iter().chain(stubs.iter()) {
             assert!(matches!(Assets.load(p), Ok(Some(_))), "missing {p}");

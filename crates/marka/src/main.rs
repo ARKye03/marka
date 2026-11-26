@@ -66,6 +66,7 @@ fn run_shell() -> ExitCode {
             marka_powermenu::init(cx);
             marka_quickmenu::init(cx);
             marka_notifications::init(cx);
+            marka_osd::init(cx);
 
             let (tx, rx) = smol::channel::unbounded();
             cx.background_spawn(async move {

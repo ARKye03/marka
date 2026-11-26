@@ -3841,6 +3841,7 @@ dependencies = [
  "marka-dock",
  "marka-ipc",
  "marka-notifications",
+ "marka-osd",
  "marka-powermenu",
  "marka-quickmenu",
  "marka-runner",
