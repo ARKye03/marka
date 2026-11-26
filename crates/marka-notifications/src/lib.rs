@@ -1,3 +1,4 @@
+pub mod card;
 pub mod popups;
 pub mod store;
 

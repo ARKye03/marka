@@ -8,6 +8,7 @@ gpui.workspace = true
 smol.workspace = true
 log.workspace = true
 chrono.workspace = true
+image = { version = "0.25", default-features = false }
 marka-ui = { path = "../marka-ui" }
 marka-apps = { path = "../marka-apps" }
 marka-notifd = { path = "../marka-notifd" }

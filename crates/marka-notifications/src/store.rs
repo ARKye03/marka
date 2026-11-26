@@ -1,3 +1,4 @@
+use std::cell::RefCell;
 use std::collections::HashMap;
 use std::future::Future;
 use std::path::PathBuf;
@@ -11,6 +12,7 @@ use marka_notifd::server::{self, Event, Server};
 use marka_sound::Player;
 use marka_ui::settings_store;
 
+use crate::card::CardIcon;
 use crate::popups::{Popups, should_popup, should_sound};
 
 const SAVE_DEBOUNCE: Duration = Duration::from_millis(500);
@@ -25,6 +27,8 @@ pub struct Store {
     pub center_open: bool,
     /// Popups whose notification is not in history: transient ones, or ones removed while still leaving.
     popup_only: HashMap<u32, Notification>,
+    /// Resolved card icons (incl. decoded thumbnails), dropped with the notification.
+    icons: RefCell<HashMap<u32, CardIcon>>,
     server: Option<Server>,
     player: Option<Player>,
     dir: PathBuf,
@@ -39,6 +43,7 @@ impl Store {
             popups: Popups::default(),
             center_open: false,
             popup_only: HashMap::new(),
+            icons: RefCell::new(HashMap::new()),
             server: None,
             player,
             dir,
@@ -48,7 +53,7 @@ impl Store {
     }
 
     #[cfg(test)]
-    fn for_test(dir: PathBuf) -> Self {
+    pub(crate) fn for_test(dir: PathBuf) -> Self {
         Self::new(dir, None)
     }
 
@@ -60,11 +65,20 @@ impl Store {
         self.history.get(id).or_else(|| self.popup_only.get(&id))
     }
 
+    pub(crate) fn icon(&self, id: u32, make: impl FnOnce() -> CardIcon) -> CardIcon {
+        self.icons
+            .borrow_mut()
+            .entry(id)
+            .or_insert_with(make)
+            .clone()
+    }
+
     pub(crate) fn on_event(&mut self, ev: Event, cx: &mut Context<Self>) {
         let now = now(cx);
         match ev {
             Event::Notified { n, .. } => {
                 let id = n.id;
+                self.icons.get_mut().remove(&id);
                 let dnd = settings_store::settings(cx).dnd;
                 if should_popup(n.urgency, dnd, self.center_open) {
                     self.popups
@@ -174,6 +188,8 @@ impl Store {
             self.schedule_save(cx);
             if self.popups.ids().any(|p| p == id) {
                 self.popup_only.insert(id, n);
+            } else {
+                self.icons.get_mut().remove(&id);
             }
         }
         self.popups.dismiss(id, now);
@@ -192,6 +208,7 @@ impl Store {
             .collect();
         for id in &gone {
             self.popup_only.remove(id);
+            self.icons.get_mut().remove(id);
         }
         if let Some(server) = &self.server
             && !gone.is_empty()
@@ -290,7 +307,7 @@ mod tests {
     use super::*;
     use crate::popups::{ANIM, Phase};
     use gpui::TestAppContext;
-    use marka_notifd::model::{Icon, Markup, SoundReq, Urgency};
+    use marka_notifd::model::{Icon, Markup, SoundReq, Thumb, Urgency};
 
     fn note(id: u32, urgency: Urgency) -> Notification {
         Notification {
@@ -415,6 +432,54 @@ mod tests {
         cx.executor().advance_clock(ANIM);
         cx.run_until_parked();
         assert!(store.read_with(cx, |s, _| s.popups.is_empty() && s.get(1).is_none()));
+    }
+
+    fn with_thumb(id: u32) -> Notification {
+        let mut n = note(id, Urgency::Normal);
+        n.image = Icon::Thumb(Thumb {
+            width: 1,
+            height: 1,
+            bgra: vec![1, 2, 3, 255].into(),
+        });
+        n
+    }
+
+    fn cached(store: &Entity<Store>, cx: &mut TestAppContext, id: u32) -> bool {
+        store.read_with(cx, |s, _| s.icons.borrow().contains_key(&id))
+    }
+
+    #[gpui::test]
+    fn icon_is_cached_until_removed(cx: &mut TestAppContext) {
+        let (store, _dir) = setup(cx);
+        feed(&store, cx, notified(with_thumb(1)));
+        let made = std::cell::Cell::new(0);
+        let make = || {
+            made.set(made.get() + 1);
+            CardIcon::Bell
+        };
+        store.read_with(cx, |s, _| {
+            s.icon(1, make);
+            s.icon(1, make);
+        });
+        assert_eq!(made.get(), 1);
+        assert!(cached(&store, cx, 1));
+        store.update(cx, |s, cx| s.hide_popup(1, cx));
+        cx.executor().advance_clock(ANIM);
+        cx.run_until_parked();
+        assert!(cached(&store, cx, 1), "still in history");
+        store.update(cx, |s, cx| s.dismiss(1, cx));
+        cx.executor().advance_clock(ANIM);
+        cx.run_until_parked();
+        assert!(!cached(&store, cx, 1));
+    }
+
+    #[gpui::test]
+    fn replaced_notification_drops_stale_icon(cx: &mut TestAppContext) {
+        let (store, _dir) = setup(cx);
+        feed(&store, cx, notified(with_thumb(1)));
+        store.read_with(cx, |s, _| s.icon(1, || CardIcon::Bell));
+        feed(&store, cx, notified(note(1, Urgency::Normal)));
+        assert!(!cached(&store, cx, 1));
     }
 
     #[gpui::test]
