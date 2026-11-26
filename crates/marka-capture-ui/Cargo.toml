@@ -1,0 +1,23 @@
+[package]
+name = "marka-capture-ui"
+version = "0.1.0"
+edition.workspace = true
+
+[lib]
+name = "marka_capture_ui"
+
+[dependencies]
+gpui.workspace = true
+smol.workspace = true
+log.workspace = true
+chrono.workspace = true
+image = { version = "0.25", default-features = false }
+marka-capture = { path = "../marka-capture" }
+marka-ui = { path = "../marka-ui" }
+marka-ipc = { path = "../marka-ipc" }
+marka-system = { path = "../marka-system" }
+marka-hyprland = { path = "../marka-hyprland" }
+
+[dev-dependencies]
+gpui = { workspace = true, features = ["test-support"] }
+marka-settings = { path = "../marka-settings" }

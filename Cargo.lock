@@ -3839,6 +3839,7 @@ dependencies = [
  "log",
  "marka-bar",
  "marka-bluetooth",
+ "marka-capture-ui",
  "marka-dock",
  "marka-ipc",
  "marka-network",
@@ -3886,6 +3887,7 @@ dependencies = [
  "chrono",
  "gpui",
  "log",
+ "marka-capture-ui",
  "marka-hyprland",
  "marka-network",
  "marka-notifications",
@@ -3943,6 +3945,23 @@ dependencies = [
  "wayland-protocols",
  "wayland-protocols-wlr",
  "zbus 5.19.0",
+]
+
+[[package]]
+name = "marka-capture-ui"
+version = "0.1.0"
+dependencies = [
+ "chrono",
+ "gpui",
+ "image",
+ "log",
+ "marka-capture",
+ "marka-hyprland",
+ "marka-ipc",
+ "marka-settings",
+ "marka-system",
+ "marka-ui",
+ "smol",
 ]
 
 [[package]]

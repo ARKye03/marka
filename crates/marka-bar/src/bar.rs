@@ -6,6 +6,7 @@ use gpui::{
     prelude::*,
     px,
 };
+use marka_capture_ui::{Chip, chip};
 use marka_network::Indicator;
 use marka_ui::{
     theme::{ActiveTheme, BAR_HEIGHT},
@@ -23,6 +24,7 @@ pub struct Bar {
     clock: Entity<Clock>,
     volume: Entity<VolumeButton>,
     network: Entity<Indicator>,
+    capture_chip: Entity<Chip>,
 }
 
 impl Bar {
@@ -33,12 +35,14 @@ impl Bar {
         let clock = cx.new(Clock::new);
         let volume = marka_volume::bar_button(cx);
         let network = cx.new(Indicator::new);
+        let capture_chip = chip(cx);
         Self {
             store,
             workspaces,
             clock,
             volume,
             network,
+            capture_chip,
         }
     }
 }
@@ -107,6 +111,7 @@ impl Render for Bar {
                             .on_click(|_, _, cx| cx.defer(marka_quickmenu::toggle))
                             .child(self.network.clone()),
                     )
+                    .child(self.capture_chip.clone())
                     .child(marka_tray::button(cx))
                     .child(self.volume.clone())
                     .child(self.clock.clone())

@@ -62,6 +62,7 @@ fn run_shell() -> ExitCode {
             marka_volume::init(cx);
             marka_network::init(cx);
             marka_tray::init(cx);
+            marka_capture_ui::init(cx);
             open_bar(cx).expect("open bar");
             marka_runner::init(cx);
             marka_dock::init(cx);
