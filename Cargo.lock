@@ -4477,6 +4477,7 @@ dependencies = [
  "serde_json",
  "smol",
  "tempfile",
+ "zbus 5.19.0",
 ]
 
 [[package]]
