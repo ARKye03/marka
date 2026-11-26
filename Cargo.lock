@@ -3895,6 +3895,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "marka-bluez"
+version = "0.1.0"
+dependencies = [
+ "log",
+ "marka-system",
+ "smol",
+ "tempfile",
+ "zbus 5.19.0",
+]
+
+[[package]]
 name = "marka-clip"
 version = "0.1.0"
 dependencies = [
