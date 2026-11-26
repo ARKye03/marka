@@ -14,7 +14,7 @@ use wayland_client::protocol::wl_registry::{self, WlRegistry};
 use wayland_client::protocol::wl_seat::{self, WlSeat};
 use wayland_client::{ConnectError, Connection, Dispatch, Proxy, QueueHandle};
 
-use crate::offer::{Class, ReadError, classify, read_bounded, write_all_timeout};
+use crate::offer::{Class, ReadError, classify, read_bounded, read_order, write_all_timeout};
 use crate::{Item, MAX_ENTRY_BYTES, Snapshot};
 
 mod ext;
@@ -344,17 +344,16 @@ fn capture(
     }
 }
 
-/// Reads every MIME within one shared deadline; failed, empty or late MIMEs are dropped,
-/// but exceeding `MAX_ENTRY_BYTES` skips the whole entry.
+/// Reads every MIME, best image first, within one shared deadline; a MIME that fails, is
+/// empty, is late or would push the entry past `MAX_ENTRY_BYTES` is dropped on its own.
 fn receive_all(
     conn: &Connection,
     receive: impl Fn(String, BorrowedFd<'_>),
     mimes: Vec<String>,
 ) -> Selection {
     let deadline = Instant::now() + RECEIVE_TIMEOUT;
-    let mut items = Vec::new();
-    let mut total = 0;
-    for mime in mimes {
+    let mut collected = Collected::default();
+    for mime in read_order(&mimes) {
         if Instant::now() >= deadline {
             log::debug!("clip: deadline passed before {mime}");
             break;
@@ -376,20 +375,37 @@ fn receive_all(
             log::warn!("clip: flush failed: {e}");
             return Selection::Skipped;
         }
-        match read_bounded(read, MAX_ENTRY_BYTES - total, deadline) {
+        let read = read_bounded(read, collected.limit(), deadline);
+        collected.push(mime, read);
+    }
+    collected.finish()
+}
+
+#[derive(Default)]
+struct Collected {
+    items: Vec<Item>,
+    total: usize,
+}
+
+impl Collected {
+    fn limit(&self) -> usize {
+        MAX_ENTRY_BYTES - self.total
+    }
+
+    fn push(&mut self, mime: String, read: Result<Vec<u8>, ReadError>) {
+        match read {
             Ok(data) if data.is_empty() => {}
             Ok(data) => {
-                total += data.len();
-                items.push(Item { mime, data });
-            }
-            Err(ReadError::TooBig) => {
-                log::debug!("clip: selection over {MAX_ENTRY_BYTES} bytes, skipped");
-                return Selection::Skipped;
+                self.total += data.len();
+                self.items.push(Item { mime, data });
             }
             Err(e) => log::debug!("clip: dropped {mime}: {e:?}"),
         }
     }
-    Snapshot::new(items).map_or(Selection::Skipped, Selection::Captured)
+
+    fn finish(self) -> Selection {
+        Snapshot::new(self.items).map_or(Selection::Skipped, Selection::Captured)
+    }
 }
 
 fn send_timeout(len: usize) -> Duration {
@@ -468,6 +484,71 @@ mod tests {
     fn inline(task: Task) -> io::Result<()> {
         task();
         Ok(())
+    }
+
+    fn collect(reads: Vec<(&str, Result<Vec<u8>, ReadError>)>) -> Selection {
+        let mut c = Collected::default();
+        for (mime, read) in reads {
+            c.push(mime.to_string(), read);
+        }
+        c.finish()
+    }
+
+    fn captured(sel: Selection) -> Vec<String> {
+        match sel {
+            Selection::Captured(s) => s.items.into_iter().map(|i| i.mime).collect(),
+            other => panic!("expected Captured, got {other:?}"),
+        }
+    }
+
+    #[test]
+    fn big_bmp_is_dropped_png_kept() {
+        let sel = collect(vec![
+            ("image/png", Ok(vec![1; 3 << 20])),
+            ("image/bmp", Err(ReadError::TooBig)),
+            ("text/html", Ok(b"<img>".to_vec())),
+        ]);
+        assert_eq!(captured(sel), ["image/png", "text/html"]);
+    }
+
+    #[test]
+    fn limit_shrinks_with_kept_bytes() {
+        let mut c = Collected::default();
+        assert_eq!(c.limit(), MAX_ENTRY_BYTES);
+        c.push("image/png".into(), Ok(vec![1; 1000]));
+        c.push("image/bmp".into(), Err(ReadError::TooBig));
+        assert_eq!(c.limit(), MAX_ENTRY_BYTES - 1000);
+    }
+
+    #[test]
+    fn all_too_big_is_skipped() {
+        let sel = collect(vec![
+            ("image/png", Err(ReadError::TooBig)),
+            ("image/bmp", Err(ReadError::TooBig)),
+        ]);
+        assert_eq!(sel, Selection::Skipped);
+    }
+
+    #[test]
+    fn all_failed_is_skipped() {
+        let sel = collect(vec![
+            ("text/plain", Err(ReadError::Failed)),
+            ("text/html", Err(ReadError::TimedOut)),
+        ]);
+        assert_eq!(sel, Selection::Skipped);
+    }
+
+    #[test]
+    fn empty_read_dropped() {
+        let sel = collect(vec![
+            ("text/html", Ok(Vec::new())),
+            ("text/plain", Ok(b"hi".to_vec())),
+        ]);
+        assert_eq!(captured(sel), ["text/plain"]);
+        assert_eq!(
+            collect(vec![("text/plain", Ok(Vec::new()))]),
+            Selection::Skipped
+        );
     }
 
     #[test]

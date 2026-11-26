@@ -36,6 +36,21 @@ pub fn classify(offered: &[String]) -> Class {
     }
 }
 
+const IMAGE_PREFERENCE: [&str; 4] = ["image/png", "image/webp", "image/jpeg", "image/bmp"];
+
+/// Images first, best format first, so a large image keeps its best format under the cap;
+/// everything else follows in offered order.
+pub fn read_order(mimes: &[String]) -> Vec<String> {
+    let mut order = mimes.to_vec();
+    order.sort_by_key(|m| {
+        IMAGE_PREFERENCE
+            .iter()
+            .position(|p| p == m)
+            .unwrap_or(IMAGE_PREFERENCE.len())
+    });
+    order
+}
+
 #[derive(Debug, PartialEq, Eq)]
 pub(crate) enum ReadError {
     TooBig,
@@ -166,6 +181,31 @@ mod tests {
             c,
             Class::Mimes(mimes(&["image/png", "text/html", "text/plain"]))
         );
+    }
+
+    #[test]
+    fn read_order_prefers_png_over_bmp() {
+        let order = read_order(&mimes(&[
+            "text/html",
+            "image/bmp",
+            "text/plain",
+            "image/jpeg",
+            "image/png",
+            "image/webp",
+        ]));
+        assert_eq!(
+            order,
+            mimes(&[
+                "image/png",
+                "image/webp",
+                "image/jpeg",
+                "image/bmp",
+                "text/html",
+                "text/plain",
+            ])
+        );
+        let text = mimes(&["text/plain;charset=utf-8", "text/html", "UTF8_STRING"]);
+        assert_eq!(read_order(&text), text);
     }
 
     #[test]
