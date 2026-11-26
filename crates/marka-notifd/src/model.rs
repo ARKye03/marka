@@ -2,7 +2,7 @@ use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::Duration;
 
-pub type Markup = String;
+pub use crate::markup::{Markup, Span};
 
 pub const SUMMARY_MAX: usize = 200;
 pub const BODY_MAX: usize = 2000;
