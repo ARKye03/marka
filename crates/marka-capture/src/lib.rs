@@ -1,3 +1,4 @@
+pub mod desktop;
 pub mod encode;
 pub mod files;
 pub mod frame;
