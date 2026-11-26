@@ -1,0 +1,17 @@
+[package]
+name = "marka-sni"
+version = "0.1.0"
+edition.workspace = true
+
+[lib]
+name = "marka_sni"
+
+[dependencies]
+log.workspace = true
+marka-system = { path = "../marka-system" }
+serde.workspace = true
+smol.workspace = true
+zbus.workspace = true
+
+[dev-dependencies]
+tempfile.workspace = true

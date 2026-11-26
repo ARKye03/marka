@@ -4130,6 +4130,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "marka-sni"
+version = "0.1.0"
+dependencies = [
+ "log",
+ "serde",
+ "smol",
+ "tempfile",
+ "zbus 5.19.0",
+]
+
+[[package]]
 name = "marka-sound"
 version = "0.1.0"
 dependencies = [
