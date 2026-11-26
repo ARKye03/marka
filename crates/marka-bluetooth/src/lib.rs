@@ -1,5 +1,6 @@
 mod icons;
 mod page;
+mod prompt_card;
 mod service;
 pub mod state;
 
@@ -33,6 +34,7 @@ pub fn init(cx: &mut App) {
         client: None,
     });
     marka_ui::input::bind_keys(cx);
+    prompt_card::bind_keys(cx);
     marka_ui::commands::on_shutdown(
         cx,
         Box::new(|cx| match client(cx) {

@@ -2,11 +2,13 @@ use std::rc::Rc;
 use std::time::Duration;
 
 use gpui::{
-    Animation, AnimationExt, AnyElement, App, Context, Div, FocusHandle, IntoElement, Render,
-    Subscription, Task, Transformation, Window, div, percentage, prelude::*, px,
+    Animation, AnimationExt, AnyElement, App, Context, Div, Entity, EntityInputHandler,
+    FocusHandle, Focusable, IntoElement, Render, Subscription, Task, Transformation, Window, div,
+    percentage, prelude::*, px,
 };
-use marka_bluez::{Bt, Device, Discovery};
+use marka_bluez::{Bt, Device, Discovery, PromptKind};
 use marka_ui::{
+    input::{Changed, TextInput},
     popover::{menu_item, popover},
     session::confirm_accepts,
     theme::{ActiveTheme, Theme},
@@ -15,8 +17,13 @@ use marka_ui::{
 use zbus::zvariant::OwnedObjectPath;
 
 use crate::icons::device_icon;
+use crate::prompt_card::{
+    CONTEXT, Submit, filter_digits, max_digits, prompt_text, reply_for, split_entered,
+};
 use crate::state::{Op, PageState, page_state, row_click};
-use crate::{cancel_pairing, click_device, forget, set_trusted, start_discovery, toggle_power};
+use crate::{
+    answer_prompt, cancel_pairing, click_device, forget, set_trusted, start_discovery, toggle_power,
+};
 
 const ROW_H: f32 = 32.;
 type OnBack = Rc<dyn Fn(&mut Window, &mut App)>;
@@ -31,6 +38,9 @@ pub struct BluetoothPage {
     confirm_forget: Option<OwnedObjectPath>,
     on_back: OnBack,
     focus: FocusHandle,
+    input: Entity<TextInput>,
+    input_sub: Option<Subscription>,
+    focused_for: Option<OwnedObjectPath>,
     _sub: Subscription,
 }
 
@@ -61,6 +71,9 @@ impl BluetoothPage {
             confirm_forget: None,
             on_back: Rc::new(on_back),
             focus,
+            input: cx.new(|cx| TextInput::new("Code", cx)),
+            input_sub: None,
+            focused_for: None,
             _sub: cx.observe(&state, |this, _, cx| this.sync(cx)),
         }
     }
@@ -68,8 +81,7 @@ impl BluetoothPage {
     /// Closes the innermost open prompt, menu or confirmation; `false` when none is open.
     pub fn dismiss(&mut self, window: &mut Window, cx: &mut Context<Self>) -> bool {
         if crate::state(cx).read(cx).prompt.is_some() {
-            cancel_pairing(cx);
-            window.focus(&self.focus, cx);
+            self.cancel(window, cx);
             return true;
         }
         let closed = self.menu_for.take().is_some() || self.confirm_forget.take().is_some();
@@ -77,6 +89,39 @@ impl BluetoothPage {
             cx.notify();
         }
         closed
+    }
+
+    fn cancel(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        cancel_pairing(cx);
+        window.focus(&self.focus, cx);
+    }
+
+    fn submit(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let reply = crate::state(cx)
+            .read(cx)
+            .prompt
+            .as_ref()
+            .and_then(|p| reply_for(&p.kind, self.input.read(cx).content()));
+        if let Some(reply) = reply {
+            answer_prompt(cx, reply);
+            window.focus(&self.focus, cx);
+        }
+    }
+
+    fn filter_input(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let max = crate::state(cx)
+            .read(cx)
+            .prompt
+            .as_ref()
+            .map_or(0, |p| max_digits(&p.kind));
+        let text = self.input.read(cx).content().to_owned();
+        let wanted = filter_digits(&text, max);
+        if max > 0 && wanted != text {
+            let len = text.encode_utf16().count();
+            self.input.update(cx, |input, cx| {
+                input.replace_text_in_range(Some(0..len), &wanted, window, cx)
+            });
+        }
     }
 
     fn sync(&mut self, cx: &mut Context<Self>) {
@@ -289,6 +334,73 @@ impl BluetoothPage {
             .children(tail)
     }
 
+    fn card(&self, kind: &PromptKind, alias: &str, t: &Theme, cx: &mut Context<Self>) -> Div {
+        let p = t.palette;
+        let ready = reply_for(kind, self.input.read(cx).content()).is_some();
+        let text = match kind {
+            PromptKind::DisplayPasskey { passkey, entered } => {
+                let (done, rest) = split_entered(*passkey, *entered);
+                div()
+                    .flex()
+                    .flex_wrap()
+                    .child("Type ")
+                    .child(div().text_color(p.primary).child(done))
+                    .child(rest)
+                    .child(format!(" on {alias}"))
+            }
+            _ => div().child(prompt_text(kind, alias)),
+        };
+        let mut buttons = div().flex().justify_end().gap(px(t.shape.gap)).child(
+            pill(t)
+                .id("bt-cancel")
+                .text_sm()
+                .cursor_pointer()
+                .hover(|s| s.bg(p.foreground.opacity(0.12)))
+                .on_click(cx.listener(|this, _, window, cx| this.cancel(window, cx)))
+                .child("Cancel"),
+        );
+        if kind.needs_reply() {
+            buttons = buttons.child(
+                pill(t)
+                    .id("bt-pair")
+                    .text_sm()
+                    .when(!ready, |s| s.opacity(0.5))
+                    .when(ready, |s| {
+                        s.cursor_pointer()
+                            .hover(|s| s.bg(p.foreground.opacity(0.12)))
+                            .on_click(cx.listener(|this, _, window, cx| this.submit(window, cx)))
+                    })
+                    .child("Pair"),
+            );
+        }
+        div()
+            .flex_none()
+            .flex()
+            .flex_col()
+            .gap(px(t.shape.gap))
+            .p(px(t.shape.padding))
+            .rounded(px(t.shape.radius))
+            .border(px(t.shape.border_width))
+            .border_color(p.border)
+            .bg(p.surface)
+            .text_sm()
+            .key_context(CONTEXT)
+            .on_action(cx.listener(|this, _: &Submit, window, cx| this.submit(window, cx)))
+            .child(text)
+            .when(max_digits(kind) > 0, |d| {
+                d.child(
+                    div()
+                        .p(px(t.shape.padding))
+                        .rounded(px(t.shape.inner_radius()))
+                        .border(px(t.shape.border_width))
+                        .border_color(p.border)
+                        .bg(p.background)
+                        .child(self.input.clone()),
+                )
+            })
+            .child(buttons)
+    }
+
     fn menu(&self, i: usize, d: &Device, t: &Theme, cx: &mut Context<Self>) -> AnyElement {
         let (trust_path, forget_path) = (d.path.clone(), d.path.clone());
         let trusted = d.trusted;
@@ -350,10 +462,18 @@ fn section_label(t: &Theme, text: &'static str) -> Div {
 }
 
 impl Render for BluetoothPage {
-    fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        if self.input_sub.is_none() {
+            // Needs a window, which `new` does not have.
+            self.input_sub = Some(cx.subscribe_in(
+                &self.input,
+                window,
+                |this, _, _: &Changed, window, cx| this.filter_input(window, cx),
+            ));
+        }
         let t = cx.theme().clone();
         let p = t.palette;
-        let (bt, page, busy, errors, agent_ok) = {
+        let (bt, page, busy, errors, agent_ok, prompt) = {
             let s = crate::state(cx).read(cx);
             (
                 s.bt(),
@@ -361,8 +481,31 @@ impl Render for BluetoothPage {
                 s.busy.clone(),
                 s.errors.clone(),
                 s.model.agent_ok(),
+                s.prompt
+                    .as_ref()
+                    .map(|p| (p.device.clone(), p.kind.clone())),
             )
         };
+        let prompt = prompt.filter(|_| page == PageState::On);
+        let drawn = prompt
+            .as_ref()
+            .filter(|(_, kind)| max_digits(kind) > 0)
+            .map(|(device, _)| device.clone());
+        if drawn != self.focused_for {
+            let input_focus = self.input.focus_handle(cx);
+            if drawn.is_some() {
+                self.input.update(cx, |input, cx| input.reset(window, cx));
+                window.focus(&input_focus, cx);
+            } else if input_focus.is_focused(window) {
+                // A focused but undrawn input would swallow Escape.
+                window.focus(&self.focus, cx);
+            }
+            self.focused_for = drawn;
+        }
+        let card = prompt.map(|(device, kind)| {
+            let alias = bt.device(&device).map_or("device", |d| d.alias.as_str());
+            self.card(&kind, alias, &t, cx)
+        });
         let body = match page {
             PageState::Down => message(&t, "Bluetooth service not running").into_any_element(),
             PageState::NoAdapter => message(&t, "No Bluetooth adapter").into_any_element(),
@@ -419,6 +562,7 @@ impl Render for BluetoothPage {
             .flex_col()
             .gap(px(t.shape.gap))
             .child(self.header(&bt, page, &t, cx))
+            .children(card)
             .child(body)
     }
 }
@@ -428,7 +572,7 @@ mod tests {
     use std::collections::HashMap;
 
     use gpui::{Entity, TestAppContext, VisualTestContext};
-    use marka_bluez::{Event, Prompt, PromptKind, PromptReply, Props};
+    use marka_bluez::{Event, Prompt, PromptReply, Props};
     use marka_settings::Mode;
     use marka_ui::theme::builtin;
     use zbus::zvariant::Value;
@@ -504,6 +648,8 @@ mod tests {
     fn setup(cx: &mut TestAppContext) -> (Entity<BtState>, Entity<Host>, &mut VisualTestContext) {
         let state = cx.update(|cx| {
             marka_ui::theme::apply(cx, builtin(), Mode::Dark);
+            marka_ui::input::bind_keys(cx);
+            crate::prompt_card::bind_keys(cx);
             let state = cx.new(|_| BtState::default());
             cx.set_global(Bluetooth {
                 state: state.clone(),
@@ -526,6 +672,95 @@ mod tests {
             Prompt::new(path("/org/bluez/hci0/dev_BB"), kind, Some(tx)),
             rx,
         )
+    }
+
+    fn open_prompt(
+        state: &Entity<BtState>,
+        kind: PromptKind,
+        cx: &mut VisualTestContext,
+    ) -> smol::channel::Receiver<PromptReply> {
+        let (p, rx) = prompt(kind);
+        state.update(cx, |s, cx| {
+            s.model.apply(Event::Snapshot(snapshot()));
+            s.prompt = Some(p);
+            cx.notify();
+        });
+        draw(cx);
+        rx
+    }
+
+    fn draw(cx: &mut VisualTestContext) {
+        cx.run_until_parked();
+        cx.update(|window, cx| window.draw(cx).clear(cx));
+    }
+
+    fn type_text(host: &Entity<Host>, text: &str, cx: &mut VisualTestContext) -> Entity<TextInput> {
+        let input = host.read_with(cx, |h, cx| h.page.read(cx).input.clone());
+        input.update_in(cx, |input, window, cx| {
+            input.replace_text_in_range(None, text, window, cx)
+        });
+        draw(cx);
+        input
+    }
+
+    #[gpui::test]
+    fn enter_submits_valid_code(cx: &mut TestAppContext) {
+        let (state, host, cx) = setup(cx);
+        let rx = open_prompt(&state, PromptKind::EnterPasskey, cx);
+        let parent = host.read_with(cx, |h, _| h.parent.clone());
+        cx.update(|window, _| assert!(!parent.is_focused(window)));
+        type_text(&host, "000042", cx);
+        cx.dispatch_action(Submit);
+        assert_eq!(rx.try_recv().unwrap(), PromptReply::Passkey(42));
+        state.read_with(cx, |s, _| assert!(s.prompt.is_none()));
+        cx.update(|window, _| assert!(parent.is_focused(window)));
+    }
+
+    #[gpui::test]
+    fn enter_ignored_without_reply(cx: &mut TestAppContext) {
+        let (state, host, cx) = setup(cx);
+        let rx = open_prompt(&state, PromptKind::EnterPin, cx);
+        cx.dispatch_action(Submit);
+        assert!(rx.try_recv().is_err());
+        state.read_with(cx, |s, _| assert!(s.prompt.is_some()));
+        type_text(&host, "0000", cx);
+        cx.dispatch_action(Submit);
+        assert_eq!(rx.try_recv().unwrap(), PromptReply::Pin("0000".into()));
+    }
+
+    #[gpui::test]
+    fn typing_is_filtered(cx: &mut TestAppContext) {
+        let (state, host, cx) = setup(cx);
+        open_prompt(&state, PromptKind::EnterPasskey, cx);
+        let input = type_text(&host, "12a3 45678", cx);
+        input.read_with(cx, |i, _| assert_eq!(i.content(), "123456"));
+    }
+
+    #[gpui::test]
+    fn prompt_vanishing_returns_focus(cx: &mut TestAppContext) {
+        let (state, host, cx) = setup(cx);
+        open_prompt(&state, PromptKind::EnterPin, cx);
+        let parent = host.read_with(cx, |h, _| h.parent.clone());
+        cx.update(|window, _| assert!(!parent.is_focused(window)));
+        state.update(cx, |s, cx| {
+            s.prompt = None;
+            cx.notify();
+        });
+        draw(cx);
+        cx.update(|window, _| assert!(parent.is_focused(window)));
+    }
+
+    #[gpui::test]
+    fn display_prompt_cancel_clears(cx: &mut TestAppContext) {
+        let (state, host, cx) = setup(cx);
+        let kind = PromptKind::DisplayPasskey {
+            passkey: 123456,
+            entered: 3,
+        };
+        open_prompt(&state, kind, cx);
+        let page = host.read_with(cx, |h, _| h.page.clone());
+        assert!(page.update_in(cx, |p, window, cx| p.dismiss(window, cx)));
+        state.read_with(cx, |s, _| assert!(s.prompt.is_none()));
     }
 
     #[gpui::test]
@@ -602,10 +837,6 @@ mod tests {
     #[gpui::test]
     fn renders_every_state(cx: &mut TestAppContext) {
         let (state, _, cx) = setup(cx);
-        let draw = |cx: &mut VisualTestContext| {
-            cx.run_until_parked();
-            cx.update(|window, cx| window.draw(cx).clear(cx));
-        };
         draw(cx);
         state.update(cx, |s, cx| {
             s.model.apply(Event::Snapshot(HashMap::new()));

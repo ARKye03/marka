@@ -288,6 +288,11 @@ impl Render for QuickMenu {
             .track_focus(&self.focus)
             .key_context(CONTEXT)
             .on_action(cx.listener(|this, _: &Close, window, cx| {
+                if let Some(bt) = this.bluetooth.clone()
+                    && bt.update(cx, |p, cx| p.dismiss(window, cx))
+                {
+                    return;
+                }
                 if this.page == Page::Network
                     && this.network.update(cx, |p, cx| p.dismiss(window, cx))
                 {
