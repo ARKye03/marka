@@ -1,0 +1,13 @@
+[package]
+name = "marka-network"
+version = "0.1.0"
+edition.workspace = true
+
+[dependencies]
+gpui.workspace = true
+log.workspace = true
+marka-ui = { path = "../marka-ui" }
+marka-net = { path = "../marka-net" }
+
+[dev-dependencies]
+gpui = { workspace = true, features = ["test-support"] }

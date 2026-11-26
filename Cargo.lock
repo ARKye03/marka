@@ -3975,6 +3975,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "marka-network"
+version = "0.1.0"
+dependencies = [
+ "gpui",
+ "log",
+ "marka-net",
+ "marka-ui",
+]
+
+[[package]]
 name = "marka-notifd"
 version = "0.1.0"
 dependencies = [

@@ -151,6 +151,39 @@ const ICONS: &[(&str, &[u8])] = &[
         "icons/keyboard.svg",
         include_bytes!("../assets/icons/keyboard.svg"),
     ),
+    (
+        "icons/wifi-1.svg",
+        include_bytes!("../assets/icons/wifi-1.svg"),
+    ),
+    (
+        "icons/wifi-2.svg",
+        include_bytes!("../assets/icons/wifi-2.svg"),
+    ),
+    (
+        "icons/wifi-3.svg",
+        include_bytes!("../assets/icons/wifi-3.svg"),
+    ),
+    (
+        "icons/wifi-4.svg",
+        include_bytes!("../assets/icons/wifi-4.svg"),
+    ),
+    (
+        "icons/wifi-off.svg",
+        include_bytes!("../assets/icons/wifi-off.svg"),
+    ),
+    (
+        "icons/ethernet.svg",
+        include_bytes!("../assets/icons/ethernet.svg"),
+    ),
+    ("icons/vpn.svg", include_bytes!("../assets/icons/vpn.svg")),
+    (
+        "icons/airplane.svg",
+        include_bytes!("../assets/icons/airplane.svg"),
+    ),
+    (
+        "icons/refresh.svg",
+        include_bytes!("../assets/icons/refresh.svg"),
+    ),
 ];
 
 impl AssetSource for Assets {
@@ -216,6 +249,15 @@ mod tests {
             "icons/swap.svg",
             "icons/caps-lock.svg",
             "icons/keyboard.svg",
+            "icons/wifi-1.svg",
+            "icons/wifi-2.svg",
+            "icons/wifi-3.svg",
+            "icons/wifi-4.svg",
+            "icons/wifi-off.svg",
+            "icons/ethernet.svg",
+            "icons/vpn.svg",
+            "icons/airplane.svg",
+            "icons/refresh.svg",
         ];
         for p in WORKSPACE_ICONS.iter().chain(stubs.iter()) {
             assert!(matches!(Assets.load(p), Ok(Some(_))), "missing {p}");
