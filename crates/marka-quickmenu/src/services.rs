@@ -6,7 +6,9 @@ use gpui::{App, AppContext as _, Entity, Global, Task, WindowHandle};
 use marka_gamma::{Gamma, Status};
 use marka_settings::{Mode, NIGHT_TEMP_MAX, NIGHT_TEMP_MIN, NIGHT_TEMP_STEP, Settings};
 use marka_system::backlight::SYS_ROOT;
-use marka_system::{Backlight, Coalescer, Inhibitor, Logind, PowerProfiles, Profile};
+use marka_system::{
+    Backlight, BacklightWatch, Coalescer, Inhibitor, Logind, PowerProfiles, Profile,
+};
 use marka_ui::settings_store;
 use marka_ui::slider::snap;
 use marka_ui::theme::{self, ThemeDef};
@@ -22,6 +24,7 @@ pub(crate) struct Services {
     pub logind: Option<Arc<Logind>>,
     pub backlight: Option<Backlight>,
     pub brightness: Arc<Coalescer<u32>>,
+    pub _backlight_watch: Option<BacklightWatch>,
     pub profiles: Option<Arc<PowerProfiles>>,
     pub live: Entity<Live>,
     pub inhibitor: Option<Inhibitor>,
@@ -42,12 +45,16 @@ pub(crate) fn init(cx: &mut App) {
     if backlight.is_none() {
         log::info!("no backlight; brightness hidden");
     }
+    let backlight_watch = backlight
+        .as_ref()
+        .and_then(|bl| live::watch_brightness(live.clone(), bl, cx));
     cx.set_global(Services {
         window: None,
         gamma,
         logind: None,
         backlight,
         brightness: Arc::new(Coalescer::new()),
+        _backlight_watch: backlight_watch,
         profiles: None,
         live: live.clone(),
         inhibitor: None,

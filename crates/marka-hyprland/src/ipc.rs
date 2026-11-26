@@ -6,7 +6,9 @@ use smol::io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader};
 use smol::net::unix::UnixStream;
 use smol::stream::StreamExt;
 
-use crate::{Event, HyprState, parse_active_window, parse_active_workspace, parse_event, parse_workspaces};
+use crate::{
+    Event, HyprState, parse_active_window, parse_active_workspace, parse_event, parse_workspaces,
+};
 
 const MAX_BACKOFF: Duration = Duration::from_secs(30);
 
@@ -39,7 +41,10 @@ impl Hypr {
             ));
         };
         let dir = PathBuf::from(runtime).join("hypr").join(sig);
-        Ok(Self { request_sock: dir.join(".socket.sock"), event_sock: dir.join(".socket2.sock") })
+        Ok(Self {
+            request_sock: dir.join(".socket.sock"),
+            event_sock: dir.join(".socket2.sock"),
+        })
     }
 
     pub async fn request(&self, cmd: &str) -> Result<String> {
@@ -57,10 +62,13 @@ impl Hypr {
 
     pub async fn snapshot(&self) -> Result<HyprState> {
         let mut state = HyprState {
-            focused_ws: parse_active_workspace(&self.request("j/activeworkspace").await?).map_err(invalid)?,
+            focused_ws: parse_active_workspace(&self.request("j/activeworkspace").await?)
+                .map_err(invalid)?,
             ..HyprState::default()
         };
-        state.set_occupancy(&parse_workspaces(&self.request("j/workspaces").await?).map_err(invalid)?);
+        state.set_occupancy(
+            &parse_workspaces(&self.request("j/workspaces").await?).map_err(invalid)?,
+        );
         if let Some((addr, title)) =
             parse_active_window(&self.request("j/activewindow").await?).map_err(invalid)?
         {
@@ -120,28 +128,42 @@ pub fn check_reply(reply: &str) -> Result<()> {
 }
 
 pub fn next_backoff(prev: Duration) -> Duration {
-    if prev.is_zero() { Duration::from_secs(1) } else { (prev * 2).min(MAX_BACKOFF) }
+    if prev.is_zero() {
+        Duration::from_secs(1)
+    } else {
+        (prev * 2).min(MAX_BACKOFF)
+    }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
 
-    #[test] fn paths_require_both_env_values() {
+    #[test]
+    fn paths_require_both_env_values() {
         assert!(Hypr::from_parts(None, Some("sig")).is_err());
         assert!(Hypr::from_parts(Some("/run/user/1000"), None).is_err());
         assert!(Hypr::from_parts(Some("/run/user/1000"), Some("sig")).is_ok());
     }
-    #[test] fn empty_or_blank_env_values_are_missing() {
+    #[test]
+    fn empty_or_blank_env_values_are_missing() {
         assert!(Hypr::from_parts(Some(""), Some("sig")).is_err());
         assert!(Hypr::from_parts(Some("/run/user/1000"), Some("")).is_err());
         assert!(Hypr::from_parts(Some("/run/user/1000"), Some("  \t")).is_err());
         assert!(Hypr::from_parts(Some("  "), Some("sig")).is_err());
-        let e = Hypr::from_parts(Some("/run/user/1000"), Some("")).err().unwrap();
+        let e = Hypr::from_parts(Some("/run/user/1000"), Some(""))
+            .err()
+            .unwrap();
         assert_eq!(e.kind(), std::io::ErrorKind::NotFound);
     }
-    #[test] fn reply_check() { assert!(check_reply("ok").is_ok()); assert!(check_reply("ok\n").is_ok()); assert!(check_reply("error: bad").is_err()); }
-    #[test] fn backoff_doubles_and_caps() {
+    #[test]
+    fn reply_check() {
+        assert!(check_reply("ok").is_ok());
+        assert!(check_reply("ok\n").is_ok());
+        assert!(check_reply("error: bad").is_err());
+    }
+    #[test]
+    fn backoff_doubles_and_caps() {
         use std::time::Duration as D;
         assert_eq!(next_backoff(D::ZERO), D::from_secs(1));
         assert_eq!(next_backoff(D::from_secs(1)), D::from_secs(2));

@@ -56,7 +56,8 @@ pub fn parse_clients(json: &str) -> serde_json::Result<Vec<ClientInfo>> {
     raw.into_iter()
         .filter(|c| c.mapped)
         .map(|c| {
-            let stable_id = u64::from_str_radix(normalize_addr(&c.stable_id), 16).map_err(serde::de::Error::custom)?;
+            let stable_id = u64::from_str_radix(normalize_addr(&c.stable_id), 16)
+                .map_err(serde::de::Error::custom)?;
             Ok(ClientInfo {
                 addr: normalize_addr(&c.address).to_owned(),
                 class: c.class,
@@ -90,34 +91,61 @@ pub fn parse_active_window(json: &str) -> serde_json::Result<Option<(String, Opt
 mod tests {
     use super::*;
 
-    #[test] fn active_window_json() {
-        assert_eq!(parse_active_window(r#"{"address":"0x562d","title":"Install Update"}"#).unwrap(),
-                   Some(("562d".into(), Some("Install Update".into()))));
+    #[test]
+    fn active_window_json() {
+        assert_eq!(
+            parse_active_window(r#"{"address":"0x562d","title":"Install Update"}"#).unwrap(),
+            Some(("562d".into(), Some("Install Update".into())))
+        );
         assert_eq!(parse_active_window("{}").unwrap(), None);
         assert_eq!(parse_active_workspace(r#"{"id":3,"name":"3"}"#).unwrap(), 3);
     }
-    #[test] fn active_window_empty_title_is_none() {
-        assert_eq!(parse_active_window(r#"{"address":"0x1","title":""}"#).unwrap(), Some(("1".into(), None)));
+    #[test]
+    fn active_window_empty_title_is_none() {
+        assert_eq!(
+            parse_active_window(r#"{"address":"0x1","title":""}"#).unwrap(),
+            Some(("1".into(), None))
+        );
     }
-    #[test] fn clients_json() {
+    #[test]
+    fn clients_json() {
         let json = r#"[
             {"address":"0x5654eb146620","mapped":true,"class":"Alacritty","initialClass":"Alacritty","title":"term",
              "workspace":{"id":3,"name":"3"},"focusHistoryID":1,"stableId":"18000004"},
             {"address":"0x1","mapped":false,"class":"x","initialClass":"x","title":"",
              "workspace":{"id":1,"name":"1"},"focusHistoryID":-1,"stableId":"18000005"}]"#;
-        assert_eq!(parse_clients(json).unwrap(), vec![ClientInfo {
-            addr: "5654eb146620".into(), class: "Alacritty".into(), initial_class: "Alacritty".into(),
-            title: "term".into(), workspace: 3, focus_history: 1, stable_id: 0x18000004,
-        }]);
+        assert_eq!(
+            parse_clients(json).unwrap(),
+            vec![ClientInfo {
+                addr: "5654eb146620".into(),
+                class: "Alacritty".into(),
+                initial_class: "Alacritty".into(),
+                title: "term".into(),
+                workspace: 3,
+                focus_history: 1,
+                stable_id: 0x18000004,
+            }]
+        );
     }
-    #[test] fn clients_missing_or_null_strings() {
+    #[test]
+    fn clients_missing_or_null_strings() {
         let json = r#"[
             {"address":"0x1","mapped":true,"initialClass":"x","workspace":{"id":1,"name":"1"},"focusHistoryID":0,"stableId":"1"},
             {"address":"0x2","mapped":true,"class":null,"initialClass":null,"title":null,
              "workspace":{"id":1,"name":"1"},"focusHistoryID":1,"stableId":"2"}]"#;
         let clients = parse_clients(json).unwrap();
         assert_eq!(clients.len(), 2);
-        assert_eq!((clients[0].class.as_str(), clients[0].title.as_str()), ("", ""));
-        assert_eq!((clients[1].class.as_str(), clients[1].initial_class.as_str(), clients[1].title.as_str()), ("", "", ""));
+        assert_eq!(
+            (clients[0].class.as_str(), clients[0].title.as_str()),
+            ("", "")
+        );
+        assert_eq!(
+            (
+                clients[1].class.as_str(),
+                clients[1].initial_class.as_str(),
+                clients[1].title.as_str()
+            ),
+            ("", "", "")
+        );
     }
 }

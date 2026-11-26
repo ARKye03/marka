@@ -72,7 +72,9 @@ impl HyprState {
 }
 
 fn index_of(id: i32) -> Option<usize> {
-    (1..=WORKSPACE_COUNT as i32).contains(&id).then(|| (id - 1) as usize)
+    (1..=WORKSPACE_COUNT as i32)
+        .contains(&id)
+        .then(|| (id - 1) as usize)
 }
 
 fn replace<T: PartialEq>(slot: &mut T, new: T) -> bool {
@@ -86,46 +88,99 @@ mod tests {
     use super::*;
     use crate::{Event, parse_workspaces};
 
-    #[test] fn workspace_event_changes_focus() {
+    #[test]
+    fn workspace_event_changes_focus() {
         let mut s = HyprState::default();
-        assert_eq!(s.apply(&Event::Workspace(3)), Effect { changed: true, refetch_workspaces: false });
+        assert_eq!(
+            s.apply(&Event::Workspace(3)),
+            Effect {
+                changed: true,
+                refetch_workspaces: false
+            }
+        );
         assert_eq!(s.focused_ws, 3);
         assert!(!s.apply(&Event::Workspace(3)).changed);
     }
-    #[test] fn title_follows_active_addr() {
+    #[test]
+    fn title_follows_active_addr() {
         let mut s = HyprState::default();
         s.apply(&Event::ActiveWindowAddr(Some("a1".into())));
-        assert!(s.apply(&Event::WindowTitle { addr: "a1".into(), title: "new".into() }).changed);
+        assert!(
+            s.apply(&Event::WindowTitle {
+                addr: "a1".into(),
+                title: "new".into()
+            })
+            .changed
+        );
         assert_eq!(s.active_title.as_deref(), Some("new"));
-        assert!(!s.apply(&Event::WindowTitle { addr: "zz".into(), title: "other".into() }).changed);
+        assert!(
+            !s.apply(&Event::WindowTitle {
+                addr: "zz".into(),
+                title: "other".into()
+            })
+            .changed
+        );
     }
-    #[test] fn batch_requests_single_refetch() {
+    #[test]
+    fn batch_requests_single_refetch() {
         let mut s = HyprState::default();
         let evs = vec![Event::OccupancyChanged; 50];
-        assert_eq!(s.apply_batch(&evs), Effect { changed: false, refetch_workspaces: true });
+        assert_eq!(
+            s.apply_batch(&evs),
+            Effect {
+                changed: false,
+                refetch_workspaces: true
+            }
+        );
     }
-    #[test] fn occupancy_from_workspaces() {
+    #[test]
+    fn occupancy_from_workspaces() {
         let mut s = HyprState::default();
         let ws = parse_workspaces(r#"[{"id":3,"windows":1},{"id":2,"windows":0},{"id":12,"windows":4},{"id":-98,"windows":1}]"#).unwrap();
         assert!(s.set_occupancy(&ws));
-        assert_eq!(s.occupied, [false, false, true, false, false, false, false, false, false]);
+        assert_eq!(
+            s.occupied,
+            [false, false, true, false, false, false, false, false, false]
+        );
         assert!(!s.set_occupancy(&ws));
     }
-    #[test] fn focused_index_outside_range_is_none() {
-        for id in [0, -98, 10] { let s = HyprState { focused_ws: id, ..Default::default() }; assert_eq!(s.focused_index(), None, "{id}"); }
-        assert_eq!(HyprState { focused_ws: 9, ..Default::default() }.focused_index(), Some(8));
+    #[test]
+    fn focused_index_outside_range_is_none() {
+        for id in [0, -98, 10] {
+            let s = HyprState {
+                focused_ws: id,
+                ..Default::default()
+            };
+            assert_eq!(s.focused_index(), None, "{id}");
+        }
+        assert_eq!(
+            HyprState {
+                focused_ws: 9,
+                ..Default::default()
+            }
+            .focused_index(),
+            Some(8)
+        );
     }
-    #[test] fn empty_titles_become_none() {
+    #[test]
+    fn empty_titles_become_none() {
         let mut s = HyprState::default();
         s.apply(&Event::ActiveWindowAddr(Some("a1".into())));
         s.apply(&Event::ActiveWindowTitle(Some("t".into())));
-        assert!(s.apply(&Event::WindowTitle { addr: "a1".into(), title: "".into() }).changed);
+        assert!(
+            s.apply(&Event::WindowTitle {
+                addr: "a1".into(),
+                title: "".into()
+            })
+            .changed
+        );
         assert_eq!(s.active_title, None);
         s.apply(&Event::ActiveWindowTitle(Some("t".into())));
         assert!(s.apply(&Event::ActiveWindowTitle(Some("".into()))).changed);
         assert_eq!(s.active_title, None);
     }
-    #[test] fn clearing_addr_clears_title() {
+    #[test]
+    fn clearing_addr_clears_title() {
         let mut s = HyprState::default();
         s.apply(&Event::ActiveWindowAddr(Some("a1".into())));
         s.apply(&Event::ActiveWindowTitle(Some("t".into())));

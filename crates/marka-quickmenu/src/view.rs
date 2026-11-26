@@ -123,6 +123,10 @@ impl QuickMenu {
                     // Unverified live: layer-shell resize after the first configure.
                     this.refit(window, cx);
                 }
+                // Ignored mid-drag by the slider.
+                if let Some(f) = services::read_brightness(cx) {
+                    this.brightness.update(cx, |s, cx| s.set_value(f, cx));
+                }
                 cx.notify();
             }),
             cx.observe_global_in::<Theme>(window, |this, window, cx| {

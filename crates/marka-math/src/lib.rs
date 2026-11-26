@@ -27,13 +27,21 @@ pub fn evaluate(input: &str) -> Result<f64, MathError> {
     if input.trim().is_empty() {
         return Err(MathError::Empty);
     }
-    let mut p = Parser { src: input.as_bytes(), pos: 0, depth: 0 };
+    let mut p = Parser {
+        src: input.as_bytes(),
+        pos: 0,
+        depth: 0,
+    };
     let v = p.expr()?;
     p.skip_ws();
     if p.pos != p.src.len() {
         return Err(MathError::Syntax(p.pos));
     }
-    if v.is_finite() { Ok(v) } else { Err(MathError::NonFinite) }
+    if v.is_finite() {
+        Ok(v)
+    } else {
+        Err(MathError::NonFinite)
+    }
 }
 
 pub fn looks_like_math(input: &str) -> bool {
@@ -71,7 +79,11 @@ pub fn format_result(v: f64) -> String {
 }
 
 fn trim_zeros(s: &str) -> &str {
-    if s.contains('.') { s.trim_end_matches('0').trim_end_matches('.') } else { s }
+    if s.contains('.') {
+        s.trim_end_matches('0').trim_end_matches('.')
+    } else {
+        s
+    }
 }
 
 struct Parser<'a> {
@@ -207,7 +219,11 @@ impl Parser<'_> {
 
     fn name(&mut self) -> Result<f64, MathError> {
         let start = self.pos;
-        while self.src.get(self.pos).is_some_and(|c| c.is_ascii_alphanumeric() || *c == b'_') {
+        while self
+            .src
+            .get(self.pos)
+            .is_some_and(|c| c.is_ascii_alphanumeric() || *c == b'_')
+        {
             self.pos += 1;
         }
         let name = String::from_utf8_lossy(&self.src[start..self.pos]).into_owned();
@@ -272,14 +288,28 @@ mod tests {
         for yes in ["2+3", "2+1 *", "(4", ".5*2", "pi*2", "sqrt(9)"] {
             assert!(looks_like_math(yes), "{yes}");
         }
-        for no in ["", "42", "firefox", "python3-pip", "gtk4-layer-shell", "e", "pi"] {
+        for no in [
+            "",
+            "42",
+            "firefox",
+            "python3-pip",
+            "gtk4-layer-shell",
+            "e",
+            "pi",
+        ] {
             assert!(!looks_like_math(no), "{no}");
         }
     }
 
     #[test]
     fn hostile_input_does_not_panic() {
-        for s in ["😀+1", "２＋２", "é*3", &"9+".repeat(2500), &"(".repeat(5000)] {
+        for s in [
+            "😀+1",
+            "２＋２",
+            "é*3",
+            &"9+".repeat(2500),
+            &"(".repeat(5000),
+        ] {
             let _ = evaluate(s);
             let _ = looks_like_math(s);
         }

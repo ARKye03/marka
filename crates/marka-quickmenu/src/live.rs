@@ -3,7 +3,12 @@ use std::time::{Duration, Instant};
 
 use gpui::{App, AsyncApp, Entity, Task};
 use marka_gamma::Status;
-use marka_system::{Battery, BatteryInfo, Logind, PowerProfiles, ProfilesInfo};
+use std::path::Path;
+
+use marka_system::backlight::SYS_ROOT;
+use marka_system::{
+    Backlight, BacklightWatch, Battery, BatteryInfo, Logind, PowerProfiles, ProfilesInfo,
+};
 use smol::channel::Receiver;
 use smol::stream::{Stream, StreamExt};
 
@@ -61,6 +66,28 @@ pub(crate) fn watch_gamma(live: Entity<Live>, rx: Receiver<Status>, cx: &mut App
         }
     })
     .detach();
+}
+
+/// External writes (brightnessctl) wake the open menu, which re-reads sysfs.
+pub(crate) fn watch_brightness(
+    live: Entity<Live>,
+    bl: &Backlight,
+    cx: &mut App,
+) -> Option<BacklightWatch> {
+    let (tx, rx) = smol::channel::bounded(1);
+    let watch = bl
+        .watch(Path::new(SYS_ROOT), move || {
+            let _ = tx.try_send(());
+        })
+        .inspect_err(|e| log::warn!("brightness watch unavailable: {e}"))
+        .ok()?;
+    cx.spawn(async move |cx| {
+        while rx.recv().await.is_ok() {
+            live.update(cx, |_, cx| cx.notify());
+        }
+    })
+    .detach();
+    Some(watch)
 }
 
 pub(crate) fn watch_battery(live: Entity<Live>, cx: &mut App) {

@@ -1,6 +1,8 @@
 use std::io;
 use std::path::Path;
 
+use notify::{EventKind, RecommendedWatcher, RecursiveMode, Watcher};
+
 pub const SYS_ROOT: &str = "/sys/class/backlight";
 
 #[derive(Clone, Debug, PartialEq)]
@@ -8,6 +10,8 @@ pub struct Backlight {
     pub name: String,
     pub max: u32,
 }
+
+pub struct BacklightWatch(#[allow(dead_code)] RecommendedWatcher);
 
 fn read_u32(path: &Path) -> Option<u32> {
     std::fs::read_to_string(path).ok()?.trim().parse().ok()
@@ -29,6 +33,25 @@ impl Backlight {
     pub fn read(&self, root: &Path) -> io::Result<u32> {
         read_u32(&root.join(&self.name).join("brightness"))
             .ok_or_else(|| io::Error::new(io::ErrorKind::InvalidData, "invalid brightness"))
+    }
+
+    /// Fires on writes to the sysfs file (brightnessctl, logind). Dropping the watch stops it.
+    pub fn watch(
+        &self,
+        root: &Path,
+        on_change: impl Fn() + Send + 'static,
+    ) -> notify::Result<BacklightWatch> {
+        let mut w =
+            notify::recommended_watcher(move |res: notify::Result<notify::Event>| match res {
+                Ok(e) if matches!(e.kind, EventKind::Modify(_)) => on_change(),
+                Ok(_) => {}
+                Err(e) => log::debug!("backlight watcher error: {e}"),
+            })?;
+        w.watch(
+            &root.join(&self.name).join("brightness"),
+            RecursiveMode::NonRecursive,
+        )?;
+        Ok(BacklightWatch(w))
     }
 
     pub fn to_fraction(&self, raw: u32) -> f32 {
@@ -70,6 +93,24 @@ mod tests {
             }
         );
         assert_eq!(bl.read(d.path()).unwrap(), 9696);
+    }
+
+    #[test]
+    fn watch_fires_on_write() {
+        let d = tempfile::tempdir().unwrap();
+        let b = d.path().join("bl");
+        std::fs::create_dir(&b).unwrap();
+        std::fs::write(b.join("max_brightness"), "100\n").unwrap();
+        std::fs::write(b.join("brightness"), "10\n").unwrap();
+        let bl = Backlight::find(d.path()).unwrap();
+        let (tx, rx) = std::sync::mpsc::channel();
+        let _w = bl
+            .watch(d.path(), move || {
+                let _ = tx.send(());
+            })
+            .unwrap();
+        std::fs::write(b.join("brightness"), "50\n").unwrap();
+        rx.recv_timeout(std::time::Duration::from_secs(2)).unwrap();
     }
 
     #[test]

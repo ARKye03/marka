@@ -5,7 +5,7 @@ pub mod logind;
 pub mod profiles;
 pub mod uptime;
 
-pub use backlight::Backlight;
+pub use backlight::{Backlight, BacklightWatch};
 pub use battery::{Battery, BatteryInfo, ChargeState, battery_line};
 pub use coalesce::Coalescer;
 pub use logind::{Inhibitor, Logind};

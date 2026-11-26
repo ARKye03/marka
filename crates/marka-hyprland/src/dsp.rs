@@ -23,13 +23,26 @@ pub fn close_window(addr: &str) -> String {
 mod tests {
     use super::*;
 
-    #[test] fn dsp_strings() {
+    #[test]
+    fn dsp_strings() {
         assert_eq!(focus_workspace(3), "hl.dsp.focus({workspace=3})");
-        assert_eq!(move_window(4, false), "hl.dsp.window.move({workspace=4, follow=false})");
-        assert_eq!(move_window(4, true), "hl.dsp.window.move({workspace=4, follow=true})");
+        assert_eq!(
+            move_window(4, false),
+            "hl.dsp.window.move({workspace=4, follow=false})"
+        );
+        assert_eq!(
+            move_window(4, true),
+            "hl.dsp.window.move({workspace=4, follow=true})"
+        );
         assert_eq!(focus_relative(true), r#"hl.dsp.focus({workspace="e+1"})"#);
         assert_eq!(focus_relative(false), r#"hl.dsp.focus({workspace="e-1"})"#);
-        assert_eq!(focus_window("5654eb146620"), r#"hl.dsp.focus({window="address:0x5654eb146620"})"#);
-        assert_eq!(close_window("5654eb146620"), r#"hl.dsp.window.close({window="address:0x5654eb146620"})"#);
+        assert_eq!(
+            focus_window("5654eb146620"),
+            r#"hl.dsp.focus({window="address:0x5654eb146620"})"#
+        );
+        assert_eq!(
+            close_window("5654eb146620"),
+            r#"hl.dsp.window.close({window="address:0x5654eb146620"})"#
+        );
     }
 }
