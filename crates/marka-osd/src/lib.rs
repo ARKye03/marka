@@ -1,3 +1,5 @@
+mod brightness;
+mod source;
 #[allow(dead_code)]
 mod state;
 mod view;
@@ -31,6 +33,8 @@ impl Service {
 
 pub fn init(cx: &mut App) {
     cx.set_global(Service::new(Some(Player::default())));
+    brightness::init(cx);
+    source::backlight::spawn(cx);
 }
 
 pub fn show(osd: Osd, cx: &mut App) {
