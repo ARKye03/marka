@@ -21,9 +21,9 @@ use marka_ui::{
     widgets::pill,
 };
 
-use marka_ui::input::{Changed, TextInput};
 use crate::model::{ENTRY_H, HEADER_H, LIST_PAD, MAX_FILES, ROW_H, Row, RunnerModel, Section};
 use crate::services::{AppIndex, Services, launch_app};
+use marka_ui::input::{Changed, TextInput};
 
 actions!(runner, [SelectPrev, SelectNext, Activate, Close, Clear]);
 
