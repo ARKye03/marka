@@ -74,7 +74,7 @@ fn icon_from_str(s: &str) -> Icon {
     }
 }
 
-fn uri_to_path(uri: &str) -> PathBuf {
+pub(crate) fn uri_to_path(uri: &str) -> PathBuf {
     let rest = uri.strip_prefix("file://").unwrap_or(uri);
     let bytes = rest.as_bytes();
     let mut out = Vec::with_capacity(bytes.len());

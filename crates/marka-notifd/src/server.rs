@@ -1,0 +1,460 @@
+use std::collections::{HashMap, HashSet};
+use std::sync::{Arc, Mutex, MutexGuard};
+
+use smol::channel::{Receiver, Sender};
+use zbus::Connection;
+use zbus::fdo::{RequestNameFlags, RequestNameReply};
+use zbus::zvariant::OwnedValue;
+
+use crate::hints::{self, uri_to_path};
+use crate::markup;
+use crate::model::{
+    BODY_MAX, CloseReason, Icon, Notification, SUMMARY_MAX, actions_from_flat, truncate_chars,
+};
+
+pub const BUS_NAME: &str = "org.freedesktop.Notifications";
+pub const PATH: &str = "/org/freedesktop/Notifications";
+
+const CAPABILITIES: [&str; 7] = [
+    "actions",
+    "body",
+    "body-markup",
+    "body-hyperlinks",
+    "icon-static",
+    "persistence",
+    "sound",
+];
+
+// Bounded: a flooding client is throttled by backpressure on `send` instead of growing memory.
+const EVENT_QUEUE: usize = 64;
+
+// Nearly every event is `Notified`; boxing would only add an allocation.
+#[allow(clippy::large_enum_variant)]
+#[derive(Debug)]
+pub enum Event {
+    Notified {
+        n: Notification,
+        replaced: bool,
+    },
+    /// The app called `CloseNotification`.
+    Closed(u32),
+}
+
+struct Ids {
+    next: u32,
+    live: HashSet<u32>,
+}
+
+impl Ids {
+    fn new(next: u32) -> Self {
+        Self {
+            next: next.max(1),
+            live: HashSet::new(),
+        }
+    }
+
+    fn alloc(&mut self) -> u32 {
+        loop {
+            let id = self.next;
+            self.next = self.next.checked_add(1).unwrap_or(1);
+            if !self.live.contains(&id) {
+                return id;
+            }
+        }
+    }
+
+    fn resolve(&mut self, replaces_id: u32) -> (u32, bool) {
+        if replaces_id != 0 && self.live.contains(&replaces_id) {
+            return (replaces_id, true);
+        }
+        let id = self.alloc();
+        // Live until the UI's next `set_live`, so a quick `replaces_id` follow-up still matches.
+        self.live.insert(id);
+        (id, false)
+    }
+}
+
+fn lock(ids: &Mutex<Ids>) -> MutexGuard<'_, Ids> {
+    ids.lock().unwrap_or_else(|e| e.into_inner())
+}
+
+#[derive(Clone)]
+pub struct Server {
+    conn: Connection,
+    ids: Arc<Mutex<Ids>>,
+}
+
+impl Server {
+    pub async fn closed(&self, id: u32, reason: CloseReason) {
+        lock(&self.ids).live.remove(&id);
+        self.emit("NotificationClosed", &(id, reason as u32)).await;
+    }
+
+    pub async fn invoke(&self, id: u32, key: &str) {
+        self.emit("ActionInvoked", &(id, key)).await;
+    }
+
+    pub fn set_live(&self, ids: impl IntoIterator<Item = u32>) {
+        lock(&self.ids).live = ids.into_iter().collect();
+    }
+
+    async fn emit<B>(&self, signal: &str, body: &B)
+    where
+        B: serde::Serialize + zbus::zvariant::DynamicType,
+    {
+        if let Err(e) = self
+            .conn
+            .emit_signal(None::<&str>, PATH, BUS_NAME, signal, body)
+            .await
+        {
+            log::warn!("notifd: emitting {signal} failed: {e}");
+        }
+    }
+}
+
+struct Notifications {
+    ids: Arc<Mutex<Ids>>,
+    tx: Sender<Event>,
+}
+
+#[zbus::interface(name = "org.freedesktop.Notifications")]
+impl Notifications {
+    #[allow(clippy::too_many_arguments)]
+    async fn notify(
+        &self,
+        app_name: String,
+        replaces_id: u32,
+        app_icon: String,
+        summary: String,
+        body: String,
+        actions: Vec<String>,
+        hints: HashMap<String, OwnedValue>,
+        expire_timeout: i32,
+    ) -> u32 {
+        let (id, replaced) = lock(&self.ids).resolve(replaces_id);
+        let h = hints::parse(&hints);
+        let n = Notification {
+            id,
+            app_name,
+            app_icon: self::app_icon(&app_icon),
+            image: h.image,
+            summary: truncate_chars(&summary, SUMMARY_MAX),
+            body: markup::parse(&truncate_chars(&body, BODY_MAX)),
+            actions: actions_from_flat(&actions),
+            urgency: h.urgency,
+            time: chrono::Utc::now().timestamp(),
+            expire_timeout,
+            transient: h.transient,
+            resident: h.resident,
+            sound: h.sound,
+            desktop_entry: h.desktop_entry,
+        };
+        let _ = self.tx.send(Event::Notified { n, replaced }).await;
+        id
+    }
+
+    async fn close_notification(&self, id: u32) {
+        let live = lock(&self.ids).live.contains(&id);
+        if live {
+            let _ = self.tx.send(Event::Closed(id)).await;
+        }
+    }
+
+    fn get_capabilities(&self) -> Vec<&'static str> {
+        CAPABILITIES.to_vec()
+    }
+
+    fn get_server_information(&self) -> (&'static str, &'static str, &'static str, &'static str) {
+        ("Marka", "marka", env!("CARGO_PKG_VERSION"), "1.2")
+    }
+}
+
+fn app_icon(s: &str) -> Icon {
+    if s.is_empty() {
+        Icon::None
+    } else if s.starts_with('/') || s.starts_with("file://") {
+        Icon::Path(uri_to_path(s))
+    } else {
+        Icon::Themed(s.to_string())
+    }
+}
+
+fn parts(next_id: u32) -> (Notifications, Arc<Mutex<Ids>>, Receiver<Event>) {
+    let ids = Arc::new(Mutex::new(Ids::new(next_id)));
+    let (tx, rx) = smol::channel::bounded(EVENT_QUEUE);
+    let iface = Notifications {
+        ids: ids.clone(),
+        tx,
+    };
+    (iface, ids, rx)
+}
+
+/// Registers the object on `conn` without requesting a bus name.
+///
+/// `conn` should already have a running object server (e.g. built with `serve_at`):
+/// zbus starts it lazily without waiting, and calls arriving before that are dropped.
+pub async fn serve(conn: &Connection, next_id: u32) -> zbus::Result<(Server, Receiver<Event>)> {
+    let (iface, ids, rx) = parts(next_id);
+    conn.object_server().at(PATH, iface).await?;
+    let server = Server {
+        conn: conn.clone(),
+        ids,
+    };
+    Ok((server, rx))
+}
+
+/// Fails with `NameTaken` when another notification daemon owns the name.
+pub async fn start(next_id: u32) -> zbus::Result<(Server, Receiver<Event>)> {
+    let (iface, ids, rx) = parts(next_id);
+    let conn = zbus::connection::Builder::session()?
+        .serve_at(PATH, iface)?
+        .build()
+        .await?;
+    match conn
+        .request_name_with_flags(BUS_NAME, RequestNameFlags::DoNotQueue.into())
+        .await?
+    {
+        RequestNameReply::PrimaryOwner | RequestNameReply::AlreadyOwner => {
+            Ok((Server { conn, ids }, rx))
+        }
+        RequestNameReply::InQueue | RequestNameReply::Exists => Err(zbus::Error::NameTaken),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::model::{CloseReason, Icon};
+    use smol::stream::StreamExt;
+    use std::collections::HashMap;
+    use std::os::unix::net::UnixStream;
+    use std::path::PathBuf;
+    use zbus::zvariant::Value;
+
+    #[zbus::proxy(
+        interface = "org.freedesktop.Notifications",
+        default_service = "org.freedesktop.Notifications",
+        default_path = "/org/freedesktop/Notifications"
+    )]
+    trait Notifications {
+        #[allow(clippy::too_many_arguments)]
+        fn notify(
+            &self,
+            app_name: &str,
+            replaces_id: u32,
+            app_icon: &str,
+            summary: &str,
+            body: &str,
+            actions: &[&str],
+            hints: HashMap<&str, Value<'_>>,
+            expire_timeout: i32,
+        ) -> zbus::Result<u32>;
+        fn close_notification(&self, id: u32) -> zbus::Result<()>;
+        fn get_capabilities(&self) -> zbus::Result<Vec<String>>;
+        fn get_server_information(&self) -> zbus::Result<(String, String, String, String)>;
+        #[zbus(signal)]
+        fn notification_closed(&self, id: u32, reason: u32) -> zbus::Result<()>;
+    }
+
+    struct Dummy;
+
+    #[zbus::interface(name = "org.marka.Test")]
+    impl Dummy {}
+
+    struct Rig {
+        server: Server,
+        rx: smol::channel::Receiver<Event>,
+        proxy: NotificationsProxy<'static>,
+    }
+
+    async fn rig(next_id: u32) -> Rig {
+        let guid = zbus::Guid::generate();
+        let (a, b) = UnixStream::pair().unwrap();
+        let (srv, cli) = smol::future::try_zip(
+            // `serve_at` makes `build` wait for the object server, see `serve`.
+            zbus::connection::Builder::async_io_unix_stream(a)
+                .server(guid)
+                .unwrap()
+                .p2p()
+                .serve_at("/test", Dummy)
+                .unwrap()
+                .build(),
+            zbus::connection::Builder::async_io_unix_stream(b)
+                .p2p()
+                .build(),
+        )
+        .await
+        .unwrap();
+        let (server, rx) = serve(&srv, next_id).await.unwrap();
+        let proxy = NotificationsProxy::new(&cli).await.unwrap();
+        Rig { server, rx, proxy }
+    }
+
+    async fn simple(p: &NotificationsProxy<'_>, replaces_id: u32, body: &str) -> u32 {
+        p.notify("app", replaces_id, "", "Hi", body, &[], HashMap::new(), -1)
+            .await
+            .unwrap()
+    }
+
+    #[test]
+    fn capabilities() {
+        smol::block_on(async {
+            let r = rig(1).await;
+            assert_eq!(
+                r.proxy.get_capabilities().await.unwrap(),
+                [
+                    "actions",
+                    "body",
+                    "body-markup",
+                    "body-hyperlinks",
+                    "icon-static",
+                    "persistence",
+                    "sound"
+                ]
+            );
+        });
+    }
+
+    #[test]
+    fn server_information() {
+        smol::block_on(async {
+            let r = rig(1).await;
+            let (name, vendor, _, spec) = r.proxy.get_server_information().await.unwrap();
+            assert_eq!(
+                (name.as_str(), vendor.as_str(), spec.as_str()),
+                ("Marka", "marka", "1.2")
+            );
+        });
+    }
+
+    #[test]
+    fn notify_emits_event() {
+        smol::block_on(async {
+            let r = rig(1).await;
+            let id = simple(&r.proxy, 0, "<b>x</b>").await;
+            assert!(id >= 1);
+            match r.rx.recv().await.unwrap() {
+                Event::Notified { n, replaced } => {
+                    assert!(!replaced);
+                    assert_eq!(n.id, id);
+                    assert_eq!(n.app_name, "app");
+                    assert_eq!(n.summary, "Hi");
+                    assert_eq!(n.body.text, "x");
+                    assert_eq!(n.app_icon, Icon::None);
+                    assert!(n.time > 0);
+                }
+                e => panic!("unexpected {e:?}"),
+            }
+        });
+    }
+
+    #[test]
+    fn notify_applies_caps_and_icon() {
+        smol::block_on(async {
+            let r = rig(1).await;
+            let summary = "s".repeat(500);
+            let body = "b".repeat(5000);
+            let actions = ["default", "Open", "a", "A", "b", "B", "c", "C", "d", "D"];
+            r.proxy
+                .notify(
+                    "app",
+                    0,
+                    "file:///tmp/a%20b.png",
+                    &summary,
+                    &body,
+                    &actions,
+                    HashMap::new(),
+                    -1,
+                )
+                .await
+                .unwrap();
+            let Event::Notified { n, .. } = r.rx.recv().await.unwrap() else {
+                panic!("expected Notified");
+            };
+            assert_eq!(n.summary.chars().count(), crate::model::SUMMARY_MAX);
+            assert_eq!(n.body.text.chars().count(), crate::model::BODY_MAX);
+            assert_eq!(n.actions.len(), 4);
+            assert_eq!(n.app_icon, Icon::Path(PathBuf::from("/tmp/a b.png")));
+        });
+    }
+
+    #[test]
+    fn app_icon_mapping() {
+        assert_eq!(app_icon(""), Icon::None);
+        assert_eq!(app_icon("firefox"), Icon::Themed("firefox".into()));
+        assert_eq!(app_icon("/usr/x.png"), Icon::Path("/usr/x.png".into()));
+        assert_eq!(
+            app_icon("file:///usr/x.png"),
+            Icon::Path("/usr/x.png".into())
+        );
+    }
+
+    #[test]
+    fn replace_live_id() {
+        smol::block_on(async {
+            let r = rig(1).await;
+            let id = simple(&r.proxy, 0, "a").await;
+            r.rx.recv().await.unwrap();
+            r.server.set_live([id]);
+
+            assert_eq!(simple(&r.proxy, id, "b").await, id);
+            assert!(matches!(
+                r.rx.recv().await.unwrap(),
+                Event::Notified { replaced: true, n } if n.id == id
+            ));
+
+            let other = simple(&r.proxy, 999, "c").await;
+            assert_ne!(other, id);
+            assert_ne!(other, 999);
+            assert!(matches!(
+                r.rx.recv().await.unwrap(),
+                Event::Notified { replaced: false, n } if n.id == other
+            ));
+        });
+    }
+
+    #[test]
+    fn close_known_and_unknown() {
+        smol::block_on(async {
+            let r = rig(1).await;
+            let id = simple(&r.proxy, 0, "a").await;
+            r.rx.recv().await.unwrap();
+            r.server.set_live([id]);
+
+            r.proxy.close_notification(id).await.unwrap();
+            assert!(matches!(r.rx.recv().await.unwrap(), Event::Closed(x) if x == id));
+
+            r.proxy.close_notification(4242).await.unwrap();
+            r.proxy.get_capabilities().await.unwrap();
+            assert!(r.rx.try_recv().is_err());
+        });
+    }
+
+    #[test]
+    fn closed_emits_signal() {
+        smol::block_on(async {
+            let r = rig(1).await;
+            let id = simple(&r.proxy, 0, "a").await;
+            r.rx.recv().await.unwrap();
+            r.server.set_live([id]);
+            let mut sigs = r.proxy.receive_notification_closed().await.unwrap();
+
+            r.server.closed(id, CloseReason::Dismissed).await;
+            let sig = sigs.next().await.unwrap();
+            let args = sig.args().unwrap();
+            assert_eq!((args.id, args.reason), (id, 2));
+
+            // closed() drops the id from the live set, so it can't be replaced anymore.
+            assert_ne!(simple(&r.proxy, id, "b").await, id);
+        });
+    }
+
+    #[test]
+    fn ids_skip_zero_and_live_on_wrap() {
+        let mut ids = Ids::new(u32::MAX);
+        ids.live.insert(1);
+        assert_eq!(ids.alloc(), u32::MAX);
+        assert_eq!(ids.alloc(), 2);
+        assert_eq!(Ids::new(0).alloc(), 1);
+    }
+}

@@ -3187,6 +3187,7 @@ dependencies = [
  "marka-apps",
  "serde",
  "serde_json",
+ "smol",
  "tempfile",
  "zbus 5.19.0",
 ]
