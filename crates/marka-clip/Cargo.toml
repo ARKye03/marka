@@ -21,6 +21,8 @@ smol.workspace = true
 clap = { version = "4", features = ["derive"] }
 env_logger.workspace = true
 zbus.workspace = true
+serde = { workspace = true }
+serde_json.workspace = true
 
 [dev-dependencies]
 tempfile.workspace = true

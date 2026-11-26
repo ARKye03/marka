@@ -1,6 +1,7 @@
 use std::process::ExitCode;
 
 use clap::{Parser, Subcommand};
+use marka_clip::cli::{self, ClientCommand};
 use marka_clip::daemon::{self, DaemonArgs};
 
 #[derive(Parser, Debug)]
@@ -14,11 +15,14 @@ struct Cli {
 enum Command {
     /// Run the clipboard daemon
     Daemon(DaemonArgs),
+    #[command(flatten)]
+    Client(ClientCommand),
 }
 
 fn main() -> ExitCode {
     match Cli::parse().command {
         Command::Daemon(args) => daemon::run(&args),
+        Command::Client(cmd) => cli::execute(cmd),
     }
 }
 
@@ -32,6 +36,7 @@ mod tests {
         let argv = ["marka-clip", "daemon"].iter().chain(args);
         Cli::try_parse_from(argv).map(|cli| match cli.command {
             Command::Daemon(a) => a,
+            Command::Client(_) => panic!("not the daemon command"),
         })
     }
 
