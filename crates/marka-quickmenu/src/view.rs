@@ -81,6 +81,7 @@ pub(crate) struct QuickMenu {
     pub(crate) visible: Visible,
     size: gpui::Size<gpui::Pixels>,
     focus: FocusHandle,
+    leaving_network: bool,
     _subscriptions: [Subscription; 5],
     _tick: Task<()>,
 }
@@ -174,6 +175,7 @@ impl QuickMenu {
             visible,
             size: panel_size(visible, &cx.theme().shape),
             focus,
+            leaving_network: false,
             _subscriptions: subscriptions,
             _tick: tick,
         }
@@ -188,6 +190,7 @@ impl QuickMenu {
     }
 
     pub(crate) fn set_page(&mut self, page: Page, cx: &mut Context<Self>) {
+        self.leaving_network |= self.page == Page::Network && page != Page::Network;
         self.page = page;
         if page == Page::Theme {
             self.themes = discover();
@@ -223,7 +226,12 @@ impl QuickMenu {
 }
 
 impl Render for QuickMenu {
-    fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        if std::mem::take(&mut self.leaving_network) {
+            // An open password prompt must not outlive its page, or its input keeps focus unseen.
+            self.network
+                .update(cx, |p, cx| while p.dismiss(window, cx) {});
+        }
         let body: Vec<gpui::AnyElement> = match self.page {
             Page::Main => sections::main_page(self, cx),
             Page::NightLight => night::page(self, cx),

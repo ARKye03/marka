@@ -362,11 +362,24 @@ impl Render for NetworkPage {
                 s.scanning(Instant::now()),
             )
         };
-        if prompt != self.focused_for {
-            if prompt.is_some() {
-                window.focus(&self.input.focus_handle(cx), cx);
+        let listed = |ssid: &Vec<u8>| {
+            body_state(&snapshot, scanning) == Body::List
+                && snapshot
+                    .wifi
+                    .iter()
+                    .flat_map(|w| &w.networks)
+                    .any(|n| &n.ssid == ssid)
+        };
+        let drawn = prompt.clone().filter(listed);
+        if drawn != self.focused_for {
+            let input_focus = self.input.focus_handle(cx);
+            if drawn.is_some() {
+                window.focus(&input_focus, cx);
+            } else if input_focus.is_focused(window) {
+                // The prompt row is gone; a focused-but-undrawn input would swallow Escape.
+                window.focus(&self.parent_focus, cx);
             }
-            self.focused_for = prompt.clone();
+            self.focused_for = drawn;
         }
 
         let body = match body_state(&snapshot, scanning) {
@@ -679,6 +692,35 @@ mod tests {
         let (parent, page) = host.read_with(cx, |h, _| (h.parent.clone(), h.page.clone()));
         cx.update(|window, _| assert!(!parent.is_focused(window)));
         assert!(page.update_in(cx, |p, window, cx| p.dismiss(window, cx)));
+        cx.update(|window, _| assert!(parent.is_focused(window)));
+    }
+
+    #[gpui::test]
+    fn prompt_vanishing_returns_focus(cx: &mut TestAppContext) {
+        let (state, host, cx) = setup(home(), cx);
+        open_prompt(&state, cx);
+        let parent = host.read_with(cx, |h, _| h.parent.clone());
+        cx.update(|window, _| assert!(!parent.is_focused(window)));
+        state.update(cx, |s, cx| {
+            s.prompt = None;
+            cx.notify();
+        });
+        cx.run_until_parked();
+        draw(cx);
+        cx.update(|window, _| assert!(parent.is_focused(window)));
+    }
+
+    #[gpui::test]
+    fn row_leaving_list_returns_focus(cx: &mut TestAppContext) {
+        let (state, host, cx) = setup(home(), cx);
+        open_prompt(&state, cx);
+        let parent = host.read_with(cx, |h, _| h.parent.clone());
+        state.update(cx, |s, cx| {
+            s.snapshot = snap(Some(wifi(vec![])));
+            cx.notify();
+        });
+        cx.run_until_parked();
+        draw(cx);
         cx.update(|window, _| assert!(parent.is_focused(window)));
     }
 
