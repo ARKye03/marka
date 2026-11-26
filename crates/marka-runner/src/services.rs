@@ -7,6 +7,7 @@ use marka_apps::{
     AppEntry, AppsWatcher, LaunchCounts, Launcher, ScanOptions, app_dirs, scan, watch,
 };
 use marka_search::{SearchProvider, find_provider};
+use marka_ui::commands;
 
 use crate::view::{Runner, open_runner};
 
@@ -33,6 +34,7 @@ impl Global for AppIndex {}
 pub fn init(cx: &mut App) {
     marka_ui::input::bind_keys(cx);
     crate::view::bind_keys(cx);
+    commands::register_window(cx, "runner", toggle);
 
     let dirs = app_dirs();
     let (tx, rx) = smol::channel::unbounded::<()>();

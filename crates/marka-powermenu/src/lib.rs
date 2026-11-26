@@ -1,11 +1,12 @@
 pub mod state;
 mod view;
 
-use std::sync::{Arc, Mutex};
+use std::sync::Arc;
 
 use gpui::{App, AppContext as _, Global, WindowHandle};
 use marka_system::Logind;
 use marka_ui::session::Action;
+use marka_ui::{commands, panel};
 
 use crate::view::{PowerMenu, open_menu};
 
@@ -18,16 +19,11 @@ pub(crate) struct Services {
 
 impl Global for Services {}
 
-static ON_OPEN: Mutex<Option<fn(&mut App)>> = Mutex::new(None);
-
-/// Runs `f` each time the menu opens; lets another menu close itself without a crate cycle.
-pub fn set_on_open(f: fn(&mut App)) {
-    *ON_OPEN.lock().unwrap_or_else(|e| e.into_inner()) = Some(f);
-}
-
 pub fn init(cx: &mut App) {
     view::bind_keys(cx);
     cx.set_global(Services::default());
+    commands::register_window(cx, "powermenu", toggle);
+    panel::register_panel(cx, "powermenu", close);
 
     cx.spawn(async move |cx| {
         let (logind, can_hibernate) = cx
@@ -64,10 +60,7 @@ pub fn toggle(cx: &mut App) {
     {
         return;
     }
-    let on_open = *ON_OPEN.lock().unwrap_or_else(|e| e.into_inner());
-    if let Some(f) = on_open {
-        f(cx);
-    }
+    panel::opening(cx, "powermenu");
     match open_menu(cx) {
         Ok(handle) => cx.global_mut::<Services>().window = Some(handle),
         Err(e) => log::error!("open power menu: {e}"),
