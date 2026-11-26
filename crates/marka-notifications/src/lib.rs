@@ -26,6 +26,10 @@ pub fn init(cx: &mut App) {
     cx.set_global(Services::default());
     commands::register_window(cx, "notifications", toggle);
     panel::register_panel(cx, "notifications", close);
+    commands::on_shutdown(
+        cx,
+        Box::new(|cx| Store::global(cx).update(cx, |s, cx| s.flush(cx))),
+    );
     let store = Store::global(cx);
     // The store never opens windows; they follow its state.
     cx.observe(&store, |_, cx| popup_view::sync_window(cx))
