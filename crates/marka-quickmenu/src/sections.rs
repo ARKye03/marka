@@ -18,6 +18,7 @@ use marka_ui::{
 };
 
 use crate::caffeine::{CaffeineState, Preset};
+use crate::clip;
 use crate::layout::{
     BATTERY_H, BRIGHTNESS_H, DEGRADED_H, DIVIDER_H, SESSION_H, header_h, profiles_h, tiles_h,
 };
@@ -201,6 +202,16 @@ fn tiles(cx: &mut Context<QuickMenu>) -> impl IntoElement {
         cx.notify();
     }))
     .on_extras(cx.listener(|this, _, _, cx| this.set_page(Page::NightLight, cx)));
+    let view = clip::tile_view(&cx.global::<Services>().live.read(cx).clip);
+    let clipboard = tile(
+        "clipboard",
+        "icons/clipboard.svg",
+        "Clipboard".into(),
+        view.status.into(),
+        view.active,
+    )
+    .disabled(view.disabled)
+    .on_toggle(cx.listener(|_, _, _, cx| services::clipboard_toggle(cx)));
     let mut cells = [
         stub_tile("wifi", "icons/wifi.svg", "Wi-Fi", Some(Page::Network), cx),
         stub_tile(
@@ -212,7 +223,7 @@ fn tiles(cx: &mut Context<QuickMenu>) -> impl IntoElement {
         ),
         stub_tile("audio", "icons/volume.svg", "Audio", Some(Page::Audio), cx),
         dnd,
-        stub_tile("clipboard", "icons/clipboard.svg", "Clipboard", None, cx),
+        clipboard,
         night,
     ]
     .into_iter()

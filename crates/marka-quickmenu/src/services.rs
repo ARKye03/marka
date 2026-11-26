@@ -1,26 +1,32 @@
 use std::path::Path;
 use std::sync::Arc;
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 use gpui::{App, AppContext as _, Entity, Global, Task, WindowHandle};
 use marka_gamma::{Gamma, Status};
 use marka_settings::{Mode, NIGHT_TEMP_MAX, NIGHT_TEMP_MIN, NIGHT_TEMP_STEP, Settings};
 use marka_system::backlight::SYS_ROOT;
 use marka_system::{
-    Backlight, BacklightWatch, Coalescer, Inhibitor, Logind, PowerProfiles, Profile,
+    Backlight, BacklightWatch, ClipState, Clipboard, Coalescer, Inhibitor, Logind, PowerProfiles,
+    Profile,
 };
 use marka_ui::settings_store;
 use marka_ui::slider::snap;
 use marka_ui::theme::{self, ThemeDef};
 
 use crate::caffeine::Preset;
+use crate::clip::{self, Toggle};
 use crate::layout::Visible;
-use crate::live::{self, Live};
+use crate::live::{self, BUS_TIMEOUT, Live, bounded};
 use crate::view::QuickMenu;
+
+const START_POLL: Duration = Duration::from_millis(300);
+const START_TIMEOUT: Duration = Duration::from_secs(5);
 
 pub(crate) struct Services {
     pub window: Option<WindowHandle<QuickMenu>>,
     pub gamma: Arc<Gamma>,
+    pub clip: Option<Arc<Clipboard>>,
     pub logind: Option<Arc<Logind>>,
     pub backlight: Option<Backlight>,
     pub brightness: Arc<Coalescer<u32>>,
@@ -51,6 +57,7 @@ pub(crate) fn init(cx: &mut App) {
     cx.set_global(Services {
         window: None,
         gamma,
+        clip: None,
         logind: None,
         backlight,
         brightness: Arc::new(Coalescer::new()),
@@ -61,6 +68,7 @@ pub(crate) fn init(cx: &mut App) {
         caffeine_timer: None,
     });
     live::watch_gamma(live.clone(), rx, cx);
+    live::watch_clipboard(live.clone(), cx);
     live::watch_battery(live.clone(), cx);
     live::watch_profiles(live.clone(), cx);
     live::connect_logind(live, cx);
@@ -105,6 +113,74 @@ pub(crate) fn select_mode(cx: &mut App, mode: Mode) {
 
 pub(crate) fn save_settings(cx: &App) {
     settings_store::save(cx);
+}
+
+pub(crate) fn clipboard_refresh(cx: &mut App) {
+    let s = cx.global::<Services>();
+    let (Some(clip), live) = (s.clip.clone(), s.live.clone()) else {
+        return;
+    };
+    cx.spawn(async move |cx| live::read_clip(&clip, &live, cx).await)
+        .detach();
+}
+
+pub(crate) fn clipboard_toggle(cx: &mut App) {
+    let s = cx.global::<Services>();
+    let (Some(clip), live) = (s.clip.clone(), s.live.clone()) else {
+        return;
+    };
+    let Some(action) = clip::toggle_action(&live.read(cx).clip) else {
+        return;
+    };
+    live.update(cx, |l, cx| {
+        l.clip.busy = true;
+        l.clip.failed = false;
+        cx.notify();
+    });
+    cx.spawn(async move |cx| {
+        let result = run_toggle(&clip, action).await;
+        if let Err(e) = &result {
+            log::warn!("clipboard: {action:?}: {e}");
+        }
+        let state = bounded(BUS_TIMEOUT, clip.state()).await;
+        if let Err(e) = &state {
+            log::warn!("clipboard: read state: {e}");
+        }
+        live.update(cx, |l, cx| {
+            l.clip.busy = false;
+            l.clip.failed = result.is_err() || state.is_err();
+            if let Ok(s) = state {
+                l.clip.state = Some(s);
+            }
+            cx.notify();
+        });
+    })
+    .detach();
+}
+
+async fn run_toggle(clip: &Clipboard, action: Toggle) -> Result<(), String> {
+    match action {
+        Toggle::Pause => bounded(BUS_TIMEOUT, clip.set_recording(false)).await,
+        Toggle::Resume => bounded(BUS_TIMEOUT, clip.set_recording(true)).await,
+        Toggle::Start => {
+            bounded(BUS_TIMEOUT, clip.start_daemon()).await?;
+            wait_started(clip).await
+        }
+    }
+}
+
+async fn wait_started(clip: &Clipboard) -> Result<(), String> {
+    let deadline = Instant::now() + START_TIMEOUT;
+    loop {
+        match bounded(BUS_TIMEOUT, clip.state()).await? {
+            ClipState::NotRunning => {}
+            _ => return Ok(()),
+        }
+        if Instant::now() >= deadline {
+            return Err(format!("not running after {}s", START_TIMEOUT.as_secs()));
+        }
+        smol::Timer::after(START_POLL).await;
+    }
 }
 
 /// Sends brightness through logind with at most one call in flight; the latest value wins.

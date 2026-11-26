@@ -34,7 +34,7 @@ pub fn stub_button(t: &Theme, id: &'static str, icon_path: &'static str) -> impl
 
 pub fn icon_button_state(
     t: &Theme,
-    id: &'static str,
+    id: impl Into<ElementId>,
     icon_path: &'static str,
     active: bool,
     disabled: bool,
@@ -45,7 +45,7 @@ pub fn icon_button_state(
         t.palette.foreground
     };
     pill(t)
-        .id(id)
+        .id(id.into())
         // Popover children position against this button.
         .relative()
         .justify_center()
@@ -60,7 +60,7 @@ pub fn icon_button_state(
 
 pub fn icon_button(
     t: &Theme,
-    id: &'static str,
+    id: impl Into<ElementId>,
     icon_path: &'static str,
     on_click: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
 ) -> impl IntoElement {

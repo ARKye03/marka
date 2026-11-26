@@ -296,6 +296,17 @@ mod tests {
     }
 
     #[test]
+    fn old_clipboard_key_is_ignored() {
+        let d = tempfile::tempdir().unwrap();
+        let p = d.path().join("s.json");
+        std::fs::write(&p, r#"{"clipboard":false,"dnd":true}"#).unwrap();
+        let s = Settings::load(&p);
+        assert!(s.dnd);
+        s.save(&p).unwrap();
+        assert!(!std::fs::read_to_string(&p).unwrap().contains("clipboard"));
+    }
+
+    #[test]
     fn save_leaves_no_temp_file() {
         let d = tempfile::tempdir().unwrap();
         let p = d.path().join("s.json");

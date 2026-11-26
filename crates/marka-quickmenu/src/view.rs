@@ -153,6 +153,7 @@ impl QuickMenu {
                 }
             }
         });
+        services::clipboard_refresh(cx);
         Self {
             page: Page::Main,
             confirming: None,
@@ -255,7 +256,7 @@ impl Render for QuickMenu {
     }
 }
 
-fn close_window(window: &mut Window, cx: &mut App) {
+pub(crate) fn close_window(window: &mut Window, cx: &mut App) {
     window.remove_window();
     cx.global_mut::<Services>().window = None;
 }

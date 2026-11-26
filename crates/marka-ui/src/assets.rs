@@ -122,6 +122,7 @@ const ICONS: &[(&str, &[u8])] = &[
         "icons/close.svg",
         include_bytes!("../assets/icons/close.svg"),
     ),
+    ("icons/pin.svg", include_bytes!("../assets/icons/pin.svg")),
     ("icons/user.svg", include_bytes!("../assets/icons/user.svg")),
 ];
 
@@ -177,6 +178,7 @@ mod tests {
             "icons/hibernate.svg",
             "icons/check.svg",
             "icons/close.svg",
+            "icons/pin.svg",
             "icons/user.svg",
         ];
         for p in WORKSPACE_ICONS.iter().chain(stubs.iter()) {
