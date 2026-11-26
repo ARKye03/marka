@@ -1,11 +1,12 @@
 mod brightness;
 mod source;
-#[allow(dead_code)]
 mod state;
 mod view;
 
 use gpui::{App, Global, Task, WindowHandle};
+use marka_hyprland::Hypr;
 use marka_sound::Player;
+use marka_ui::commands::{self, OsdOp, Request, Topic};
 
 pub use state::{BatteryEvent, Osd};
 use state::{HIDE_AFTER, OsdState};
@@ -36,6 +37,28 @@ pub fn init(cx: &mut App) {
     brightness::init(cx);
     source::backlight::spawn(cx);
     source::battery::spawn(cx);
+    source::hyprland::spawn(cx);
+    commands::register(cx, Topic::Osd, Box::new(handle));
+}
+
+fn handle(req: &Request, cx: &mut App) -> Result<(), String> {
+    let Request::Osd(OsdOp::CapsLock) = req else {
+        return Err("not an osd request".into());
+    };
+    if Hypr::from_env().is_err() {
+        return Err("hyprland unavailable".into());
+    }
+    capslock(cx);
+    Ok(())
+}
+
+pub fn capslock(cx: &mut App) {
+    let hypr = match Hypr::from_env() {
+        Ok(h) => h,
+        Err(e) => return log::warn!("osd: caps lock: {e}"),
+    };
+    cx.spawn(async move |cx| source::hyprland::show_caps_lock(&hypr, cx).await)
+        .detach();
 }
 
 pub fn show(osd: Osd, cx: &mut App) {
