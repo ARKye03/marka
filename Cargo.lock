@@ -3992,6 +3992,23 @@ dependencies = [
 ]
 
 [[package]]
+name = "marka-osd"
+version = "0.1.0"
+dependencies = [
+ "gpui",
+ "log",
+ "marka-hyprland",
+ "marka-ipc",
+ "marka-notifd",
+ "marka-settings",
+ "marka-sound",
+ "marka-system",
+ "marka-ui",
+ "smol",
+ "tempfile",
+]
+
+[[package]]
 name = "marka-powermenu"
 version = "0.1.0"
 dependencies = [
