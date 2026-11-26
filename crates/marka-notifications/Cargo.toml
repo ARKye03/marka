@@ -1,0 +1,21 @@
+[package]
+name = "marka-notifications"
+version = "0.1.0"
+edition.workspace = true
+
+[dependencies]
+gpui.workspace = true
+smol.workspace = true
+log.workspace = true
+chrono.workspace = true
+image = { version = "0.25", default-features = false }
+marka-ui = { path = "../marka-ui" }
+marka-apps = { path = "../marka-apps" }
+marka-notifd = { path = "../marka-notifd" }
+marka-settings = { path = "../marka-settings" }
+marka-quickmenu = { path = "../marka-quickmenu" }
+marka-sound = { path = "../marka-sound" }
+
+[dev-dependencies]
+gpui = { workspace = true, features = ["test-support"] }
+tempfile.workspace = true

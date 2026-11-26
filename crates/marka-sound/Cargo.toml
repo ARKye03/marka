@@ -1,0 +1,13 @@
+[package]
+name = "marka-sound"
+version = "0.1.0"
+edition.workspace = true
+
+[dependencies]
+cpal = "0.15"
+lewton = "0.10"
+log.workspace = true
+marka-notifd = { path = "../marka-notifd" }
+
+[dev-dependencies]
+tempfile.workspace = true
