@@ -124,6 +124,8 @@ impl Server {
 struct Notifications {
     ids: Arc<Mutex<Ids>>,
     tx: Sender<Event>,
+    /// zbus runs calls as concurrent tasks; an icon load must not let a later `-r` update overtake.
+    order: smol::lock::Mutex<()>,
 }
 
 #[zbus::interface(name = "org.freedesktop.Notifications")]
@@ -140,6 +142,7 @@ impl Notifications {
         hints: hints::RawHints,
         expire_timeout: i32,
     ) -> u32 {
+        let _order = self.order.lock().await;
         let h = hints::parse(&hints);
         let (app_icon, image) = load_icons(self::app_icon(&app_icon), h.image).await;
         let (id, replaced) = lock(&self.ids).resolve(replaces_id);
@@ -205,6 +208,7 @@ fn parts(
     let iface = Notifications {
         ids: ids.clone(),
         tx,
+        order: smol::lock::Mutex::new(()),
     };
     (iface, ids, rx)
 }
@@ -478,6 +482,37 @@ mod tests {
             };
             assert!(matches!(&n.image, Icon::Thumb(t) if (t.width, t.height) == (64, 42)));
             assert_eq!(n.urgency, crate::model::Urgency::Critical);
+        });
+    }
+
+    #[test]
+    fn events_keep_call_order_when_icons_load() {
+        smol::block_on(async {
+            let r = rig(1).await;
+            let id = simple(&r.proxy, 0, "a").await;
+            r.rx.recv().await.unwrap();
+            r.server.add_live([id]);
+            let dir = tempfile::tempdir().unwrap();
+            let png = dir.path().join("a.png");
+            image::RgbaImage::new(1000, 1000).save(&png).unwrap();
+            let png = png.to_str().unwrap();
+
+            let first = r
+                .proxy
+                .notify("app", id, png, "first", "", &[], HashMap::new(), -1);
+            let second = r
+                .proxy
+                .notify("app", id, "", "second", "", &[], HashMap::new(), -1);
+            let (a, b) = smol::future::zip(first, second).await;
+            assert_eq!((a.unwrap(), b.unwrap()), (id, id));
+            let mut order = vec![];
+            for _ in 0..2 {
+                let Event::Notified { n, .. } = r.rx.recv().await.unwrap() else {
+                    panic!("expected Notified");
+                };
+                order.push(n.summary);
+            }
+            assert_eq!(order, ["first", "second"]);
         });
     }
 
