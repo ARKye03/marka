@@ -3981,6 +3981,7 @@ dependencies = [
  "gpui",
  "log",
  "marka-net",
+ "marka-settings",
  "marka-ui",
 ]
 

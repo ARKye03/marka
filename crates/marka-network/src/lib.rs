@@ -1,3 +1,4 @@
+mod page;
 mod service;
 pub mod state;
 
@@ -7,6 +8,7 @@ use gpui::{App, AppContext as _, Entity, Global};
 use marka_net::Client;
 use marka_ui::tile::{Tile, tile as ui_tile};
 
+pub use crate::page::{NetworkPage, page_actions};
 use crate::service::{run, watch};
 use crate::state::{Action, NetState, tile_view};
 
@@ -23,6 +25,7 @@ pub fn init(cx: &mut App) {
         state: state.clone(),
         client: None,
     });
+    page::bind_keys(cx);
     marka_ui::input::bind_keys(cx);
     watch(state, cx);
 }
@@ -56,4 +59,12 @@ pub fn tile(cx: &mut App) -> Tile {
     )
     .disabled(view.disabled)
     .on_toggle(move |_, _, cx| run(Action::SetWifi(!active), cx))
+}
+
+#[cfg(test)]
+pub(crate) fn set_test_global(state: Entity<NetState>, cx: &mut App) {
+    cx.set_global(NetGlobal {
+        state,
+        client: None,
+    });
 }

@@ -11,3 +11,4 @@ marka-net = { path = "../marka-net" }
 
 [dev-dependencies]
 gpui = { workspace = true, features = ["test-support"] }
+marka-settings = { path = "../marka-settings" }
