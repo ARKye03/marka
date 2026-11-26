@@ -4083,6 +4083,20 @@ dependencies = [
 ]
 
 [[package]]
+name = "marka-volume"
+version = "0.1.0"
+dependencies = [
+ "gpui",
+ "log",
+ "marka-audio",
+ "marka-ipc",
+ "marka-settings",
+ "marka-system",
+ "marka-ui",
+ "smol",
+]
+
+[[package]]
 name = "matchers"
 version = "0.2.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
