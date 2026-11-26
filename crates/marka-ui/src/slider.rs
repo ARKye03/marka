@@ -11,7 +11,7 @@ use crate::theme::ActiveTheme;
 const TRACK_H: f32 = 6.;
 const THUMB: f32 = 16.;
 const SCROLL_STEP: f32 = 0.05;
-const PX_PER_NOTCH: f32 = 24.;
+pub const PX_PER_NOTCH: f32 = 24.;
 
 pub fn value_at(x: f32, width: f32) -> f32 {
     if width <= 0. {
@@ -32,7 +32,7 @@ pub fn snap(v: f32, min: f32, max: f32, step: f32) -> f32 {
 
 /// Adds a scroll `delta` (in notches) to `remainder`, returning whole steps and the new
 /// remainder. A direction change drops the old remainder.
-fn accumulate(remainder: f32, delta: f32) -> (i32, f32) {
+pub fn accumulate(remainder: f32, delta: f32) -> (i32, f32) {
     let base = if remainder * delta < 0. {
         0.
     } else {

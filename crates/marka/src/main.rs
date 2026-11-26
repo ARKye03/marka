@@ -59,6 +59,7 @@ fn run_shell() -> ExitCode {
             settings_store::init(cx, marka_settings::default_path());
             let settings = settings_store::settings(cx).clone();
             apply(cx, &find_in(&discover(), &settings.theme), settings.mode);
+            marka_volume::init(cx);
             open_bar(cx).expect("open bar");
             marka_runner::init(cx);
             marka_dock::init(cx);

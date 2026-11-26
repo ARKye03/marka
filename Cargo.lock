@@ -3846,6 +3846,7 @@ dependencies = [
  "marka-runner",
  "marka-settings",
  "marka-ui",
+ "marka-volume",
  "smol",
 ]
 
@@ -3886,6 +3887,7 @@ dependencies = [
  "marka-quickmenu",
  "marka-runner",
  "marka-ui",
+ "marka-volume",
  "smol",
 ]
 

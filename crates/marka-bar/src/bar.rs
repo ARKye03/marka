@@ -10,6 +10,7 @@ use marka_ui::{
     theme::{ActiveTheme, BAR_HEIGHT},
     widgets::{icon_button, pill, stub_button},
 };
+use marka_volume::VolumeButton;
 
 use crate::{clock::Clock, store::HyprStore, workspaces::Workspaces};
 
@@ -19,6 +20,7 @@ pub struct Bar {
     store: Entity<HyprStore>,
     workspaces: Entity<Workspaces>,
     clock: Entity<Clock>,
+    volume: Entity<VolumeButton>,
 }
 
 impl Bar {
@@ -27,10 +29,12 @@ impl Bar {
         cx.observe(&store, |_, _, cx| cx.notify()).detach();
         let workspaces = cx.new(|cx| Workspaces::new(store.clone(), cx));
         let clock = cx.new(Clock::new);
+        let volume = marka_volume::bar_button(cx);
         Self {
             store,
             workspaces,
             clock,
+            volume,
         }
     }
 }
@@ -93,7 +97,7 @@ impl Render for Bar {
                     .justify_end()
                     .gap(px(t.shape.gap))
                     .child(stub_button(&t, "tray", "icons/tray.svg"))
-                    .child(stub_button(&t, "volume", "icons/volume.svg"))
+                    .child(self.volume.clone())
                     .child(self.clock.clone())
                     .child(icon_button(&t, "power", "icons/power.svg", |_, _, cx| {
                         cx.defer(marka_quickmenu::toggle)

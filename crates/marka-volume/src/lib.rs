@@ -1,6 +1,7 @@
 // Views land in a later task and are the only callers of most of these.
 #![allow(dead_code)]
 
+mod bar;
 mod cli;
 mod format;
 mod store;
@@ -8,6 +9,7 @@ mod store;
 use gpui::App;
 use marka_ipc::Topic;
 
+pub use bar::{VolumeButton, bar_button};
 pub use marka_audio::{Change, Origin, Target};
 pub use store::AudioStore;
 
