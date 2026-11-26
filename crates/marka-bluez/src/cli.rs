@@ -189,6 +189,8 @@ pub async fn run(cmd: Command, bluez: &Arc<Bluez>, out: &mut impl Write) -> Resu
             break;
         }
     }
+    // Only scan keeps polling the stream: an unpolled one fills zbus's message queue during long calls.
+    let mut events = matches!(cmd, Command::Scan { .. }).then_some(events);
     let bt = model.bt();
     let write_err = |e: std::io::Error| e.to_string();
     match cmd {
@@ -214,7 +216,7 @@ pub async fn run(cmd: Command, bluez: &Arc<Bluez>, out: &mut impl Write) -> Resu
             let deadline = smol::Timer::after(Duration::from_secs(secs));
             smol::future::or(
                 async {
-                    while let Some(e) = events.next().await {
+                    while let Some(e) = events.as_mut().expect("kept for scan").next().await {
                         model.apply(e);
                     }
                 },

@@ -96,6 +96,13 @@ impl BluetoothPage {
         window.focus(&self.focus, cx);
     }
 
+    /// Back: a prompt must not outlive the page, or its focused input is lost with it.
+    fn leave(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if crate::state(cx).read(cx).prompt.is_some() {
+            self.cancel(window, cx);
+        }
+    }
+
     fn submit(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let reply = crate::state(cx)
             .read(cx)
@@ -180,7 +187,10 @@ impl BluetoothPage {
                 t,
                 "bt-back",
                 "icons/chevron-left.svg",
-                move |_, window, cx| back(window, cx),
+                cx.listener(move |this, _, window, cx| {
+                    this.leave(window, cx);
+                    back(window, cx);
+                }),
             ))
             .child(div().flex_1().text_sm().child("Bluetooth"))
             .child(
@@ -734,6 +744,18 @@ mod tests {
         open_prompt(&state, PromptKind::EnterPasskey, cx);
         let input = type_text(&host, "12a3 45678", cx);
         input.read_with(cx, |i, _| assert_eq!(i.content(), "123456"));
+    }
+
+    #[gpui::test]
+    fn back_cancels_prompt_and_returns_focus(cx: &mut TestAppContext) {
+        let (state, host, cx) = setup(cx);
+        let rx = open_prompt(&state, PromptKind::EnterPin, cx);
+        let (parent, page) = host.read_with(cx, |h, _| (h.parent.clone(), h.page.clone()));
+        cx.update(|window, _| assert!(!parent.is_focused(window)));
+        page.update_in(cx, |p, window, cx| p.leave(window, cx));
+        assert_eq!(rx.try_recv().unwrap(), PromptReply::Cancel);
+        state.read_with(cx, |s, _| assert!(s.prompt.is_none()));
+        cx.update(|window, _| assert!(parent.is_focused(window)));
     }
 
     #[gpui::test]
