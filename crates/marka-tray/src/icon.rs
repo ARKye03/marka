@@ -62,6 +62,9 @@ pub(crate) fn lookup_name(name: &str, theme_path: Option<&Path>) -> Option<PathB
     if name.starts_with('/') {
         return Path::new(name).exists().then(|| PathBuf::from(name));
     }
+    if name.contains('/') || name.contains("..") {
+        return None;
+    }
     theme_path
         .and_then(|dir| in_theme_dir(name, dir))
         .or_else(|| icons::resolve(name))
@@ -135,6 +138,18 @@ mod tests {
         assert_eq!(lookup_name("foo", theme), Some(dir.path().join("foo.png")));
         assert_eq!(lookup_name("bar", theme), Some(apps.join("bar.svg")));
         assert_eq!(lookup_name("/abs/missing.png", None), None);
+    }
+
+    #[test]
+    fn traversal_names_rejected() {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::create_dir(dir.path().join("sub")).unwrap();
+        std::fs::write(dir.path().join("secret.png"), b"").unwrap();
+        std::fs::write(dir.path().join("sub/x.png"), b"").unwrap();
+        let theme = Some(dir.path().join("sub"));
+        assert_eq!(lookup_name("../secret", theme.as_deref()), None);
+        assert_eq!(lookup_name("sub/x", Some(dir.path())), None);
+        assert!(lookup_name("x", theme.as_deref()).is_some());
     }
 
     #[test]

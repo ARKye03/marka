@@ -27,3 +27,4 @@ marka-osd = { path = "../marka-osd" }
 marka-volume = { path = "../marka-volume" }
 marka-network = { path = "../marka-network" }
 marka-bluetooth = { path = "../marka-bluetooth" }
+marka-tray = { path = "../marka-tray" }

@@ -9,7 +9,7 @@ use gpui::{
 use marka_network::Indicator;
 use marka_ui::{
     theme::{ActiveTheme, BAR_HEIGHT},
-    widgets::{icon_button, pill, stub_button},
+    widgets::{icon_button, pill},
 };
 use marka_volume::VolumeButton;
 
@@ -107,7 +107,7 @@ impl Render for Bar {
                             .on_click(|_, _, cx| cx.defer(marka_quickmenu::toggle))
                             .child(self.network.clone()),
                     )
-                    .child(stub_button(&t, "tray", "icons/tray.svg"))
+                    .child(marka_tray::button(cx))
                     .child(self.volume.clone())
                     .child(self.clock.clone())
                     .child(icon_button(&t, "power", "icons/power.svg", |_, _, cx| {
