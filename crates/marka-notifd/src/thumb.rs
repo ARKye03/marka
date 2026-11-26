@@ -63,6 +63,10 @@ const SVG_MAX: u64 = 1024 * 1024;
 /// Thumbnails an image file named by a client. Only regular files within `FILE_MAX` are read;
 /// opened non-blocking so a FIFO can't stall the caller.
 pub fn from_file(path: &Path) -> Option<Thumb> {
+    // Opening some device nodes has side effects; skip them before `open`, recheck after.
+    if !std::fs::metadata(path).ok()?.is_file() {
+        return None;
+    }
     let file = std::fs::OpenOptions::new()
         .read(true)
         .custom_flags(libc::O_NONBLOCK)
@@ -106,7 +110,8 @@ fn from_svg(bytes: &[u8]) -> Option<Thumb> {
         },
         ..Default::default()
     };
-    let tree = usvg::Tree::from_data(bytes, &opt).ok()?;
+    // Not `from_data`: it inflates .svgz with no output limit.
+    let tree = usvg::Tree::from_str(std::str::from_utf8(bytes).ok()?, &opt).ok()?;
     let size = tree.size();
     let (sw, sh) = (size.width(), size.height());
     let longest = sw.max(sh);
@@ -334,6 +339,26 @@ mod tests {
             .open(&fifo);
         writer.join().unwrap();
         assert!(!opened, "the svg's linked file was opened");
+    }
+
+    #[test]
+    fn compressed_svg_is_rejected() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("a.svg");
+        std::fs::write(
+            &path,
+            r#"<svg xmlns="http://www.w3.org/2000/svg" width="4" height="4"/>"#,
+        )
+        .unwrap();
+        let ok = std::process::Command::new("gzip")
+            .arg("-n")
+            .arg(&path)
+            .status()
+            .unwrap()
+            .success();
+        assert!(ok);
+        // usvg would inflate .svgz with no output limit: a deflate bomb.
+        assert_eq!(from_file(&dir.path().join("a.svg.gz")), None);
     }
 
     #[test]
