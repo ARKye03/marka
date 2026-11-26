@@ -3293,6 +3293,7 @@ dependencies = [
  "gpui",
  "log",
  "marka-hyprland",
+ "marka-notifications",
  "marka-quickmenu",
  "marka-runner",
  "marka-ui",

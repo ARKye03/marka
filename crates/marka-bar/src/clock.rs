@@ -48,6 +48,9 @@ impl Render for Clock {
     fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let t = cx.theme();
         pill(t)
+            .id("clock")
+            .cursor_pointer()
+            .on_click(|_, _, cx| cx.defer(marka_notifications::toggle))
             .px_2()
             .font_features(FontFeatures(Arc::new(vec![("tnum".into(), 1)])))
             .text_color(t.palette.foreground)
