@@ -25,7 +25,8 @@ const CAPABILITIES: [&str; 7] = [
     "sound",
 ];
 
-// Bounded: a flooding client is throttled by backpressure on `send` instead of growing memory.
+// zbus runs each call as its own task, so a full queue parks those tasks rather than
+// throttling the client; the bound only caps events buffered ahead of the UI.
 const EVENT_QUEUE: usize = 64;
 
 // Nearly every event is `Notified`; boxing would only add an allocation.

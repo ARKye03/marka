@@ -41,9 +41,10 @@ fn sibling(path: &Path, suffix: &str) -> PathBuf {
 
 /// On-disk form of `Icon`: pixel data lives in a PNG, so a thumb is only a marker.
 /// `Path` is only read from older files, and goes through the same safe loader as live paths.
-#[derive(Serialize, Deserialize)]
+#[derive(Serialize, Deserialize, Default)]
 #[serde(rename_all = "lowercase")]
 enum IconRepr {
+    #[default]
     None,
     Themed(String),
     Path(PathBuf),
@@ -71,7 +72,9 @@ impl IconRepr {
     }
 }
 
-#[derive(Serialize, Deserialize)]
+/// Every field defaults, so a field added later doesn't send older files to `.bak`.
+#[derive(Serialize, Deserialize, Default)]
+#[serde(default)]
 struct Entry {
     id: u32,
     app_name: String,
@@ -395,6 +398,18 @@ mod tests {
         let a = back.get(1).unwrap();
         assert_eq!(a.app_icon, Icon::None);
         assert!(matches!(&a.image, Icon::Thumb(t) if (t.width, t.height) == (64, 64)));
+    }
+
+    #[test]
+    fn entries_missing_fields_still_load() {
+        let dir = tempfile::tempdir().unwrap();
+        write_json(
+            dir.path(),
+            &serde_json::json!({ "next_id": 2, "items": [{ "id": 1, "summary": "old" }] }),
+        );
+        let back = load(dir.path());
+        assert_eq!(back.get(1).unwrap().summary, "old");
+        assert!(!dir.path().join("notifications.json.bak").exists());
     }
 
     #[test]
