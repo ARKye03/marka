@@ -168,6 +168,7 @@ impl Notifications {
     }
 
     async fn close_notification(&self, id: u32) {
+        let _order = self.order.lock().await;
         let live = lock(&self.ids).live.contains(&id);
         if live {
             let _ = self.tx.send(Event::Closed(id)).await;
@@ -482,6 +483,35 @@ mod tests {
             };
             assert!(matches!(&n.image, Icon::Thumb(t) if (t.width, t.height) == (64, 42)));
             assert_eq!(n.urgency, crate::model::Urgency::Critical);
+        });
+    }
+
+    #[test]
+    fn relative_app_icon_is_not_themed() {
+        assert_eq!(app_icon("../../../../tmp/x"), ImageRef::Icon(Icon::None));
+    }
+
+    #[test]
+    fn close_waits_for_a_loading_notify() {
+        smol::block_on(async {
+            let r = rig(1).await;
+            let id = simple(&r.proxy, 0, "a").await;
+            r.rx.recv().await.unwrap();
+            r.server.add_live([id]);
+            let dir = tempfile::tempdir().unwrap();
+            let png = dir.path().join("a.png");
+            image::RgbaImage::new(1000, 1000).save(&png).unwrap();
+            let png = png.to_str().unwrap();
+
+            let notify = r
+                .proxy
+                .notify("app", id, png, "first", "", &[], HashMap::new(), -1);
+            let close = r.proxy.close_notification(id);
+            let (a, b) = smol::future::zip(notify, close).await;
+            assert_eq!(a.unwrap(), id);
+            b.unwrap();
+            assert!(matches!(r.rx.recv().await.unwrap(), Event::Notified { .. }));
+            assert!(matches!(r.rx.recv().await.unwrap(), Event::Closed(x) if x == id));
         });
     }
 
