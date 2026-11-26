@@ -9,6 +9,7 @@ use std::ffi::OsString;
 use std::fs::OpenOptions;
 use std::io::{self, Write};
 use std::path::{Path, PathBuf};
+use std::sync::Mutex;
 
 pub fn state_dir() -> PathBuf {
     let base = std::env::var_os("XDG_STATE_HOME")
@@ -264,6 +265,9 @@ fn remove_orphans(tdir: &Path, keep: &HashSet<String>) {
 /// JSON is written atomically (tmp + rename) before orphan PNGs are removed.
 /// Thumbnail failures are logged, not fatal.
 pub fn save(dir: &Path, h: &History) -> io::Result<()> {
+    // A debounced save can still be running when the next one starts; both use the same tmp paths.
+    static SAVING: Mutex<()> = Mutex::new(());
+    let _guard = SAVING.lock().unwrap_or_else(|e| e.into_inner());
     std::fs::create_dir_all(dir)?;
     let tdir = thumb_dir(dir);
     let has_thumbs = h.items().iter().any(|n| is_thumb(&n.image));
@@ -398,6 +402,24 @@ mod tests {
         let a = back.get(1).unwrap();
         assert_eq!(a.app_icon, Icon::None);
         assert!(matches!(&a.image, Icon::Thumb(t) if (t.width, t.height) == (64, 64)));
+    }
+
+    #[test]
+    fn concurrent_saves_do_not_collide() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut h = History::new(1);
+        h.upsert(with_thumb(1, 1));
+        let h = std::sync::Arc::new(h);
+        let workers: Vec<_> = (0..4)
+            .map(|_| {
+                let (dir, h) = (dir.path().to_path_buf(), h.clone());
+                std::thread::spawn(move || (0..100).map(|_| save(&dir, &h)).find(|r| r.is_err()))
+            })
+            .collect();
+        for w in workers {
+            assert!(w.join().unwrap().is_none(), "a save failed");
+        }
+        assert_eq!(ids(&load(dir.path())), [1]);
     }
 
     #[test]

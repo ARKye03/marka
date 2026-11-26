@@ -47,10 +47,10 @@ struct Ids {
 }
 
 impl Ids {
-    fn new(next: u32) -> Self {
+    fn new(next: u32, live: impl IntoIterator<Item = u32>) -> Self {
         Self {
             next: next.max(1),
-            live: HashSet::new(),
+            live: live.into_iter().collect(),
         }
     }
 
@@ -69,7 +69,7 @@ impl Ids {
             return (replaces_id, true);
         }
         let id = self.alloc();
-        // Live until the UI's next `set_live`, so a quick `replaces_id` follow-up still matches.
+        // Live until the UI retires it, so a quick `replaces_id` follow-up still matches.
         self.live.insert(id);
         (id, false)
     }
@@ -86,8 +86,9 @@ pub struct Server {
 }
 
 impl Server {
+    /// Only signals; the caller drops `id` from the live set itself (`remove_live`), synchronously,
+    /// so this can't race a replace that made it live again.
     pub async fn closed(&self, id: u32, reason: CloseReason) {
-        lock(&self.ids).live.remove(&id);
         self.emit("NotificationClosed", &(id, reason as u32)).await;
     }
 
@@ -95,11 +96,6 @@ impl Server {
         self.emit("ActionInvoked", &(id, key)).await;
     }
 
-    pub fn set_live(&self, ids: impl IntoIterator<Item = u32>) {
-        lock(&self.ids).live = ids.into_iter().collect();
-    }
-
-    /// Unlike `set_live`, keeps ids allocated by `Notify` that the UI hasn't seen yet.
     pub fn add_live(&self, ids: impl IntoIterator<Item = u32>) {
         lock(&self.ids).live.extend(ids);
     }
@@ -200,8 +196,11 @@ async fn load_icons(app_icon: ImageRef, image: ImageRef) -> (Icon, Icon) {
     }
 }
 
-fn parts(next_id: u32) -> (Notifications, Arc<Mutex<Ids>>, Receiver<Event>) {
-    let ids = Arc::new(Mutex::new(Ids::new(next_id)));
+fn parts(
+    next_id: u32,
+    live: impl IntoIterator<Item = u32>,
+) -> (Notifications, Arc<Mutex<Ids>>, Receiver<Event>) {
+    let ids = Arc::new(Mutex::new(Ids::new(next_id, live)));
     let (tx, rx) = smol::channel::bounded(EVENT_QUEUE);
     let iface = Notifications {
         ids: ids.clone(),
@@ -214,8 +213,12 @@ fn parts(next_id: u32) -> (Notifications, Arc<Mutex<Ids>>, Receiver<Event>) {
 ///
 /// `conn` should already have a running object server (e.g. built with `serve_at`):
 /// zbus starts it lazily without waiting, and calls arriving before that are dropped.
-pub async fn serve(conn: &Connection, next_id: u32) -> zbus::Result<(Server, Receiver<Event>)> {
-    let (iface, ids, rx) = parts(next_id);
+pub async fn serve(
+    conn: &Connection,
+    next_id: u32,
+    live: impl IntoIterator<Item = u32>,
+) -> zbus::Result<(Server, Receiver<Event>)> {
+    let (iface, ids, rx) = parts(next_id, live);
     conn.object_server().at(PATH, iface).await?;
     let server = Server {
         conn: conn.clone(),
@@ -224,9 +227,13 @@ pub async fn serve(conn: &Connection, next_id: u32) -> zbus::Result<(Server, Rec
     Ok((server, rx))
 }
 
+/// `live`: ids already held (loaded history), replaceable from the first call.
 /// Fails with `NameTaken` when another notification daemon owns the name.
-pub async fn start(next_id: u32) -> zbus::Result<(Server, Receiver<Event>)> {
-    let (iface, ids, rx) = parts(next_id);
+pub async fn start(
+    next_id: u32,
+    live: impl IntoIterator<Item = u32>,
+) -> zbus::Result<(Server, Receiver<Event>)> {
+    let (iface, ids, rx) = parts(next_id, live);
     let conn = zbus::connection::Builder::session()?
         .serve_at(PATH, iface)?
         .build()
@@ -288,6 +295,10 @@ mod tests {
     }
 
     async fn rig(next_id: u32) -> Rig {
+        rig_live(next_id, []).await
+    }
+
+    async fn rig_live(next_id: u32, live: impl IntoIterator<Item = u32>) -> Rig {
         let guid = zbus::Guid::generate();
         let (a, b) = UnixStream::pair().unwrap();
         let (srv, cli) = smol::future::try_zip(
@@ -305,7 +316,7 @@ mod tests {
         )
         .await
         .unwrap();
-        let (server, rx) = serve(&srv, next_id).await.unwrap();
+        let (server, rx) = serve(&srv, next_id, live).await.unwrap();
         let proxy = NotificationsProxy::new(&cli).await.unwrap();
         Rig { server, rx, proxy }
     }
@@ -505,7 +516,7 @@ mod tests {
             let r = rig(1).await;
             let id = simple(&r.proxy, 0, "a").await;
             r.rx.recv().await.unwrap();
-            r.server.set_live([id]);
+            r.server.add_live([id]);
 
             assert_eq!(simple(&r.proxy, id, "b").await, id);
             assert!(matches!(
@@ -529,7 +540,7 @@ mod tests {
             let r = rig(1).await;
             let id = simple(&r.proxy, 0, "a").await;
             r.rx.recv().await.unwrap();
-            r.server.set_live([id]);
+            r.server.add_live([id]);
 
             r.proxy.close_notification(id).await.unwrap();
             assert!(matches!(r.rx.recv().await.unwrap(), Event::Closed(x) if x == id));
@@ -546,7 +557,7 @@ mod tests {
             let r = rig(1).await;
             let id = simple(&r.proxy, 0, "a").await;
             r.rx.recv().await.unwrap();
-            r.server.set_live([id]);
+            r.server.add_live([id]);
             let mut sigs = r.proxy.receive_notification_closed().await.unwrap();
 
             r.server.closed(id, CloseReason::Dismissed).await;
@@ -554,8 +565,20 @@ mod tests {
             let args = sig.args().unwrap();
             assert_eq!((args.id, args.reason), (id, 2));
 
-            // closed() drops the id from the live set, so it can't be replaced anymore.
-            assert_ne!(simple(&r.proxy, id, "b").await, id);
+            // Only signals: the UI updates the live set itself, synchronously.
+            assert_eq!(simple(&r.proxy, id, "b").await, id);
+        });
+    }
+
+    #[test]
+    fn initial_ids_are_live_from_the_start() {
+        smol::block_on(async {
+            let r = rig_live(10, [3]).await;
+            assert_eq!(simple(&r.proxy, 3, "a").await, 3);
+            assert!(matches!(
+                r.rx.recv().await.unwrap(),
+                Event::Notified { replaced: true, n } if n.id == 3
+            ));
         });
     }
 
@@ -583,10 +606,10 @@ mod tests {
 
     #[test]
     fn ids_skip_zero_and_live_on_wrap() {
-        let mut ids = Ids::new(u32::MAX);
+        let mut ids = Ids::new(u32::MAX, []);
         ids.live.insert(1);
         assert_eq!(ids.alloc(), u32::MAX);
         assert_eq!(ids.alloc(), 2);
-        assert_eq!(Ids::new(0).alloc(), 1);
+        assert_eq!(Ids::new(0, []).alloc(), 1);
     }
 }

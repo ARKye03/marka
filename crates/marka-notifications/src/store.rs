@@ -374,11 +374,10 @@ pub fn init(cx: &mut App) {
             s.history = history;
             cx.notify();
         });
-        let (server, rx) = match cx.background_spawn(server::start(next_id)).await {
+        let (server, rx) = match cx.background_spawn(server::start(next_id, ids)).await {
             Ok(v) => v,
             Err(e) => return log::warn!("notifications: {e}"),
         };
-        server.add_live(ids);
         store.update(cx, |s, _| s.server = Some(server));
         while let Ok(ev) = rx.recv().await {
             store.update(cx, |s, cx| s.on_event(ev, cx));
