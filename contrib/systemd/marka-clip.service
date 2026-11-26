@@ -2,6 +2,7 @@
 Description=Marka clipboard daemon
 PartOf=graphical-session.target
 After=graphical-session.target
+StartLimitIntervalSec=0
 
 [Service]
 ExecStart=%h/.cargo/bin/marka-clip daemon
