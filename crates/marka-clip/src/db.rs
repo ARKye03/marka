@@ -63,6 +63,8 @@ const SCHEMA: &[&str] = &[
     "CREATE INDEX IF NOT EXISTS entries_fts ON entries USING fts (search_text)",
 ];
 
+const SIDECARS: [&str; 4] = ["", "-wal", "-shm", "-log"];
+
 pub struct Db {
     _db: Database,
     conn: Connection,
@@ -80,10 +82,23 @@ impl Db {
         let lock = Self::lock(path)?;
         let mut db = match Self::open_file(path).await {
             Ok(db) => db,
-            Err(Error::Turso(e)) => {
-                log::warn!("clip db {} unusable ({e}), moving aside", path.display());
-                Self::move_aside(path)?;
-                Self::open_file(path).await?
+            Err(Error::Turso(e)) if is_unusable_db(&e) => {
+                let bak = Self::move_aside(path)?;
+                log::warn!(
+                    "clip db {} unusable ({e}), moved to {}",
+                    path.display(),
+                    bak.display()
+                );
+                match Self::open_file(path).await {
+                    Ok(db) => db,
+                    Err(e) => {
+                        // A leftover would become another backup on every restart.
+                        for suffix in SIDECARS {
+                            let _ = fs::remove_file(sibling(path, suffix));
+                        }
+                        return Err(e);
+                    }
+                }
             }
             Err(e) => return Err(e),
         };
@@ -154,19 +169,35 @@ impl Db {
         })
     }
 
-    fn move_aside(path: &Path) -> Result<()> {
-        fs::rename(path, sibling(path, ".bak"))?;
-        for suffix in ["-wal", "-shm", "-log"] {
-            match fs::rename(
-                sibling(path, suffix),
-                sibling(path, &format!(".bak{suffix}")),
-            ) {
-                Err(e) if e.kind() != std::io::ErrorKind::NotFound => return Err(e.into()),
+    /// Renames the db and its sidecars to the first free `.bak`, `.bak.1`, ... name.
+    fn move_aside(path: &Path) -> Result<PathBuf> {
+        let bak = (0..)
+            .map(|n| match n {
+                0 => sibling(path, ".bak"),
+                n => sibling(path, &format!(".bak.{n}")),
+            })
+            .find(|bak| {
+                SIDECARS
+                    .iter()
+                    .all(|s| fs::symlink_metadata(sibling(bak, s)).is_err())
+            })
+            .expect("unbounded range");
+        for suffix in SIDECARS {
+            match fs::rename(sibling(path, suffix), sibling(&bak, suffix)) {
+                Err(e) if suffix.is_empty() || e.kind() != std::io::ErrorKind::NotFound => {
+                    return Err(e.into());
+                }
                 _ => {}
             }
         }
-        Ok(())
+        Ok(bak)
     }
+}
+
+/// Only errors that say the file itself is not a database; I/O, full disk, busy and the
+/// catch-all `Error` keep the file where it is.
+fn is_unusable_db(e: &turso::Error) -> bool {
+    matches!(e, turso::Error::NotAdb(_) | turso::Error::Corrupt(_))
 }
 
 fn sibling(path: &Path, suffix: &str) -> PathBuf {
@@ -303,7 +334,10 @@ mod tests {
             let wal = dir.path().join("clip.db-wal");
             let _ = std::fs::remove_file(&wal);
             std::fs::create_dir(&wal).unwrap();
-            assert!(matches!(Db::open(&path).await, Err(Error::Io(_))));
+            match Db::open(&path).await {
+                Err(Error::Io(e)) => assert_ne!(e.kind(), std::io::ErrorKind::WouldBlock),
+                other => panic!("expected an io error, got {:?}", other.map(|_| ())),
+            }
             assert!(!dir.path().join("clip.db.bak").exists());
             assert_eq!(std::fs::read(&path).unwrap(), before);
         });
@@ -339,6 +373,47 @@ mod tests {
                 std::fs::read(dir.path().join("clip.db.bak")).unwrap(),
                 garbage
             );
+        });
+    }
+
+    #[test]
+    fn non_corruption_turso_error_does_not_move_db_aside() {
+        use std::io::ErrorKind;
+        let healthy = [
+            turso::Error::IoError(ErrorKind::StorageFull, "write"),
+            turso::Error::IoError(ErrorKind::Other, "read"),
+            turso::Error::DatabaseFull("full".into()),
+            turso::Error::Busy("locked".into()),
+            turso::Error::Readonly("ro".into()),
+            turso::Error::Misuse("misuse".into()),
+            turso::Error::Error("I/O error: No space left on device".into()),
+        ];
+        for e in &healthy {
+            assert!(!is_unusable_db(e), "{e:?}");
+        }
+        assert!(is_unusable_db(&turso::Error::NotAdb("x".into())));
+        assert!(is_unusable_db(&turso::Error::Corrupt("x".into())));
+    }
+
+    #[test]
+    fn second_corruption_keeps_first_backup() {
+        let _gate = crate::testbus::fork_gate();
+        smol::block_on(async {
+            let dir = tempfile::tempdir().unwrap();
+            let path = dir.path().join("clip.db");
+            let first = b"first garbage, not a database".repeat(100);
+            let second = b"second garbage, not a database".repeat(100);
+            std::fs::write(&path, &first).unwrap();
+            std::fs::write(dir.path().join("clip.db-wal"), b"first wal").unwrap();
+            drop(Db::open(&path).await.unwrap());
+            std::fs::write(&path, &second).unwrap();
+            std::fs::write(dir.path().join("clip.db-wal"), b"second wal").unwrap();
+            drop(Db::open(&path).await.unwrap());
+            let read = |name: &str| std::fs::read(dir.path().join(name)).unwrap();
+            assert_eq!(read("clip.db.bak"), first);
+            assert_eq!(read("clip.db.bak-wal"), b"first wal");
+            assert_eq!(read("clip.db.bak.1"), second);
+            assert_eq!(read("clip.db.bak.1-wal"), b"second wal");
         });
     }
 }
