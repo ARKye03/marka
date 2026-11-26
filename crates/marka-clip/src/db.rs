@@ -230,6 +230,7 @@ mod tests {
 
     #[test]
     fn reopen_persists() {
+        let _gate = crate::testbus::fork_gate();
         smol::block_on(async {
             let dir = tempfile::tempdir().unwrap();
             let path = dir.path().join("clip").join("clip.db");
@@ -268,6 +269,7 @@ mod tests {
 
     #[test]
     fn second_open_is_refused_and_db_untouched() {
+        let _gate = crate::testbus::fork_gate();
         smol::block_on(async {
             let dir = tempfile::tempdir().unwrap();
             let path = dir.path().join("clip.db");

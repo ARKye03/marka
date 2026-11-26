@@ -2,6 +2,7 @@
 
 use std::io::{BufRead, BufReader};
 use std::process::{Child, Command, Stdio};
+use std::sync::{Mutex, MutexGuard};
 
 use smol::channel::{Sender, unbounded};
 use tempfile::TempDir;
@@ -12,6 +13,15 @@ use crate::core::{Request, run};
 use crate::dbus::{self, ClipboardProxy};
 use crate::wayland::Event;
 use crate::{Db, Limits, TursoStore};
+
+static FORK_GATE: Mutex<()> = Mutex::new(());
+
+/// A forked child holds copies of open fds until it execs, and a flock outlives the parent's
+/// close while any copy is open. Tests that reopen a database take this gate; `TestBus::start`
+/// holds it while spawning.
+pub(crate) fn fork_gate() -> MutexGuard<'static, ()> {
+    FORK_GATE.lock().unwrap_or_else(|p| p.into_inner())
+}
 
 pub(crate) struct TestBus {
     address: String,
@@ -36,6 +46,7 @@ impl TestBus {
             ),
         )
         .expect("write bus config");
+        let gate = fork_gate();
         let mut child = match Command::new("dbus-daemon")
             .arg("--nofork")
             .arg("--print-address=1")
@@ -52,6 +63,7 @@ impl TestBus {
                 return None;
             }
         };
+        drop(gate);
         let mut address = String::new();
         let read =
             BufReader::new(child.stdout.take().expect("piped stdout")).read_line(&mut address);

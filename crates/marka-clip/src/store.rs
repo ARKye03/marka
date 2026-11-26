@@ -701,6 +701,7 @@ mod tests {
 
     #[test]
     fn recording_default_true_and_persists() {
+        let _gate = crate::testbus::fork_gate();
         smol::block_on(async {
             let dir = tempfile::tempdir().unwrap();
             let path = dir.path().join("clip.db");
