@@ -13,7 +13,8 @@ use zbus::proxy::CacheProperties;
 use crate::item::{StatusNotifierItemProxy, changes, fetch, next_burst};
 use crate::watcher::resolve;
 use crate::{
-    ItemId, Orientation, TrayEvent, WATCHER_NAME, WatcherProxy, claim, parse_entry, serve_watcher,
+    Item, ItemId, MenuClient, Orientation, TrayEvent, WATCHER_NAME, WatcherProxy, claim,
+    parse_entry, serve_watcher,
 };
 
 pub async fn connect() -> zbus::Result<Connection> {
@@ -42,6 +43,15 @@ impl Host {
             f(proxy).await
         })
         .await
+    }
+
+    pub fn menu(&self, item: &Item) -> Option<MenuClient> {
+        Some(MenuClient {
+            conn: self.conn.clone(),
+            bus: item.id.bus.clone(),
+            path: item.menu.clone()?,
+            limit: self.limit,
+        })
     }
 
     pub async fn activate(&self, id: &ItemId, x: i32, y: i32) -> Result<(), String> {
