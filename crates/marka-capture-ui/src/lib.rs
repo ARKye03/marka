@@ -1,6 +1,9 @@
+mod actions;
 mod chip;
 pub mod phase;
 pub mod services;
+pub mod shot;
+pub mod thumbnail;
 
 pub use chip::{Chip, chip};
 pub use services::{Capture, state};
@@ -31,9 +34,12 @@ pub fn init(cx: &mut App) {
             }
         };
         capture.update(cx, |c, _| {
-            c.desktop = desktop;
+            c.desktop = desktop.clone();
             c.clipboard = clipboard;
         });
+        if let Some(desktop) = desktop {
+            cx.update(|cx| actions::listen(cx, desktop));
+        }
     })
     .detach();
 }

@@ -7,6 +7,7 @@ use marka_capture::options::Options;
 use marka_capture::record::Recording;
 use marka_system::Clipboard;
 
+use crate::actions::Pending;
 use crate::phase::Phase;
 
 pub struct Capture {
@@ -19,6 +20,7 @@ pub struct Capture {
     pub recorder_bin: Option<PathBuf>,
     pub desktop: Option<Arc<Desktop>>,
     pub clipboard: Option<Arc<Clipboard>>,
+    pub pending: Pending,
 }
 
 impl Capture {
@@ -33,6 +35,7 @@ impl Capture {
             recorder_bin,
             desktop: None,
             clipboard: None,
+            pending: Pending::default(),
         }
     }
 }
