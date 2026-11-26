@@ -4012,6 +4012,7 @@ dependencies = [
  "marka-settings",
  "marka-system",
  "marka-ui",
+ "marka-volume",
  "smol",
 ]
 
@@ -4090,6 +4091,7 @@ version = "0.1.0"
 dependencies = [
  "gpui",
  "log",
+ "marka-apps",
  "marka-audio",
  "marka-ipc",
  "marka-settings",

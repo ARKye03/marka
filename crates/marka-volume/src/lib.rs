@@ -1,25 +1,27 @@
-// Views land in a later task and are the only callers of most of these.
-#![allow(dead_code)]
-
 mod bar;
 mod cli;
 mod format;
+mod page;
 mod store;
+mod tile;
 
 use gpui::App;
 use marka_ipc::Topic;
 
 pub use bar::{VolumeButton, bar_button};
 pub use marka_audio::{Change, Origin, Target};
+pub use page::page;
 pub use store::AudioStore;
+pub use tile::tile;
 
 use marka_audio::Audio;
 
 fn apply_boost(cx: &mut App) {
     let max = format::max_for(marka_ui::settings_store::settings(cx).audio_boost);
-    store::store(cx).update(cx, |s, _| {
+    store::store(cx).update(cx, |s, cx| {
         s.max = max;
         s.audio.set_max(max);
+        cx.notify();
     });
 }
 

@@ -12,6 +12,7 @@ marka-ui = { path = "../marka-ui" }
 marka-settings = { path = "../marka-settings" }
 marka-system = { path = "../marka-system" }
 marka-ipc = { path = "../marka-ipc" }
+marka-apps = { path = "../marka-apps" }
 
 [dev-dependencies]
 gpui = { workspace = true, features = ["test-support"] }

@@ -223,6 +223,10 @@ impl Render for QuickMenu {
             Page::Main => sections::main_page(self, cx),
             Page::NightLight => night::page(self, cx),
             Page::Theme => theme_page::page(self, cx),
+            Page::Audio => vec![
+                sections::page_header(Page::Audio, cx).into_any_element(),
+                marka_volume::page(cx).into_any_element(),
+            ],
             page => sections::sub_page(page, cx),
         };
         let t = cx.theme();

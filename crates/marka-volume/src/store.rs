@@ -7,6 +7,7 @@ use marka_system::{Coalescer, bounded};
 use smol::channel::{Receiver, Sender};
 
 use crate::format::degraded;
+use crate::page::AudioPage;
 
 const ACK_TIMEOUT: Duration = Duration::from_secs(2);
 
@@ -17,6 +18,7 @@ pub struct AudioStore {
     master: [Arc<Coalescer<f32>>; 2],
     streams: Arc<Coalescer<(u32, f32)>>,
     subscribers: Vec<Sender<Change>>,
+    pub(crate) page: Option<Entity<AudioPage>>,
 }
 
 struct AudioGlobal(Entity<AudioStore>);
@@ -63,6 +65,7 @@ pub(crate) fn install(
         master: Default::default(),
         streams: Default::default(),
         subscribers: Vec::new(),
+        page: None,
     });
     cx.set_global(AudioGlobal(entity.clone()));
 

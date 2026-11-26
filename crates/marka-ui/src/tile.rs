@@ -22,6 +22,7 @@ pub fn tile(
         status,
         active,
         disabled: false,
+        dimmed: false,
         on_toggle: None,
         on_extras: None,
     }
@@ -35,6 +36,7 @@ pub struct Tile {
     status: SharedString,
     active: bool,
     disabled: bool,
+    dimmed: bool,
     on_toggle: Option<Handler>,
     on_extras: Option<Handler>,
 }
@@ -58,6 +60,12 @@ impl Tile {
 
     pub fn disabled(mut self, disabled: bool) -> Self {
         self.disabled = disabled;
+        self
+    }
+
+    /// Looks disabled but keeps every handler, so a degraded tile stays reachable.
+    pub fn dimmed(mut self, dimmed: bool) -> Self {
+        self.dimmed = dimmed;
         self
     }
 }
@@ -136,7 +144,7 @@ impl RenderOnce for Tile {
                 t.palette.surface
             })
             .text_color(content)
-            .when(self.disabled, |s| s.opacity(0.5))
+            .when(self.disabled || self.dimmed, |s| s.opacity(0.5))
             .child(main)
             .children(extras)
     }

@@ -221,7 +221,8 @@ fn tiles(cx: &mut Context<QuickMenu>) -> impl IntoElement {
             Some(Page::Bluetooth),
             cx,
         ),
-        stub_tile("audio", "icons/volume.svg", "Audio", Some(Page::Audio), cx),
+        marka_volume::tile(cx)
+            .on_extras(cx.listener(|this, _, _, cx| this.set_page(Page::Audio, cx))),
         dnd,
         clipboard,
         night,
