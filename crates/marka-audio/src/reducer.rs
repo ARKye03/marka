@@ -1,8 +1,10 @@
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashMap};
+use std::time::Instant;
 
 use libpulse_binding::volume::ChannelVolumes;
 
-use crate::model::{Device, Snapshot, Status, Stream, Target};
+use crate::model::{Change, Device, Origin, Snapshot, Status, Stream, Target};
+use crate::origin::Pending;
 use crate::volume::fraction;
 
 #[derive(Clone, Debug)]
@@ -57,6 +59,8 @@ pub(crate) struct Model {
     default_source: Option<String>,
     in_flight: u32,
     dirty: bool,
+    last: HashMap<Target, (String, f32, bool)>,
+    pending: Pending,
 }
 
 fn device(d: &DeviceUpdate) -> Device {
@@ -83,6 +87,8 @@ impl Model {
             default_source: None,
             in_flight: 0,
             dirty: true,
+            last: HashMap::new(),
+            pending: Pending::default(),
         }
     }
 
@@ -95,6 +101,8 @@ impl Model {
         self.default_source = None;
         self.in_flight = 0;
         self.dirty = true;
+        self.last.clear();
+        self.pending.clear();
     }
 
     pub(crate) fn set_status(&mut self, s: Status) {
@@ -176,15 +184,58 @@ impl Model {
         })
     }
 
-    pub(crate) fn default_cv(&self, t: Target) -> Option<(u32, ChannelVolumes, bool)> {
+    fn default_update(&self, t: Target) -> Option<&DeviceUpdate> {
         let (map, name) = match t {
             Target::Speaker => (&self.sinks, &self.default_sink),
             Target::Mic => (&self.sources, &self.default_source),
         };
         let name = name.as_deref()?;
-        map.values()
-            .find(|d| d.name == name)
-            .map(|d| (d.index, d.cv, d.muted))
+        map.values().find(|d| d.name == name)
+    }
+
+    pub(crate) fn default_cv(&self, t: Target) -> Option<(u32, ChannelVolumes, bool)> {
+        self.default_update(t).map(|d| (d.index, d.cv, d.muted))
+    }
+
+    pub(crate) fn record_write(
+        &mut self,
+        t: Target,
+        volume: f32,
+        muted: bool,
+        origin: Origin,
+        now: Instant,
+    ) {
+        self.pending.record(t, volume, muted, origin, now);
+    }
+
+    pub(crate) fn changes(&mut self, now: Instant) -> Vec<Change> {
+        let mut out = Vec::new();
+        for target in [Target::Speaker, Target::Mic] {
+            let Some(d) = self.default_update(target) else {
+                self.last.remove(&target);
+                continue;
+            };
+            let (name, volume, muted) = (d.name.clone(), fraction(&d.cv), d.muted);
+            let baseline = match self.last.get(&target) {
+                Some((n, v, m)) if *n == name && *v == volume && *m == muted => continue,
+                Some((n, ..)) => *n != name,
+                None => true,
+            };
+            let origin = if baseline {
+                Origin::External
+            } else {
+                self.pending.take(target, volume, muted, now)
+            };
+            self.last.insert(target, (name, volume, muted));
+            out.push(Change {
+                target,
+                volume,
+                muted,
+                origin,
+                baseline,
+            });
+        }
+        out
     }
 
     pub(crate) fn stream_cv(&self, index: u32) -> Option<ChannelVolumes> {
@@ -197,6 +248,7 @@ mod tests {
     use libpulse_binding::volume::Volume;
 
     use super::*;
+    use crate::volume::to_volume;
 
     fn stereo() -> ChannelVolumes {
         let mut cv = ChannelVolumes::default();
@@ -293,6 +345,110 @@ mod tests {
         let s = m.flush().unwrap();
         assert_eq!(s.default_sink.as_deref(), Some("a"));
         assert!(s.sinks.is_empty());
+    }
+
+    fn set_default_sink(m: &mut Model, name: &str) {
+        m.apply(Event::Server {
+            default_sink: Some(name.into()),
+            default_source: None,
+        });
+    }
+
+    fn sink_at(index: u32, name: &str, level: f32, muted: bool) -> Event {
+        let mut d = dev(index, name);
+        d.cv.set(2, to_volume(level));
+        d.muted = muted;
+        Event::Sink(d)
+    }
+
+    fn at(m: &mut Model, now: Instant) -> Vec<Change> {
+        m.flush();
+        m.changes(now)
+    }
+
+    #[test]
+    fn first_value_is_baseline() {
+        let now = Instant::now();
+        let mut m = Model::new(1);
+        set_default_sink(&mut m, "a");
+        m.apply(sink_at(1, "a", 0.5, false));
+        let c = at(&mut m, now);
+        assert_eq!(c.len(), 1);
+        assert_eq!(c[0].target, Target::Speaker);
+        assert!(c[0].baseline);
+        assert!(at(&mut m, now).is_empty());
+    }
+
+    #[test]
+    fn external_and_tagged_changes() {
+        let now = Instant::now();
+        let mut m = Model::new(1);
+        set_default_sink(&mut m, "a");
+        m.apply(sink_at(1, "a", 0.5, false));
+        at(&mut m, now);
+        m.apply(sink_at(1, "a", 0.6, false));
+        let c = at(&mut m, now);
+        assert!(!c[0].baseline);
+        assert_eq!(c[0].origin, Origin::External);
+        m.record_write(Target::Speaker, 0.7, false, Origin::Command, now);
+        m.apply(sink_at(1, "a", 0.7, false));
+        let c = at(&mut m, now);
+        assert_eq!(c[0].origin, Origin::Command);
+    }
+
+    #[test]
+    fn mute_only_change() {
+        let now = Instant::now();
+        let mut m = Model::new(1);
+        set_default_sink(&mut m, "a");
+        m.apply(sink_at(1, "a", 0.5, false));
+        at(&mut m, now);
+        m.apply(sink_at(1, "a", 0.5, true));
+        let c = at(&mut m, now);
+        assert_eq!(c.len(), 1);
+        assert!(c[0].muted);
+        assert!(!c[0].baseline);
+    }
+
+    #[test]
+    fn default_switch_is_baseline() {
+        let now = Instant::now();
+        let mut m = Model::new(1);
+        set_default_sink(&mut m, "a");
+        m.apply(sink_at(1, "a", 0.5, false));
+        m.apply(sink_at(2, "b", 0.3, false));
+        at(&mut m, now);
+        set_default_sink(&mut m, "b");
+        let c = at(&mut m, now);
+        assert_eq!(c.len(), 1);
+        assert!(c[0].baseline);
+    }
+
+    #[test]
+    fn reset_makes_next_change_baseline() {
+        let now = Instant::now();
+        let mut m = Model::new(1);
+        set_default_sink(&mut m, "a");
+        m.apply(sink_at(1, "a", 0.5, false));
+        at(&mut m, now);
+        m.reset(Status::Ready);
+        set_default_sink(&mut m, "a");
+        m.apply(sink_at(1, "a", 0.5, false));
+        let c = at(&mut m, now);
+        assert!(c[0].baseline);
+    }
+
+    #[test]
+    fn non_default_and_streams_silent() {
+        let now = Instant::now();
+        let mut m = Model::new(1);
+        set_default_sink(&mut m, "a");
+        m.apply(sink_at(1, "a", 0.5, false));
+        m.apply(sink_at(3, "c", 0.5, false));
+        at(&mut m, now);
+        m.apply(sink_at(3, "c", 0.9, false));
+        m.apply(Event::Stream(stream(5, None)));
+        assert!(at(&mut m, now).is_empty());
     }
 
     #[test]
