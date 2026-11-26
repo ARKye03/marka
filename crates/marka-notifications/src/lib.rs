@@ -1,3 +1,4 @@
+pub mod calendar;
 pub mod card;
 mod popup_view;
 pub mod popups;
