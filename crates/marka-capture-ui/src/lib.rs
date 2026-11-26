@@ -131,7 +131,7 @@ pub fn countdown(cx: &mut App, secs: u32, pending: Pending) {
             // Detaching the taken handle keeps this task alive past its own slot.
             cx.update(|cx| {
                 capture.update(cx, |c, cx| {
-                    c.phase = Phase::Idle;
+                    c.settle();
                     if let Some(own) = c.countdown.take() {
                         own.detach();
                     }
@@ -171,7 +171,7 @@ pub fn stop(cx: &mut App) -> Result<(), String> {
     if counting {
         capture.update(cx, |c, cx| {
             c.countdown = None;
-            c.phase = Phase::Idle;
+            c.settle();
             cx.notify();
         });
         return Ok(());
@@ -247,6 +247,35 @@ mod tests {
         cx.run_until_parked();
         assert_eq!(phase(cx, &capture), Phase::Idle);
         assert!(capture.read_with(cx, |c, _| c.countdown.is_none()));
+    }
+
+    #[gpui::test]
+    fn countdown_keeps_a_running_recording_visible(cx: &mut TestAppContext) {
+        let capture = setup(cx);
+        let path = std::env::temp_dir().join("marka-capture-test.mp4");
+        let (rec, _exit) =
+            record::Recording::start(std::path::Path::new("/bin/sleep"), vec!["30".into()], path)
+                .unwrap();
+        let since = Instant::now();
+        capture.update(cx, |c, _| {
+            c.recording = Some(rec);
+            c.recording_since = Some(since);
+            c.phase = Phase::Recording { since };
+        });
+        cx.update(|cx| countdown(cx, 3, Pending::Record(Target::Default)));
+        assert!(matches!(phase(cx, &capture), Phase::Countdown { .. }));
+        cx.executor().advance_clock(Duration::from_secs(4));
+        cx.run_until_parked();
+        assert_eq!(phase(cx, &capture), Phase::Recording { since });
+
+        cx.update(|cx| countdown(cx, 3, Pending::Record(Target::Default)));
+        assert_eq!(cx.update(stop), Ok(()));
+        assert_eq!(phase(cx, &capture), Phase::Recording { since });
+        capture.update(cx, |c, _| {
+            if let Some(rec) = c.recording.take() {
+                rec.kill();
+            }
+        });
     }
 
     #[gpui::test]

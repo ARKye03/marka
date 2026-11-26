@@ -38,9 +38,11 @@ pub fn start(cx: &mut App, target: Target) {
             capture.update(cx, |c, cx| {
                 c.recording = Some(rec);
                 c.stopping = false;
-                c.phase = Phase::Recording {
-                    since: Instant::now(),
-                };
+                let since = Instant::now();
+                c.recording_since = Some(since);
+                if !matches!(c.phase, Phase::Countdown { .. }) {
+                    c.phase = Phase::Recording { since };
+                }
                 cx.notify();
             });
             cx.spawn(async move |cx| {
@@ -58,7 +60,10 @@ fn exited(cx: &mut App, outcome: Outcome) {
         c.recording = None;
         c.stopping = false;
         c.kill_timer = None;
-        c.phase = Phase::Idle;
+        c.recording_since = None;
+        if matches!(c.phase, Phase::Recording { .. }) {
+            c.phase = Phase::Idle;
+        }
         cx.notify();
     });
     match outcome {

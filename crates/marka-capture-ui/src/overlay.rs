@@ -351,7 +351,9 @@ impl Overlay {
         let p = point_of(ev.position);
         match kind(self.mode) {
             Kind::Region => {
-                if let Some(drag) = &self.drag {
+                if self.drag.is_some() && ev.pressed_button != Some(MouseButton::Left) {
+                    self.end_drag(cx);
+                } else if let Some(drag) = &self.drag {
                     self.region = Some(geom::apply(drag, p, Self::bounds(window)));
                     cx.notify();
                 }
@@ -368,6 +370,10 @@ impl Overlay {
     }
 
     fn mouse_up(&mut self, _: &MouseUpEvent, _: &mut Window, cx: &mut Context<Self>) {
+        self.end_drag(cx);
+    }
+
+    fn end_drag(&mut self, cx: &mut Context<Self>) {
         if self.drag.take().is_some() {
             if self.region.is_some_and(|r| r.is_empty()) {
                 self.region = None;
@@ -719,6 +725,29 @@ mod tests {
                 h: 150.
             })
         );
+    }
+
+    #[gpui::test]
+    fn release_outside_the_overlay_ends_the_drag(cx: &mut TestAppContext) {
+        let (scene, _) = scene(None);
+        let (handle, vcx) = open(cx, scene, Mode::ShotRegion);
+        let none = Modifiers::none();
+        vcx.simulate_mouse_down(at(100., 100.), MouseButton::Left, none);
+        vcx.simulate_mouse_move(at(200., 200.), MouseButton::Left, none);
+        // The release landed on an occluding toolbar, so only a button-less move arrives.
+        vcx.simulate_mouse_move(at(250., 220.), None, none);
+        vcx.simulate_mouse_move(at(400., 400.), None, none);
+        let region = handle.update(vcx, |o, _, _| o.region()).unwrap();
+        assert_eq!(
+            region,
+            Some(Rect {
+                x: 100.,
+                y: 100.,
+                w: 100.,
+                h: 100.
+            })
+        );
+        assert!(handle.update(vcx, |o, _, _| o.drag.is_none()).unwrap());
     }
 
     #[gpui::test]
