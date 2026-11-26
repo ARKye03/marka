@@ -152,6 +152,15 @@ impl Settings {
         }
     }
 
+    /// Missing file gives defaults; an unparsable one is an `InvalidData` error, untouched.
+    pub fn try_load(path: &Path) -> io::Result<Self> {
+        match std::fs::read(path) {
+            Ok(bytes) => Ok(serde_json::from_slice::<Self>(&bytes)?.clamped()),
+            Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(Self::default()),
+            Err(e) => Err(e),
+        }
+    }
+
     pub fn save(&self, path: &Path) -> io::Result<()> {
         if let Some(parent) = path.parent() {
             std::fs::create_dir_all(parent)?;
@@ -259,6 +268,18 @@ mod tests {
         assert_eq!(Settings::load(&p), Settings::default());
         let bak = std::fs::read_to_string(d.path().join("s.json.bak")).unwrap();
         assert_eq!(bak, broken);
+    }
+
+    #[test]
+    fn try_load_rejects_garbage() {
+        let d = tempfile::tempdir().unwrap();
+        let p = d.path().join("s.json");
+        assert_eq!(Settings::try_load(&p).unwrap(), Settings::default());
+        std::fs::write(&p, "not json").unwrap();
+        let e = Settings::try_load(&p).unwrap_err();
+        assert_eq!(e.kind(), io::ErrorKind::InvalidData);
+        assert!(!d.path().join("s.json.bak").exists());
+        assert_eq!(std::fs::read(&p).unwrap(), b"not json");
     }
 
     #[test]
