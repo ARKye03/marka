@@ -1,3 +1,5 @@
+mod cli;
+
 use gpui::{App, AppContext as _};
 use marka_bar::open_bar;
 use marka_ipc::{BindError, Command, bind, send, serve, socket_path};

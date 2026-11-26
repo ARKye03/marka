@@ -12,6 +12,7 @@ gpui_platform.workspace = true
 env_logger.workspace = true
 gpui.workspace = true
 smol.workspace = true
+clap = { version = "4", features = ["derive"] }
 log.workspace = true
 marka-bar = { path = "../marka-bar" }
 marka-dock = { path = "../marka-dock" }
