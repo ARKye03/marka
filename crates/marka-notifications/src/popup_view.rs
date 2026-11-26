@@ -3,15 +3,15 @@ use std::rc::Rc;
 use std::time::Instant;
 
 use gpui::{
-    AnyElement, App, AppContext as _, Bounds, Context, ElementId, Entity, IntoElement,
-    MouseMoveEvent, Pixels, PlatformInput, Point, Render, Subscription, Window,
-    WindowBackgroundAppearance, WindowBounds, WindowHandle, WindowKind, WindowOptions, div,
-    ease_in_out,
+    AnyElement, App, AppContext as _, Bounds, Context, ElementId, Entity, IntoElement, Pixels,
+    Render, Subscription, Window, WindowBackgroundAppearance, WindowBounds, WindowHandle,
+    WindowKind, WindowOptions, div, ease_in_out,
     layer_shell::{Anchor, KeyboardInteractivity, Layer, LayerShellOptions},
     point,
     prelude::*,
     px, size,
 };
+use marka_ui::pointer::{OUTSIDE, clear_stale_pointer};
 use marka_ui::theme::ActiveTheme;
 
 use crate::Services;
@@ -94,25 +94,6 @@ impl PopupView {
             _observe: observe,
         }
     }
-}
-
-const OUTSIDE: Point<Pixels> = point(px(-1.), px(-1.));
-
-/// Wayland leaves GPUI's mouse position stale for a surface the pointer is not over
-/// (new window, after a resize, after leave), so cards would hit-test as hovered and
-/// hold their state. A move outside the window resets it (as the dock does).
-fn clear_stale_pointer(window: &mut Window, cx: &mut App) {
-    window.defer(cx, |window, cx| {
-        let modifiers = window.modifiers();
-        window.dispatch_event(
-            PlatformInput::MouseMove(MouseMoveEvent {
-                position: OUTSIDE,
-                pressed_button: None,
-                modifiers,
-            }),
-            cx,
-        );
-    });
 }
 
 /// 0 → 1 over `ANIM`, eased.

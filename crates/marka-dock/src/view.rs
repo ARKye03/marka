@@ -5,10 +5,9 @@ use std::time::{Duration, Instant};
 
 use gpui::{
     Animation, AnimationExt, AnyElement, App, AppContext as _, Bounds, ClickEvent, Context, Div,
-    ElementId, Entity, Hsla, IntoElement, MouseButton, MouseMoveEvent, MouseUpEvent, Pixels,
-    PlatformInput, Render, ScrollEvent, SharedString, Size, Subscription, Task, Window,
-    WindowBackgroundAppearance, WindowBounds, WindowHandle, WindowId, WindowKind, WindowOptions,
-    div, ease_out_quint, img,
+    ElementId, Entity, Hsla, IntoElement, MouseButton, MouseUpEvent, Pixels, Render, ScrollEvent,
+    SharedString, Size, Subscription, Task, Window, WindowBackgroundAppearance, WindowBounds,
+    WindowHandle, WindowId, WindowKind, WindowOptions, div, ease_out_quint, img,
     layer_shell::{KeyboardInteractivity, Layer, LayerShellOptions},
     point,
     prelude::*,
@@ -16,6 +15,7 @@ use gpui::{
 };
 use marka_apps::AppEntry;
 use marka_settings::{Position, Visibility};
+use marka_ui::pointer::clear_stale_pointer;
 use marka_ui::settings_store;
 use marka_ui::theme::{ActiveTheme, Theme};
 use marka_ui::widgets::pill;
@@ -541,24 +541,6 @@ impl Render for Dock {
             .child(content)
             .into_any_element()
     }
-}
-
-/// On Wayland the pointer leaving the surface does not reset GPUI's last
-/// mouse position, so the next repaint hit-tests it again: hover flips back on
-/// (cancelling autohide) and tooltips fire and stick. A move outside the
-/// window clears all of it.
-fn clear_stale_pointer(window: &mut Window, cx: &mut App) {
-    window.defer(cx, |window, cx| {
-        let modifiers = window.modifiers();
-        window.dispatch_event(
-            PlatformInput::MouseMove(MouseMoveEvent {
-                position: point(px(-1.), px(-1.)),
-                pressed_button: None,
-                modifiers,
-            }),
-            cx,
-        );
-    });
 }
 
 struct Cell {

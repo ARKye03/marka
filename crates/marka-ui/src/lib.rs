@@ -1,4 +1,5 @@
 pub mod assets;
+pub mod pointer;
 pub mod popover;
 pub mod segmented;
 pub mod session;
