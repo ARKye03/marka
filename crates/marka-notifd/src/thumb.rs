@@ -1,4 +1,3 @@
-use crate::hints::strip_variants;
 use crate::model::Thumb;
 use image::imageops::{self, FilterType};
 use image::{ImageFormat, ImageReader, Limits, RgbaImage};
@@ -6,7 +5,6 @@ use marka_apps::icons::pixels_to_bgra;
 use std::io::{BufReader, Cursor, Read};
 use std::os::unix::fs::OpenOptionsExt;
 use std::path::Path;
-use zbus::zvariant::Value;
 
 pub const THUMB_MAX: u32 = 64;
 const MAX_PIXELS: u64 = 4096 * 4096;
@@ -41,40 +39,21 @@ fn fit(w: u32, h: u32) -> (u32, u32) {
     (scale(w), scale(h))
 }
 
-/// Parses the `(iiibiiay)` image-data struct.
-pub fn from_value(v: &Value<'_>) -> Option<Thumb> {
-    let Value::Structure(st) = strip_variants(v) else {
-        return None;
-    };
-    let [w, h, stride, alpha, bits, channels, data] = st.fields() else {
-        return None;
-    };
-    let int = |v: &Value<'_>| match strip_variants(v) {
-        Value::I32(n) => u32::try_from(*n).ok(),
-        _ => None,
-    };
-    let Value::Bool(alpha) = strip_variants(alpha) else {
-        return None;
-    };
-    let (w, h, stride) = (int(w)?, int(h)?, int(stride)?);
-    if int(bits)? != 8 || int(channels)? != if *alpha { 4 } else { 3 } {
+/// Validates the fields of an `(iiibiiay)` image-data struct.
+pub fn from_raw(
+    w: i32,
+    h: i32,
+    stride: i32,
+    alpha: bool,
+    bits: i32,
+    channels: i32,
+    data: &[u8],
+) -> Option<Thumb> {
+    let int = |n: i32| u32::try_from(n).ok();
+    if bits != 8 || channels != if alpha { 4 } else { 3 } {
         return None;
     }
-    if u64::from(w) * u64::from(h) > MAX_PIXELS {
-        return None;
-    }
-    let Value::Array(data) = strip_variants(data) else {
-        return None;
-    };
-    let data = data
-        .inner()
-        .iter()
-        .map(|b| match strip_variants(b) {
-            Value::U8(b) => Some(*b),
-            _ => None,
-        })
-        .collect::<Option<Vec<u8>>>()?;
-    from_pixels(w, h, stride, *alpha, &data)
+    from_pixels(int(w)?, int(h)?, int(stride)?, alpha, data)
 }
 
 /// Cap on image files read from client-supplied paths.
@@ -199,29 +178,6 @@ pub fn load_png(path: &Path) -> Option<Thumb> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use zbus::zvariant::{Array, Structure};
-
-    fn image_value(
-        w: i32,
-        h: i32,
-        stride: i32,
-        alpha: bool,
-        bits: i32,
-        channels: i32,
-        data: &[u8],
-    ) -> Value<'static> {
-        let arr = Array::from(data.to_vec());
-        Value::Structure(Structure::from((
-            w,
-            h,
-            stride,
-            alpha,
-            bits,
-            channels,
-            Value::Array(arr),
-        )))
-    }
-
     #[test]
     fn small_image_kept() {
         let data = [
@@ -263,18 +219,17 @@ mod tests {
     }
 
     #[test]
-    fn bad_image_value_is_none() {
+    fn bad_raw_image_is_none() {
         let px = [0u8; 16];
-        assert!(from_value(&image_value(2, 2, 8, true, 8, 4, &px)).is_some());
-        assert!(from_value(&image_value(-2, 2, 8, true, 8, 4, &px)).is_none());
-        assert!(from_value(&image_value(2, -2, 8, true, 8, 4, &px)).is_none());
-        assert!(from_value(&image_value(2, 2, -8, true, 8, 4, &px)).is_none());
-        assert!(from_value(&image_value(2, 2, 8, true, 16, 4, &px)).is_none());
-        assert!(from_value(&image_value(2, 2, 8, true, 8, 3, &px)).is_none());
-        assert!(from_value(&image_value(2, 2, 8, false, 8, 4, &px)).is_none());
-        assert!(from_value(&image_value(2, 2, 8, true, 8, 4, &px[..10])).is_none());
-        assert!(from_value(&image_value(i32::MAX, i32::MAX, i32::MAX, true, 8, 4, &px)).is_none());
-        assert!(from_value(&Value::from(5i32)).is_none());
+        assert!(from_raw(2, 2, 8, true, 8, 4, &px).is_some());
+        assert!(from_raw(-2, 2, 8, true, 8, 4, &px).is_none());
+        assert!(from_raw(2, -2, 8, true, 8, 4, &px).is_none());
+        assert!(from_raw(2, 2, -8, true, 8, 4, &px).is_none());
+        assert!(from_raw(2, 2, 8, true, 16, 4, &px).is_none());
+        assert!(from_raw(2, 2, 8, true, 8, 3, &px).is_none());
+        assert!(from_raw(2, 2, 8, false, 8, 4, &px).is_none());
+        assert!(from_raw(2, 2, 8, true, 8, 4, &px[..10]).is_none());
+        assert!(from_raw(i32::MAX, i32::MAX, i32::MAX, true, 8, 4, &px).is_none());
     }
 
     #[test]

@@ -1,10 +1,9 @@
-use std::collections::{HashMap, HashSet};
+use std::collections::HashSet;
 use std::sync::{Arc, Mutex, MutexGuard};
 
 use smol::channel::{Receiver, Sender};
 use zbus::Connection;
 use zbus::fdo::{RequestNameFlags, RequestNameReply};
-use zbus::zvariant::OwnedValue;
 
 use crate::hints::{self, ImageRef};
 use crate::markup;
@@ -140,7 +139,7 @@ impl Notifications {
         summary: String,
         body: String,
         actions: Vec<String>,
-        hints: HashMap<String, OwnedValue>,
+        hints: hints::RawHints,
         expire_timeout: i32,
     ) -> u32 {
         let h = hints::parse(&hints);
@@ -421,6 +420,36 @@ mod tests {
         p.notify("app", 0, icon, "Hi", "", &[], hints, -1)
             .await
             .unwrap()
+    }
+
+    #[test]
+    fn image_data_over_the_bus() {
+        smol::block_on(async {
+            let r = rig(1).await;
+            let st = zbus::zvariant::Structure::from((
+                300i32,
+                200i32,
+                1200i32,
+                true,
+                8i32,
+                4i32,
+                vec![9u8; 300 * 200 * 4],
+            ));
+            let hints = HashMap::from([
+                ("image-data", Value::Structure(st)),
+                ("junk", Value::from(vec![0u8; 1 << 20])),
+                ("urgency", Value::U8(2)),
+            ]);
+            r.proxy
+                .notify("app", 0, "", "Hi", "", &[], hints, -1)
+                .await
+                .unwrap();
+            let Event::Notified { n, .. } = r.rx.recv().await.unwrap() else {
+                panic!("expected Notified");
+            };
+            assert!(matches!(&n.image, Icon::Thumb(t) if (t.width, t.height) == (64, 42)));
+            assert_eq!(n.urgency, crate::model::Urgency::Critical);
+        });
     }
 
     #[test]
