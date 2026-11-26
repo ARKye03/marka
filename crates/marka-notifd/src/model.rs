@@ -2,6 +2,8 @@ use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::Duration;
 
+use serde::{Deserialize, Serialize};
+
 pub use crate::markup::{Markup, Span};
 
 pub const SUMMARY_MAX: usize = 200;
@@ -9,7 +11,7 @@ pub const BODY_MAX: usize = 2000;
 pub const ACTIONS_MAX: usize = 3;
 pub const DEFAULT_TIMEOUT: Duration = Duration::from_millis(5000);
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
 pub enum Urgency {
     Low,
     #[default]
@@ -43,7 +45,7 @@ pub enum Icon {
     Thumb(Thumb),
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Default)]
+#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
 pub enum SoundReq {
     #[default]
     Default,
