@@ -3261,6 +3261,7 @@ dependencies = [
  "marka-bar",
  "marka-dock",
  "marka-ipc",
+ "marka-notifications",
  "marka-powermenu",
  "marka-quickmenu",
  "marka-runner",
@@ -3370,8 +3371,10 @@ dependencies = [
  "marka-notifd",
  "marka-quickmenu",
  "marka-settings",
+ "marka-sound",
  "marka-ui",
  "smol",
+ "tempfile",
 ]
 
 [[package]]

@@ -98,6 +98,18 @@ impl Server {
         lock(&self.ids).live = ids.into_iter().collect();
     }
 
+    /// Unlike `set_live`, keeps ids allocated by `Notify` that the UI hasn't seen yet.
+    pub fn add_live(&self, ids: impl IntoIterator<Item = u32>) {
+        lock(&self.ids).live.extend(ids);
+    }
+
+    pub fn remove_live(&self, ids: impl IntoIterator<Item = u32>) {
+        let mut g = lock(&self.ids);
+        for id in ids {
+            g.live.remove(&id);
+        }
+    }
+
     async fn emit<B>(&self, signal: &str, body: &B)
     where
         B: serde::Serialize + zbus::zvariant::DynamicType,
@@ -446,6 +458,28 @@ mod tests {
 
             // closed() drops the id from the live set, so it can't be replaced anymore.
             assert_ne!(simple(&r.proxy, id, "b").await, id);
+        });
+    }
+
+    #[test]
+    fn live_deltas_keep_unseen_ids() {
+        smol::block_on(async {
+            let r = rig(1).await;
+            let id = simple(&r.proxy, 0, "a").await;
+            r.server.add_live([500]);
+            r.server.remove_live([501, 500]);
+
+            assert_eq!(simple(&r.proxy, id, "b").await, id);
+            r.rx.recv().await.unwrap();
+            assert!(matches!(
+                r.rx.recv().await.unwrap(),
+                Event::Notified { replaced: true, n } if n.id == id
+            ));
+
+            r.server.add_live([700]);
+            assert_eq!(simple(&r.proxy, 700, "c").await, 700);
+            r.server.remove_live([700]);
+            assert_ne!(simple(&r.proxy, 700, "d").await, 700);
         });
     }
 

@@ -63,6 +63,7 @@ fn run_shell() {
             marka_dock::init(cx);
             marka_powermenu::init(cx);
             marka_quickmenu::init(cx);
+            marka_notifications::init(cx);
 
             let (tx, rx) = smol::channel::unbounded();
             cx.background_spawn(async move {
@@ -89,6 +90,7 @@ fn handle(cmd: Command, cx: &mut App) {
                 "runner" => marka_runner::toggle(cx),
                 "powermenu" => marka_powermenu::toggle(cx),
                 "quickmenu" => marka_quickmenu::toggle(cx),
+                "notifications" => marka_notifications::toggle(cx),
                 _ => log::error!("unknown window {window}"),
             }
         }

@@ -13,6 +13,8 @@ marka-apps = { path = "../marka-apps" }
 marka-notifd = { path = "../marka-notifd" }
 marka-settings = { path = "../marka-settings" }
 marka-quickmenu = { path = "../marka-quickmenu" }
+marka-sound = { path = "../marka-sound" }
 
 [dev-dependencies]
 gpui = { workspace = true, features = ["test-support"] }
+tempfile.workspace = true

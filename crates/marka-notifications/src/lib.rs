@@ -1,6 +1,11 @@
 pub mod popups;
+pub mod store;
 
-pub fn init(_cx: &mut gpui::App) {}
+pub use store::Store;
+
+pub fn init(cx: &mut gpui::App) {
+    store::init(cx);
+}
 
 pub fn toggle(_cx: &mut gpui::App) {}
 
