@@ -185,7 +185,6 @@ where
             Event::OutputGone(name) => {
                 self.painted.remove(&name);
                 if self.outputs.remove(&name).is_some() {
-                    self.prune();
                     (self.changed)();
                 }
             }
@@ -768,6 +767,15 @@ mod tests {
             h.painted();
             let changed = h.changed();
             h.event(Event::OutputGone("DP-1".into())).await;
+            // Same mtime, undecodable content: only the cached source can still paint b.
+            let mtime = std::fs::metadata(&b).unwrap().modified().unwrap();
+            std::fs::write(&b, "garbage").unwrap();
+            std::fs::File::options()
+                .write(true)
+                .open(&b)
+                .unwrap()
+                .set_modified(mtime)
+                .unwrap();
             assert!(h.outputs().await.is_empty());
             assert_eq!(h.changed(), changed + 1);
             assert!(h.saved().pins.contains_key("DP-1"));
