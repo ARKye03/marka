@@ -6,6 +6,7 @@ edition.workspace = true
 [dependencies]
 gpui.workspace = true
 smol.workspace = true
+zbus.workspace = true
 log.workspace = true
 image = { version = "0.25", default-features = false, features = ["png"] }
 marka-ui = { path = "../marka-ui" }
