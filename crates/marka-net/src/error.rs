@@ -97,7 +97,6 @@ pub(crate) async fn call_within<T>(
     }
 }
 
-#[allow(dead_code)]
 pub(crate) async fn call<T>(fut: impl Future<Output = zbus::Result<T>>) -> Result<T, NetError> {
     call_within(BUS_TIMEOUT, fut).await
 }
