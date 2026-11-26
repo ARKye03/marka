@@ -58,6 +58,7 @@ pub(crate) struct Model {
     default_sink: Option<String>,
     default_source: Option<String>,
     in_flight: u32,
+    epoch: u64,
     dirty: bool,
     last: HashMap<Target, (String, f32, bool)>,
     pending: Pending,
@@ -86,6 +87,7 @@ impl Model {
             default_sink: None,
             default_source: None,
             in_flight: 0,
+            epoch: 0,
             dirty: true,
             last: HashMap::new(),
             pending: Pending::default(),
@@ -100,6 +102,7 @@ impl Model {
         self.default_sink = None;
         self.default_source = None;
         self.in_flight = 0;
+        self.epoch += 1;
         self.dirty = true;
         self.last.clear();
         self.pending.clear();
@@ -112,12 +115,16 @@ impl Model {
         }
     }
 
-    pub(crate) fn fetch_started(&mut self) {
+    pub(crate) fn fetch_started(&mut self) -> u64 {
         self.in_flight += 1;
+        self.epoch
     }
 
-    pub(crate) fn fetch_done(&mut self) {
-        self.in_flight = self.in_flight.saturating_sub(1);
+    /// Ignores a token from before the last `reset`, so a late reply cannot cut short a newer fetch.
+    pub(crate) fn fetch_done(&mut self, token: u64) {
+        if token == self.epoch {
+            self.in_flight = self.in_flight.saturating_sub(1);
+        }
     }
 
     pub(crate) fn apply(&mut self, e: Event) {
@@ -321,14 +328,26 @@ mod tests {
     #[test]
     fn flush_waits_for_fetches() {
         let mut m = Model::new(1);
-        m.fetch_started();
-        m.fetch_started();
+        let a = m.fetch_started();
+        let b = m.fetch_started();
         m.apply(Event::Sink(dev(1, "a")));
-        m.fetch_done();
+        m.fetch_done(a);
         assert!(m.flush().is_none());
-        m.fetch_done();
+        m.fetch_done(b);
         assert!(m.flush().is_some());
         assert!(m.flush().is_none());
+    }
+
+    #[test]
+    fn late_fetch_done_after_reset_is_ignored() {
+        let mut m = Model::new(1);
+        let old = m.fetch_started();
+        m.reset(Status::Unavailable);
+        let new = m.fetch_started();
+        m.fetch_done(old);
+        assert!(m.flush().is_none());
+        m.fetch_done(new);
+        assert!(m.flush().is_some());
     }
 
     #[test]
