@@ -1,4 +1,6 @@
+pub mod cli;
 pub mod core;
+pub mod daemon;
 pub mod dbus;
 pub mod decode;
 mod model;

@@ -6,7 +6,12 @@ edition.workspace = true
 [lib]
 name = "marka_wall"
 
+[[bin]]
+name = "marka-wall"
+
 [dependencies]
+clap = { version = "4", features = ["derive"] }
+env_logger.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 log.workspace = true

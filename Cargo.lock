@@ -4468,6 +4468,8 @@ dependencies = [
 name = "marka-wall"
 version = "0.1.0"
 dependencies = [
+ "clap",
+ "env_logger",
  "fast_image_resize",
  "image",
  "jxl-oxide",
