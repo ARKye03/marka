@@ -2,11 +2,16 @@ use std::fmt;
 use std::io;
 use std::path::Path;
 
-use image::{ImageError, ImageReader, Limits};
+use image::{DynamicImage, ImageDecoder, ImageError, ImageReader, Limits};
 use jxl_oxide::JxlImage;
 use resvg::{tiny_skia, usvg};
 
 pub const MAX_SIDE: u32 = 16384;
+pub const MAX_PIXELS: u64 = 100_000_000;
+
+fn too_many_pixels(width: u32, height: u32) -> bool {
+    u64::from(width) * u64::from(height) > MAX_PIXELS
+}
 
 #[derive(Debug)]
 pub struct Source {
@@ -75,10 +80,16 @@ fn decode_raster(bytes: &[u8]) -> Result<Source, DecodeError> {
     limits.max_image_height = Some(MAX_SIDE);
     limits.max_alloc = Some(1 << 30);
     reader.limits(limits);
-    let img = reader.decode().map_err(|e| match e {
+    let limit_err = |e| match e {
         ImageError::Limits(_) => DecodeError::TooLarge,
         e => format_err(e),
-    })?;
+    };
+    let decoder = reader.into_decoder().map_err(limit_err)?;
+    let (width, height) = decoder.dimensions();
+    if too_many_pixels(width, height) {
+        return Err(DecodeError::TooLarge);
+    }
+    let img = DynamicImage::from_decoder(decoder).map_err(limit_err)?;
     let rgba = img.into_rgba8();
     let (width, height) = rgba.dimensions();
     checked(Source {
@@ -91,7 +102,10 @@ fn decode_raster(bytes: &[u8]) -> Result<Source, DecodeError> {
 
 fn decode_jxl(bytes: &[u8]) -> Result<Source, DecodeError> {
     let image = JxlImage::builder().read(bytes).map_err(format_err)?;
-    if image.width() > MAX_SIDE || image.height() > MAX_SIDE {
+    if image.width() > MAX_SIDE
+        || image.height() > MAX_SIDE
+        || too_many_pixels(image.width(), image.height())
+    {
         return Err(DecodeError::TooLarge);
     }
     let format = image.pixel_format();
@@ -129,7 +143,7 @@ fn decode_svg(bytes: &[u8], target: (u32, u32)) -> Result<Source, DecodeError> {
         (size.width() * scale).ceil(),
         (size.height() * scale).ceil(),
     );
-    if w > MAX_SIDE as f32 || h > MAX_SIDE as f32 {
+    if w > MAX_SIDE as f32 || h > MAX_SIDE as f32 || w * h > MAX_PIXELS as f32 {
         return Err(DecodeError::TooLarge);
     }
     let mut pixmap = tiny_skia::Pixmap::new(w as u32, h as u32)
@@ -158,7 +172,10 @@ fn decode_svg(bytes: &[u8], target: (u32, u32)) -> Result<Source, DecodeError> {
 fn checked(src: Source) -> Result<Source, DecodeError> {
     if src.width == 0 || src.height == 0 {
         Err(DecodeError::Format("empty image".into()))
-    } else if src.width > MAX_SIDE || src.height > MAX_SIDE {
+    } else if src.width > MAX_SIDE
+        || src.height > MAX_SIDE
+        || too_many_pixels(src.width, src.height)
+    {
         Err(DecodeError::TooLarge)
     } else {
         Ok(src)
@@ -216,6 +233,10 @@ mod tests {
         out.extend(13u32.to_be_bytes());
         out.extend(&chunk);
         out.extend(crc32(&chunk).to_be_bytes());
+        let idat = b"IDAT\x78\x9c";
+        out.extend(2u32.to_be_bytes());
+        out.extend(idat);
+        out.extend(crc32(idat).to_be_bytes());
         out
     }
 
@@ -283,6 +304,27 @@ mod tests {
     }
 
     #[test]
+    fn jxl_over_pixel_cap_is_too_large() {
+        let dir = tempfile::tempdir().unwrap();
+        let png = dir.path().join("big.png");
+        image::GrayImage::new(11000, 11000).save(&png).unwrap();
+        let jxl = dir.path().join("big.jxl");
+        let made = Command::new("cjxl")
+            .args(["-d", "0", "-e", "1"])
+            .arg(&png)
+            .arg(&jxl)
+            .output();
+        if !made.is_ok_and(|o| o.status.success()) {
+            eprintln!("skipping jxl_over_pixel_cap_is_too_large: cjxl not found");
+            return;
+        }
+        assert!(matches!(
+            decode(&jxl, (100, 100)),
+            Err(DecodeError::TooLarge)
+        ));
+    }
+
+    #[test]
     fn garbage_is_format_error() {
         let dir = tempfile::tempdir().unwrap();
         let png = std::fs::read(write(dir.path(), "a.png", ImageFormat::Png)).unwrap();
@@ -337,6 +379,22 @@ mod tests {
             r##"<svg xmlns="http://www.w3.org/2000/svg" width="100000" height="100"><rect width="1" height="1"/></svg>"##,
         )
         .unwrap();
+        let area_png = dir.path().join("area.png");
+        std::fs::write(&area_png, png_header(12000, 12000)).unwrap();
+        let area_svg = dir.path().join("area.svg");
+        std::fs::write(
+            &area_svg,
+            r##"<svg xmlns="http://www.w3.org/2000/svg" width="12000" height="12000"><rect width="1" height="1"/></svg>"##,
+        )
+        .unwrap();
+        assert!(matches!(
+            decode(&area_png, (100, 100)),
+            Err(DecodeError::TooLarge)
+        ));
+        assert!(matches!(
+            decode(&area_svg, (12000, 12000)),
+            Err(DecodeError::TooLarge)
+        ));
         let start = Instant::now();
         assert!(matches!(
             decode(&png, (100, 100)),
