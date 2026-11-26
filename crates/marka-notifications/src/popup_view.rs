@@ -160,14 +160,17 @@ impl Render for PopupView {
             .text_color(t.palette.foreground)
             .when_some(t.font.clone(), |d, f| d.font_family(f))
             .on_children_prepainted(move |bounds, window, cx| {
-                let Some(h) = bounds.first().map(|b| b.size.height) else {
+                let Some(h) = bounds.first().map(|b| px(f32::from(b.size.height).ceil())) else {
                     return;
                 };
-                if h <= px(0.) || h == fitted.get() {
+                if h <= px(0.) {
                     return;
                 }
                 fitted.set(h);
-                window.defer(cx, move |window, _| window.resize(size(px(WIDTH), h)));
+                // Against the real size, not the last request: a configure can undo a resize.
+                if window.bounds().size.height != h {
+                    window.defer(cx, move |window, _| window.resize(size(px(WIDTH), h)));
+                }
             })
             .child(
                 div()
@@ -270,6 +273,71 @@ mod tests {
         draw(cx);
         let one = fitted(cx);
         assert!(one > px(0.) && one < two, "{one:?} < {two:?}");
+    }
+
+    fn tall(id: u32) -> marka_notifd::model::Notification {
+        let mut n = note(id, Urgency::Normal);
+        n.body = marka_notifd::markup::parse(
+            "line one of a long body that wraps\nline two\nline three\nline four",
+        );
+        n.actions = vec![("ok".into(), "OK".into()), ("no".into(), "No".into())];
+        n
+    }
+
+    #[gpui::test]
+    fn single_tall_card_grows_window(cx: &mut TestAppContext) {
+        let (store, _dir) = setup(cx);
+        store.update(cx, |s, cx| s.on_event(notified(tall(1)), cx));
+        cx.run_until_parked();
+        draw(cx);
+        cx.run_until_parked();
+        draw(cx);
+        let h = fitted(cx);
+        assert!(h > px(EST_CARD), "{h:?} > {EST_CARD}");
+    }
+
+    fn window_height(cx: &mut TestAppContext) -> Pixels {
+        let h = handle(cx).unwrap();
+        cx.update_window(h.into(), |_, window, _| window.bounds().size.height)
+            .unwrap()
+    }
+
+    /// The compositor's first configure can carry the initial guess after we asked for more.
+    #[gpui::test]
+    fn refits_after_configure_overrides_size(cx: &mut TestAppContext) {
+        let (store, _dir) = setup(cx);
+        store.update(cx, |s, cx| s.on_event(notified(tall(1)), cx));
+        cx.run_until_parked();
+        draw(cx);
+        cx.run_until_parked();
+        let content = fitted(cx);
+        assert!(content > px(EST_CARD));
+        let h = handle(cx).unwrap();
+        cx.simulate_window_resize(h.into(), size(px(WIDTH), px(EST_CARD)));
+        cx.run_until_parked();
+        draw(cx);
+        cx.run_until_parked();
+        assert_eq!(window_height(cx), content);
+    }
+
+    #[gpui::test]
+    fn replaced_with_short_card_shrinks(cx: &mut TestAppContext) {
+        let (store, _dir) = setup(cx);
+        store.update(cx, |s, cx| s.on_event(notified(tall(1)), cx));
+        cx.run_until_parked();
+        draw(cx);
+        let tall_h = fitted(cx);
+        store.update(cx, |s, cx| {
+            s.on_event(notified(note(1, Urgency::Normal)), cx)
+        });
+        cx.run_until_parked();
+        draw(cx);
+        let short_h = fitted(cx);
+        assert!(
+            short_h > px(0.) && short_h < tall_h,
+            "{short_h:?} < {tall_h:?}"
+        );
+        assert!(short_h < px(EST_CARD), "{short_h:?} < {EST_CARD}");
     }
 
     #[gpui::test]
