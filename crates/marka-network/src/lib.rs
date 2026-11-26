@@ -1,3 +1,4 @@
+mod indicator;
 mod page;
 mod service;
 pub mod state;
@@ -8,6 +9,7 @@ use gpui::{App, AppContext as _, Entity, Global};
 use marka_net::Client;
 use marka_ui::tile::{Tile, tile as ui_tile};
 
+pub use crate::indicator::Indicator;
 pub use crate::page::{NetworkPage, page_actions};
 use crate::service::{run, watch};
 use crate::state::{Action, NetState, tile_view};

@@ -6,6 +6,7 @@ use gpui::{
     prelude::*,
     px,
 };
+use marka_network::Indicator;
 use marka_ui::{
     theme::{ActiveTheme, BAR_HEIGHT},
     widgets::{icon_button, pill, stub_button},
@@ -21,6 +22,7 @@ pub struct Bar {
     workspaces: Entity<Workspaces>,
     clock: Entity<Clock>,
     volume: Entity<VolumeButton>,
+    network: Entity<Indicator>,
 }
 
 impl Bar {
@@ -30,11 +32,13 @@ impl Bar {
         let workspaces = cx.new(|cx| Workspaces::new(store.clone(), cx));
         let clock = cx.new(Clock::new);
         let volume = marka_volume::bar_button(cx);
+        let network = cx.new(Indicator::new);
         Self {
             store,
             workspaces,
             clock,
             volume,
+            network,
         }
     }
 }
@@ -96,6 +100,13 @@ impl Render for Bar {
                     .items_center()
                     .justify_end()
                     .gap(px(t.shape.gap))
+                    .child(
+                        div()
+                            .id("network")
+                            .cursor_pointer()
+                            .on_click(|_, _, cx| cx.defer(marka_quickmenu::toggle))
+                            .child(self.network.clone()),
+                    )
                     .child(stub_button(&t, "tray", "icons/tray.svg"))
                     .child(self.volume.clone())
                     .child(self.clock.clone())
