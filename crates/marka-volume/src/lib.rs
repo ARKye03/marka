@@ -1,4 +1,3 @@
-mod bar;
 mod cli;
 mod format;
 mod page;
@@ -8,7 +7,6 @@ mod tile;
 use gpui::App;
 use marka_ipc::Topic;
 
-pub use bar::{VolumeButton, bar_button};
 pub use marka_audio::{Change, Origin, Target};
 pub use page::page;
 pub use store::AudioStore;

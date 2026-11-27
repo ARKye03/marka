@@ -27,17 +27,6 @@ pub(crate) fn tile_active(s: &Snapshot) -> bool {
     !degraded(s) && s.default_device(Target::Speaker).is_some_and(|d| !d.muted)
 }
 
-pub(crate) fn tooltip(s: &Snapshot) -> String {
-    if degraded(s) {
-        return "Audio unavailable".into();
-    }
-    match s.default_device(Target::Speaker) {
-        None => "No output".into(),
-        Some(d) if d.muted => "Muted".into(),
-        Some(d) => format!("Volume {}", percent(d.volume)),
-    }
-}
-
 pub(crate) fn level_icon(s: &Snapshot) -> &'static str {
     let sink = s.default_device(Target::Speaker).filter(|_| !degraded(s));
     match sink {
@@ -98,20 +87,6 @@ mod tests {
         assert!(!tile_active(&snap(Status::Ready, Some((0.64, true)))));
         assert!(!tile_active(&snap(Status::Ready, None)));
         assert!(!tile_active(&snap(Status::Connecting, Some((0.64, false)))));
-    }
-
-    #[test]
-    fn tooltip_text() {
-        assert_eq!(
-            tooltip(&snap(Status::Ready, Some((0.42, false)))),
-            "Volume 42%"
-        );
-        assert_eq!(tooltip(&snap(Status::Ready, Some((0.42, true)))), "Muted");
-        assert_eq!(
-            tooltip(&snap(Status::Unavailable, None)),
-            "Audio unavailable"
-        );
-        assert_eq!(tooltip(&snap(Status::Ready, None)), "No output");
     }
 
     #[test]

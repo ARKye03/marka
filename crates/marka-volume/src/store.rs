@@ -148,14 +148,6 @@ pub(crate) fn toggle_mute(cx: &mut App, t: Target, origin: Origin) {
     }
 }
 
-pub(crate) fn step(cx: &mut App, t: Target, delta: f32, origin: Origin) {
-    let store = store(cx);
-    let s = store.read(cx);
-    if !degraded(&s.snapshot) {
-        s.audio.step(t, delta, origin);
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use marka_audio::Status;

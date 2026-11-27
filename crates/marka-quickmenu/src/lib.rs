@@ -38,6 +38,14 @@ pub fn toggle(cx: &mut App) {
     }
 }
 
+pub fn toggle_network(cx: &mut App) {
+    toggle(cx);
+    if let Some(handle) = cx.global::<Services>().window {
+        let _ = handle.update(cx, |menu, _, cx| menu.set_page(page::Page::Network, cx));
+        marka_network::scan(cx);
+    }
+}
+
 /// Dropping the window drops the view, so the next open starts on the main page.
 pub fn close(cx: &mut App) {
     if let Some(handle) = cx.global_mut::<Services>().window.take() {
