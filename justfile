@@ -3,6 +3,7 @@ set shell := ["bash", "-euo", "pipefail", "-c"]
 prefix := env("PREFIX", env("HOME") / ".local")
 bindir := prefix / "bin"
 bin := bindir / "marka"
+appdir := env("XDG_DATA_HOME", env("HOME") / ".local/share") / "applications"
 unitdir := env("XDG_CONFIG_HOME", env("HOME") / ".config") / "systemd/user"
 packages := "marka marka-clip marka-wall marka-net marka-bluez"
 bins := "marka marka-clip marka-wall marka-net marka-bt"
@@ -32,6 +33,7 @@ fmt:
 install: build
     for b in {{bins}}; do install -Dm755 target/release/$b {{bindir}}/$b; done
     for d in {{daemons}}; do sed 's|%h/.local/bin|{{bindir}}|' contrib/systemd/$d.service | install -Dm644 /dev/stdin {{unitdir}}/$d.service; done
+    install -Dm644 contrib/marka-settings.desktop {{appdir}}/marka-settings.desktop
     systemctl --user daemon-reload
     @echo "installed {{bins}} to {{bindir}}"
     @echo "first time: systemctl --user enable --now {{ append(".service", daemons) }}"
@@ -40,6 +42,7 @@ install: build
 uninstall:
     for b in {{bins}}; do rm -f {{bindir}}/$b; done
     for d in {{daemons}}; do rm -f {{unitdir}}/$d.service; done
+    rm -f {{appdir}}/marka-settings.desktop
 
 # Rebuild, install, and restart the shell and running daemons
 reload: install

@@ -23,14 +23,15 @@ The dock writes `dispatch <lua>` to the Hyprland request socket; each replies `o
 
 ## Dock settings
 
-`dock` keys in `$XDG_STATE_HOME/marka/settings.json` (default `~/.local/state/marka/settings.json`):
+`dock` keys in `$XDG_CONFIG_HOME/marka/settings.toml` (default `~/.config/marka/settings.toml`; an old `~/.local/state/marka/settings.json` is migrated once and left in place).
+
+Pins are state, not config: `$XDG_STATE_HOME/marka/dock.json`.
 
 - `position`: `left` | `bottom` | `right` (default `bottom`). Read at startup only.
 - `visibility`: `always` | `autohide` (default `always`). Read at startup only.
 - `animate`: `true` | `false` (default `true`). `false` turns off the autohide slide, icon hover zoom and launch pulse. Read at startup only.
-- `pinned`: desktop IDs in order, e.g. `["firefox.desktop"]`. Absent seeds the defaults once; `[]` means no pins.
 - After editing the file, run `marka reload`.
-- An unknown or wrongly typed value resets only that key. An unparsable file is copied to `settings.json.bak` and defaults are used.
+- An unknown or wrongly typed value resets only that key. An unparsable file is copied to `settings.toml.bak` and defaults are used.
 
 ## Binds and daemons
 

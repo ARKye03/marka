@@ -5,7 +5,6 @@ mod night;
 mod page;
 mod sections;
 mod services;
-mod theme_page;
 mod view;
 
 use gpui::App;

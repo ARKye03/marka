@@ -22,7 +22,7 @@ use marka_ui::{
 use crate::layout::{LINE, Visible, main_height};
 use crate::page::Page;
 use crate::services::{self, Services};
-use crate::{night, sections, theme_page};
+use crate::{night, sections};
 
 actions!(quickmenu, [Close]);
 
@@ -237,7 +237,6 @@ impl Render for QuickMenu {
         let body: Vec<gpui::AnyElement> = match self.page {
             Page::Main => sections::main_page(self, cx),
             Page::NightLight => night::page(self, cx),
-            Page::Theme => theme_page::page(self, cx),
             Page::Network => vec![
                 sections::page_header(Page::Network, cx)
                     .child(div().flex_1())
@@ -254,7 +253,6 @@ impl Render for QuickMenu {
                 sections::page_header(Page::Audio, cx).into_any_element(),
                 marka_volume::page(cx).into_any_element(),
             ],
-            page => sections::sub_page(page, cx),
         };
         let t = cx.theme();
         let (p, s) = (t.palette, t.shape);

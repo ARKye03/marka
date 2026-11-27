@@ -1,0 +1,8 @@
+[Desktop Entry]
+Type=Application
+Name=Marka Settings
+Comment=Configure the Marka shell
+Exec=marka toggle settings
+Icon=preferences-system
+Categories=Settings;DesktopSettings;
+Terminal=false

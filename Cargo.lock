@@ -4160,7 +4160,6 @@ dependencies = [
  "marka-settings",
  "marka-system",
  "marka-ui",
- "smol",
 ]
 
 [[package]]
@@ -4366,7 +4365,6 @@ dependencies = [
  "marka-settings",
  "marka-system",
  "marka-ui",
- "smol",
  "tempfile",
  "url",
 ]

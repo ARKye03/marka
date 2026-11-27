@@ -4,9 +4,9 @@ use gpui::{
     AnyElement, ClickEvent, Context, Div, Hsla, IntoElement, SharedString, div, img, prelude::*, px,
 };
 use marka_gamma::Status;
-use marka_settings::Mode;
 use marka_system::{ChargeState, battery_line};
 use marka_ui::{
+    commands,
     segmented::segmented,
     session::{confirm_accepts, row_actions},
     theme::{ActiveTheme, Palette},
@@ -20,7 +20,7 @@ use crate::layout::{
 };
 use crate::page::Page;
 use crate::services::{self, Services};
-use crate::view::QuickMenu;
+use crate::view::{QuickMenu, close_window};
 
 const AVATAR: f32 = 30.;
 
@@ -37,22 +37,6 @@ pub(crate) fn main_page(menu: &QuickMenu, cx: &mut Context<QuickMenu>) -> Vec<An
     }
     rows.push(session(menu, cx).into_any_element());
     rows
-}
-
-pub(crate) fn sub_page(page: Page, cx: &mut Context<QuickMenu>) -> Vec<AnyElement> {
-    let muted = cx.theme().palette.muted_foreground;
-    vec![
-        page_header(page, cx).into_any_element(),
-        div()
-            .flex_1()
-            .flex()
-            .items_center()
-            .justify_center()
-            .text_sm()
-            .text_color(muted)
-            .child("Coming soon")
-            .into_any_element(),
-    ]
 }
 
 pub(crate) fn page_header(page: Page, cx: &mut Context<QuickMenu>) -> Div {
@@ -73,10 +57,6 @@ pub(crate) fn page_header(page: Page, cx: &mut Context<QuickMenu>) -> Div {
 
 fn header(cx: &mut Context<QuickMenu>) -> impl IntoElement {
     let t = cx.theme().clone();
-    let theme_icon = match t.mode {
-        Mode::Light => "icons/sun.svg",
-        Mode::Dark => "icons/moon.svg",
-    };
     div()
         .h(px(header_h(&t.shape)))
         .flex()
@@ -85,15 +65,14 @@ fn header(cx: &mut Context<QuickMenu>) -> impl IntoElement {
         .gap(px(t.shape.gap))
         .child(icon_button(
             &t,
-            "theme",
-            theme_icon,
-            cx.listener(|this, _, _, cx| this.set_page(Page::Theme, cx)),
-        ))
-        .child(icon_button(
-            &t,
             "settings",
             "icons/settings.svg",
-            cx.listener(|this, _, _, cx| this.set_page(Page::Settings, cx)),
+            cx.listener(|_, _, window, cx| {
+                close_window(window, cx);
+                cx.defer(|cx| {
+                    commands::toggle_window(cx, "settings");
+                });
+            }),
         ))
 }
 
