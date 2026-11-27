@@ -55,13 +55,11 @@ pub fn run(args: &DaemonArgs) -> ExitCode {
         log::error!("neither XDG_STATE_HOME nor HOME is set");
         return ExitCode::FAILURE;
     };
-    let state = startup(load(&path), usable_images(&args.images));
-    save_state(&state, &path);
-    let code = smol::block_on(daemon(state, path));
+    let code = smol::block_on(daemon(&args.images, path));
     ExitCode::from(u8::try_from(code).unwrap_or(1))
 }
 
-async fn daemon(state: State, path: PathBuf) -> i32 {
+async fn daemon(images: &[PathBuf], path: PathBuf) -> i32 {
     let conn = match Builder::session() {
         Ok(b) => b.build().await,
         Err(e) => Err(e),
@@ -88,6 +86,10 @@ async fn daemon(state: State, path: PathBuf) -> i32 {
         }
         return 1;
     }
+
+    // Only after the name is ours: a second daemon must not touch the running one's state.
+    let state = startup(load(&path), usable_images(images));
+    save_state(&state, &path);
 
     let wayland: Arc<OnceLock<Wayland>> = Arc::new(OnceLock::new());
     let paint = {
