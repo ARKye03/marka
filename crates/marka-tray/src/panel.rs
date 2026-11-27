@@ -1,6 +1,7 @@
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
+use std::time::Duration;
 
 use gpui::{
     AnyElement, App, AppContext as _, AsyncApp, Bounds, ClickEvent, Context, ElementId,
@@ -29,6 +30,10 @@ use crate::{Anchor, Services, right_margin};
 actions!(tray, [Close]);
 
 const CONTEXT: &str = "Tray";
+
+/// Focus follows the mouse, so crossing a tiled window on the way to the panel
+/// deactivates it; it closes only if the pointer is still away after this.
+const DISMISS_GRACE: Duration = Duration::from_millis(400);
 const COLS: usize = 4;
 const CELL: f32 = 40.;
 const LINE: f32 = 20.;
@@ -138,8 +143,9 @@ fn chrome(s: &Shape) -> f32 {
     2. * (s.gap + s.border_width)
 }
 
-fn grid_width(s: &Shape) -> f32 {
-    COLS as f32 * CELL + (COLS - 1) as f32 * s.gap + chrome(s)
+fn grid_width(entries: usize, s: &Shape) -> f32 {
+    let cols = entries.clamp(1, COLS);
+    cols as f32 * CELL + (cols - 1) as f32 * s.gap + chrome(s)
 }
 
 fn grid_height(entries: usize, s: &Shape) -> f32 {
@@ -179,7 +185,10 @@ pub(crate) fn open(cx: &mut App) -> gpui::Result<WindowHandle<TrayPanel>> {
             titlebar: None,
             window_bounds: Some(WindowBounds::Windowed(Bounds {
                 origin: point(px(0.), px(0.)),
-                size: size(px(grid_width(&shape)), px(grid_height(entries, &shape))),
+                size: size(
+                    px(grid_width(entries, &shape)),
+                    px(grid_height(entries, &shape)),
+                ),
             })),
             app_id: Some("marka".to_string()),
             window_background: WindowBackgroundAppearance::Transparent,
@@ -228,6 +237,8 @@ pub(crate) struct TrayPanel {
     /// Deactivation closes only after the first activation: one can arrive on map
     /// before the compositor grants focus.
     was_active: bool,
+    window_hovered: bool,
+    dismiss_task: Option<Task<()>>,
     _subscriptions: [Subscription; 2],
 }
 
@@ -240,8 +251,9 @@ impl TrayPanel {
             cx.observe_window_activation(window, |this, window, cx| {
                 if window.is_window_active() {
                     this.was_active = true;
+                    this.dismiss_task = None;
                 } else if this.was_active {
-                    this.close(window, cx);
+                    this.dismiss_unless_hovered(window, cx);
                 }
             }),
             cx.observe_in(&tray, window, |this, tray, window, cx| {
@@ -263,8 +275,21 @@ impl TrayPanel {
             drops: Vec::new(),
             focus,
             was_active: false,
+            window_hovered: false,
+            dismiss_task: None,
             _subscriptions: subscriptions,
         }
+    }
+
+    fn dismiss_unless_hovered(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.dismiss_task = Some(cx.spawn_in(window, async move |this, cx| {
+            cx.background_executor().timer(DISMISS_GRACE).await;
+            let _ = this.update_in(cx, |this, window, cx| {
+                if !window.is_window_active() && !window.is_window_hovered() {
+                    this.close(window, cx);
+                }
+            });
+        }));
     }
 
     fn close(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -443,9 +468,9 @@ impl TrayPanel {
         cx.notify();
     }
 
-    fn width(&self, s: &Shape) -> f32 {
+    fn width(&self, s: &Shape, cx: &App) -> f32 {
         match &self.page {
-            Page::Grid => grid_width(s),
+            Page::Grid => grid_width(self.tray.read(cx).entries.len(), s),
             Page::Menu(_) => MENU_W,
         }
     }
@@ -658,6 +683,13 @@ impl Render for Tip {
 
 impl Render for TrayPanel {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let hovered = window.is_window_hovered();
+        if std::mem::replace(&mut self.window_hovered, hovered)
+            && !hovered
+            && !window.is_window_active()
+        {
+            self.dismiss_unless_hovered(window, cx);
+        }
         let pending = self
             .tray
             .update(cx, |t, _| std::mem::take(&mut t.pending_drops));
@@ -665,7 +697,7 @@ impl Render for TrayPanel {
             cx.drop_image(image, Some(window));
         }
         let t = cx.theme().clone();
-        let want_w = px(self.width(&t.shape));
+        let want_w = px(self.width(&t.shape, cx));
         let body = match &self.page {
             Page::Grid => self.grid(cx),
             Page::Menu(view) => self.menu_page(view, cx),
@@ -711,6 +743,19 @@ mod tests {
 
     use super::*;
     use crate::button::TrayButton;
+
+    #[test]
+    fn grid_width_caps_at_four_columns() {
+        let s = Shape {
+            radius: 8.,
+            padding: 4.,
+            gap: 4.,
+            border_width: 1.,
+        };
+        assert_eq!(grid_width(0, &s), grid_width(1, &s));
+        assert!(grid_width(1, &s) < grid_width(2, &s));
+        assert_eq!(grid_width(4, &s), grid_width(9, &s));
+    }
 
     fn node(id: i32, children: Vec<MenuNode>) -> MenuNode {
         MenuNode {
