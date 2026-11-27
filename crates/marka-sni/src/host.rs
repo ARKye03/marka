@@ -111,13 +111,14 @@ async fn run_item(
         Ok(i) => i,
         Err(e) => return log::debug!("tray: skipping {id}: {e}"),
     };
+    announced.store(true, Ordering::SeqCst);
     if tx
         .try_send(TrayEvent::Added(id.clone(), item.clone()))
         .is_err()
     {
+        announced.store(false, Ordering::SeqCst);
         return;
     }
-    announced.store(true, Ordering::SeqCst);
     while next_burst(&mut stream).await {
         match fetch(&conn, &id, limit).await {
             Ok(next) if next != item => {
