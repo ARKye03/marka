@@ -123,7 +123,7 @@ mod tests {
     #[gpui::test]
     fn burst_keeps_one_window(cx: &mut TestAppContext) {
         let dir = tempfile::tempdir().unwrap();
-        let path = dir.path().join("settings.json");
+        let path = dir.path().join("settings.toml");
         cx.update(|cx| {
             settings_store::init(cx, path);
             marka_ui::theme::apply(cx, builtin(), Mode::Dark);

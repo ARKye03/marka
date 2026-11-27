@@ -405,7 +405,7 @@ mod tests {
     fn mount(cx: &mut TestAppContext, n: Notification, mode: CardMode) {
         let dir = tempfile::tempdir().unwrap();
         cx.update(|cx| {
-            settings_store::init(cx, dir.path().join("settings.json"));
+            settings_store::init(cx, dir.path().join("settings.toml"));
             marka_ui::theme::apply(cx, builtin(), Mode::Dark);
         });
         let store = cx.update(|cx| cx.new(|_| Store::for_test(dir.path().join("state"))));

@@ -71,7 +71,7 @@ pub struct Options {
 }
 
 pub fn default_path() -> PathBuf {
-    marka_settings::default_path().with_file_name("capture.json")
+    marka_settings::state_dir().join("capture.json")
 }
 
 fn sibling(path: &Path, suffix: &str) -> PathBuf {

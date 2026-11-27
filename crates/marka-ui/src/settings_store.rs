@@ -62,7 +62,7 @@ mod tests {
     #[gpui::test]
     fn updates_keep_other_fields(cx: &mut gpui::TestAppContext) {
         let dir = tempfile::tempdir().unwrap();
-        let path = dir.path().join("settings.json");
+        let path = dir.path().join("settings.toml");
         cx.update(|cx| {
             init(cx, path.clone());
             update(cx, |s| s.theme = "nord".into());
@@ -76,7 +76,7 @@ mod tests {
     #[gpui::test]
     fn reload_reads_file_and_notifies(cx: &mut gpui::TestAppContext) {
         let dir = tempfile::tempdir().unwrap();
-        let path = dir.path().join("settings.json");
+        let path = dir.path().join("settings.toml");
         let fired = std::rc::Rc::new(std::cell::Cell::new(0));
         cx.update(|cx| {
             init(cx, path.clone());
@@ -100,7 +100,7 @@ mod tests {
     #[gpui::test]
     fn reload_keeps_settings_on_parse_error(cx: &mut gpui::TestAppContext) {
         let dir = tempfile::tempdir().unwrap();
-        let path = dir.path().join("settings.json");
+        let path = dir.path().join("settings.toml");
         cx.update(|cx| {
             init(cx, path.clone());
             update(cx, |s| s.theme = "nord".into());
@@ -119,7 +119,7 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let fired = std::rc::Rc::new(std::cell::Cell::new(0));
         cx.update(|cx| {
-            init(cx, dir.path().join("settings.json"));
+            init(cx, dir.path().join("settings.toml"));
             let f = fired.clone();
             cx.observe_global::<SettingsStore>(move |_| f.set(f.get() + 1))
                 .detach();
