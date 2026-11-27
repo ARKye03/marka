@@ -84,11 +84,7 @@ mod tests {
     use marka_ui::theme::{ActiveTheme, builtin, parse};
 
     use super::*;
-
-    fn init(cx: &mut App, dir: &std::path::Path) {
-        settings_store::init(cx, dir.join("settings.toml"), dir.join("dock.json"));
-        theme::apply(cx, builtin(), Mode::Dark);
-    }
+    use crate::pages::test_util::init;
 
     #[test]
     fn single_mode_theme_hides_other_mode() {

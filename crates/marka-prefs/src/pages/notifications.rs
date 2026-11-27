@@ -2,7 +2,7 @@ use gpui::{App, IntoElement, div, prelude::*, px};
 use marka_ui::settings_store;
 use marka_ui::theme::Theme;
 
-use super::toggle_row;
+use marka_ui::widgets::checkbox_row;
 
 pub(crate) fn toggle_dnd(cx: &mut App) {
     settings_store::update(cx, |s| s.dnd = !s.dnd);
@@ -13,7 +13,7 @@ pub(crate) fn render(t: &Theme, cx: &App) -> impl IntoElement {
         .flex()
         .flex_col()
         .gap(px(t.shape.gap))
-        .child(toggle_row(
+        .child(checkbox_row(
             t,
             "dnd",
             "Do Not Disturb",

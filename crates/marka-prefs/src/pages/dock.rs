@@ -4,7 +4,9 @@ use marka_ui::segmented::segmented;
 use marka_ui::settings_store;
 use marka_ui::theme::Theme;
 
-use super::{label, toggle_row};
+use marka_ui::widgets::checkbox_row;
+
+use super::label;
 
 pub(crate) fn set_position(cx: &mut App, position: Position) {
     settings_store::update(cx, |s| s.dock.position = position);
@@ -69,7 +71,7 @@ pub(crate) fn render(t: &Theme, cx: &App) -> impl IntoElement {
             Some(dock.visibility),
             |v, _, cx| set_visibility(cx, v),
         ))
-        .child(toggle_row(
+        .child(checkbox_row(
             t,
             "dock-animate",
             "Animate",

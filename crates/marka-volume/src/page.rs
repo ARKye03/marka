@@ -12,7 +12,7 @@ use marka_ui::{
     settings_store,
     slider::{Slider, SliderEvent},
     theme::{self, ActiveTheme, Theme},
-    widgets::{icon, icon_button, icon_button_state},
+    widgets::{checkbox_row, icon, icon_button, icon_button_state},
 };
 
 use crate::format::{degraded, level_icon, percent};
@@ -20,7 +20,6 @@ use crate::store::{set_master, set_stream, store, toggle_mute};
 
 const MASTER: [Target; 2] = [Target::Speaker, Target::Mic];
 const PERCENT_W: f32 = 44.;
-const CHECKBOX: f32 = 18.;
 
 pub struct AudioPage {
     master: [Entity<Slider>; 2],
@@ -314,38 +313,6 @@ fn device_rows(
     rows
 }
 
-fn boost_row(t: &Theme, on: bool) -> impl IntoElement {
-    let p = t.palette;
-    div()
-        .id("audio-boost")
-        .flex_none()
-        .flex()
-        .items_center()
-        .justify_between()
-        .px(px(t.shape.padding))
-        .py(px(t.shape.gap))
-        .rounded(px(t.shape.radius))
-        .cursor_pointer()
-        .hover(|s| s.bg(p.foreground.opacity(0.12)))
-        .on_click(|_, _, cx| settings_store::update(cx, |s| s.audio_boost = !s.audio_boost))
-        .child(div().text_sm().child("Allow above 100%"))
-        .child(
-            div()
-                .size(px(CHECKBOX))
-                .flex()
-                .items_center()
-                .justify_center()
-                .rounded(px(t.shape.inner_radius().max(3.)))
-                .border(px(t.shape.border_width))
-                .border_color(if on { p.primary } else { p.border })
-                .when(on, |d| {
-                    d.bg(p.primary).child(
-                        icon("icons/check.svg", p.primary_foreground).size(px(CHECKBOX - 4.)),
-                    )
-                }),
-        )
-}
-
 impl Render for AudioPage {
     fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let t = cx.theme().clone();
@@ -411,7 +378,13 @@ impl Render for AudioPage {
             .flex_col()
             .gap(px(t.shape.gap))
             .child(body)
-            .child(boost_row(&t, boost))
+            .child(checkbox_row(
+                &t,
+                "audio-boost",
+                "Allow above 100%",
+                boost,
+                |cx| settings_store::update(cx, |s| s.audio_boost = !s.audio_boost),
+            ))
     }
 }
 

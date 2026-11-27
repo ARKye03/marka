@@ -1,13 +1,14 @@
 use gpui::{
     AnyElement, App, AppContext as _, Bounds, Context, FocusHandle, IntoElement, KeyBinding,
-    Render, Window, WindowBackgroundAppearance, WindowBounds, WindowHandle, WindowKind,
-    WindowOptions, actions, div,
+    Render, Subscription, Window, WindowBackgroundAppearance, WindowBounds, WindowHandle,
+    WindowKind, WindowOptions, actions, div,
     layer_shell::{Anchor, KeyboardInteractivity, Layer, LayerShellOptions},
     point,
     prelude::*,
     px, size,
 };
 use marka_ui::pointer::{OUTSIDE, clear_stale_pointer};
+use marka_ui::settings_store::SettingsStore;
 use marka_ui::theme::{ActiveTheme, Theme, ThemeDef, discover};
 use marka_ui::widgets::{icon, icon_button};
 
@@ -56,6 +57,7 @@ pub(crate) struct SettingsView {
     section: Section,
     themes: Vec<ThemeDef>,
     focus: FocusHandle,
+    _settings: Subscription,
 }
 
 impl SettingsView {
@@ -67,6 +69,7 @@ impl SettingsView {
             section: Section::Appearance,
             themes: discover(),
             focus,
+            _settings: cx.observe_global::<SettingsStore>(|_, cx| cx.notify()),
         }
     }
 
@@ -187,5 +190,35 @@ impl Render for SettingsView {
                             .child(self.content(&t, cx)),
                     ),
             )
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::{cell::Cell, rc::Rc};
+
+    use gpui::TestAppContext;
+    use marka_ui::settings_store;
+
+    use super::*;
+    use crate::pages::test_util::init;
+
+    #[gpui::test]
+    fn settings_change_notifies_view(cx: &mut TestAppContext) {
+        let dir = tempfile::tempdir().unwrap();
+        let handle = cx.update(|cx| {
+            init(cx, dir.path());
+            open(cx).unwrap()
+        });
+        let notified = Rc::new(Cell::new(0));
+        cx.update(|cx| {
+            let view = handle.entity(cx).unwrap();
+            let n = notified.clone();
+            cx.observe(&view, move |_, _| n.set(n.get() + 1)).detach();
+            settings_store::update(cx, |s| s.dnd = !s.dnd);
+        });
+        assert_eq!(notified.get(), 1);
+        cx.update_window(handle.into(), |_, window, cx| window.draw(cx).clear(cx))
+            .unwrap();
     }
 }
