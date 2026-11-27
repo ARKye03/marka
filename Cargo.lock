@@ -4345,6 +4345,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "marka-overview"
+version = "0.1.0"
+dependencies = [
+ "marka-hyprland",
+]
+
+[[package]]
 name = "marka-powermenu"
 version = "0.1.0"
 dependencies = [
