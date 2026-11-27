@@ -6,6 +6,7 @@ use crate::page::Page;
 use crate::sections::page_header;
 use crate::services;
 use crate::view::QuickMenu;
+use crate::wall;
 
 pub(crate) fn page(menu: &QuickMenu, cx: &mut Context<QuickMenu>) -> Vec<AnyElement> {
     let t = cx.theme().clone();
@@ -46,6 +47,7 @@ pub(crate) fn page(menu: &QuickMenu, cx: &mut Context<QuickMenu>) -> Vec<AnyElem
                 services::select_mode(cx, mode)
             }))
             .into_any_element(),
+        wall::row(cx),
         div()
             .flex_none()
             .text_xs()

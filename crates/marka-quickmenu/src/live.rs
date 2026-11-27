@@ -16,6 +16,7 @@ use smol::stream::{Stream, StreamExt};
 use crate::caffeine::CaffeineState;
 use crate::clip::{ClipUi, apply_read};
 use crate::services::Services;
+use crate::wall::WallUi;
 
 const CAFFEINE_TICK: Duration = Duration::from_secs(60);
 pub(crate) const BUS_TIMEOUT: Duration = Duration::from_secs(5);
@@ -27,6 +28,7 @@ pub(crate) struct Live {
     pub gamma: Status,
     pub clip: ClipUi,
     pub caffeine: CaffeineState,
+    pub wall: WallUi,
 }
 
 impl Live {
@@ -37,6 +39,7 @@ impl Live {
             gamma,
             clip: ClipUi::default(),
             caffeine: CaffeineState::default(),
+            wall: WallUi::default(),
         }
     }
 }
@@ -53,7 +56,7 @@ fn set<T: PartialEq>(live: &Entity<Live>, cx: &mut AsyncApp, slot: fn(&mut Live)
 
 /// Waits for the next change, then swallows the rest of its burst: one real change
 /// arrives as several property signals.
-async fn next_burst(changes: &mut (impl Stream<Item = ()> + Unpin)) -> bool {
+pub(crate) async fn next_burst(changes: &mut (impl Stream<Item = ()> + Unpin)) -> bool {
     if changes.next().await.is_none() {
         return false;
     }
