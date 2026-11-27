@@ -1,0 +1,14 @@
+[Unit]
+Description=Marka wallpaper daemon
+PartOf=graphical-session.target
+After=graphical-session.target
+StartLimitIntervalSec=0
+
+[Service]
+ExecStart=%h/.cargo/bin/marka-wall daemon
+Restart=on-failure
+RestartSec=2
+RestartPreventExitStatus=78
+
+[Install]
+WantedBy=graphical-session.target
