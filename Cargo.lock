@@ -4060,6 +4060,7 @@ dependencies = [
  "log",
  "marka-bar",
  "marka-bluetooth",
+ "marka-caffeine",
  "marka-capture-ui",
  "marka-dock",
  "marka-ipc",
@@ -4108,6 +4109,7 @@ dependencies = [
  "chrono",
  "gpui",
  "log",
+ "marka-caffeine",
  "marka-capture-ui",
  "marka-hyprland",
  "marka-network",
@@ -4146,6 +4148,18 @@ dependencies = [
  "smol",
  "tempfile",
  "zbus 5.19.0",
+]
+
+[[package]]
+name = "marka-caffeine"
+version = "0.1.0"
+dependencies = [
+ "gpui",
+ "log",
+ "marka-settings",
+ "marka-system",
+ "marka-ui",
+ "smol",
 ]
 
 [[package]]

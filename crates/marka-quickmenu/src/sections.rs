@@ -1,23 +1,19 @@
 use std::path::PathBuf;
-use std::time::Instant;
 
 use gpui::{
-    AnyElement, ClickEvent, Context, Div, Hsla, IntoElement, MouseButton, SharedString, div, img,
-    prelude::*, px,
+    AnyElement, ClickEvent, Context, Div, Hsla, IntoElement, SharedString, div, img, prelude::*, px,
 };
 use marka_gamma::Status;
 use marka_settings::Mode;
 use marka_system::{ChargeState, battery_line};
 use marka_ui::{
-    popover::{menu_item, menu_label, popover},
     segmented::segmented,
     session::{confirm_accepts, row_actions},
     theme::{ActiveTheme, Palette},
     tile::{Tile, tile},
-    widgets::{icon, icon_button, icon_button_state},
+    widgets::{icon, icon_button},
 };
 
-use crate::caffeine::{CaffeineState, Preset};
 use crate::clip;
 use crate::layout::{
     BATTERY_H, BRIGHTNESS_H, DEGRADED_H, DIVIDER_H, SESSION_H, header_h, profiles_h, tiles_h,
@@ -31,7 +27,7 @@ const AVATAR: f32 = 30.;
 pub(crate) fn main_page(menu: &QuickMenu, cx: &mut Context<QuickMenu>) -> Vec<AnyElement> {
     let border = cx.theme().palette.border;
     let mut rows = vec![
-        header(menu, cx).into_any_element(),
+        header(cx).into_any_element(),
         tiles(cx).into_any_element(),
         divider(border).into_any_element(),
     ];
@@ -75,7 +71,7 @@ pub(crate) fn page_header(page: Page, cx: &mut Context<QuickMenu>) -> Div {
         .child(div().text_sm().child(page.title()))
 }
 
-fn header(menu: &QuickMenu, cx: &mut Context<QuickMenu>) -> impl IntoElement {
+fn header(cx: &mut Context<QuickMenu>) -> impl IntoElement {
     let t = cx.theme().clone();
     let theme_icon = match t.mode {
         Mode::Light => "icons/sun.svg",
@@ -93,82 +89,12 @@ fn header(menu: &QuickMenu, cx: &mut Context<QuickMenu>) -> impl IntoElement {
             theme_icon,
             cx.listener(|this, _, _, cx| this.set_page(Page::Theme, cx)),
         ))
-        .child(caffeine_button(menu, cx))
         .child(icon_button(
             &t,
             "settings",
             "icons/settings.svg",
             cx.listener(|this, _, _, cx| this.set_page(Page::Settings, cx)),
         ))
-}
-
-fn caffeine_button(menu: &QuickMenu, cx: &mut Context<QuickMenu>) -> impl IntoElement {
-    let t = cx.theme().clone();
-    let available = services::caffeine_available(cx);
-    let caffeine = cx.global::<Services>().live.read(cx).caffeine.clone();
-    let active = caffeine.is_active();
-    let open = available && menu.caffeine_menu_open;
-    let dropdown = open.then(|| caffeine_menu(&caffeine, cx));
-    icon_button_state(&t, "coffee", "icons/coffee.svg", active, !available)
-        .when(available, |b| {
-            // The popover's outside-click dismiss runs first (capture phase), so these must
-            // set the state, not toggle it.
-            b.on_click(cx.listener(|this, _, _, cx| {
-                this.caffeine_menu_open = false;
-                services::caffeine_toggle(cx);
-                cx.notify();
-            }))
-            .on_mouse_down(
-                MouseButton::Right,
-                cx.listener(|this, _, _, cx| {
-                    this.caffeine_menu_open = true;
-                    cx.notify();
-                }),
-            )
-        })
-        .children(dropdown)
-}
-
-fn caffeine_menu(caffeine: &CaffeineState, cx: &mut Context<QuickMenu>) -> AnyElement {
-    let t = cx.theme().clone();
-    let mut rows = vec![menu_label(&t, caffeine.label(Instant::now())).into_any_element()];
-    for preset in Preset::ALL {
-        rows.push(
-            menu_item(
-                &t,
-                preset.label(),
-                preset.label(),
-                false,
-                cx.listener(move |this, _, _, cx| {
-                    this.caffeine_menu_open = false;
-                    services::caffeine_start(cx, preset);
-                    cx.notify();
-                }),
-            )
-            .into_any_element(),
-        );
-    }
-    if caffeine.is_active() {
-        rows.push(
-            menu_item(
-                &t,
-                "caffeine-off",
-                "Turn off",
-                false,
-                cx.listener(|this, _, _, cx| {
-                    this.caffeine_menu_open = false;
-                    services::caffeine_stop(cx);
-                    cx.notify();
-                }),
-            )
-            .into_any_element(),
-        );
-    }
-    let dismiss = cx.listener(|this, _: &(), _, cx| this.close_caffeine_menu(cx));
-    popover(&t, "caffeine-menu", rows, move |window, cx| {
-        dismiss(&(), window, cx)
-    })
-    .into_any_element()
 }
 
 fn tiles(cx: &mut Context<QuickMenu>) -> impl IntoElement {

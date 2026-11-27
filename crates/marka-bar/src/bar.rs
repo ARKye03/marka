@@ -111,6 +111,7 @@ impl Render for Bar {
                             .on_click(|_, _, cx| cx.defer(marka_quickmenu::toggle_network))
                             .child(self.network.clone()),
                     )
+                    .child(marka_caffeine::button(cx))
                     .child(self.capture_chip.clone())
                     .child(marka_tray::button(cx))
                     .child(self.clock.clone())

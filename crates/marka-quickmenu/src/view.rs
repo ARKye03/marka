@@ -71,7 +71,6 @@ fn read_uptime() -> Option<Duration> {
 pub(crate) struct QuickMenu {
     pub(crate) page: Page,
     pub(crate) confirming: Option<Action>,
-    pub(crate) caffeine_menu_open: bool,
     pub(crate) brightness: Entity<Slider>,
     pub(crate) night: Entity<Slider>,
     pub(crate) network: Entity<NetworkPage>,
@@ -165,7 +164,6 @@ impl QuickMenu {
         Self {
             page: Page::Main,
             confirming: None,
-            caffeine_menu_open: false,
             brightness,
             night,
             network,
@@ -211,12 +209,6 @@ impl QuickMenu {
             self.themes = discover();
         }
         self.confirming = None;
-        self.caffeine_menu_open = false;
-        cx.notify();
-    }
-
-    pub(crate) fn close_caffeine_menu(&mut self, cx: &mut Context<Self>) {
-        self.caffeine_menu_open = false;
         cx.notify();
     }
 
@@ -298,9 +290,7 @@ impl Render for QuickMenu {
                 {
                     return;
                 }
-                if this.caffeine_menu_open {
-                    this.close_caffeine_menu(cx);
-                } else if this.confirming.is_some() {
+                if this.confirming.is_some() {
                     this.cancel_confirm(cx);
                 } else {
                     close_window(window, cx);
