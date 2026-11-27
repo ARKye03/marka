@@ -3,9 +3,9 @@ use std::rc::Rc;
 use std::sync::Arc;
 
 use gpui::{
-    AnyElement, App, Bounds, Context, FocusHandle, IntoElement, KeyBinding, MouseButton,
-    MouseDownEvent, Render, Task, Window, WindowBackgroundAppearance, WindowBounds, WindowHandle,
-    WindowKind, WindowOptions, actions, div, img,
+    AnyElement, App, Bounds, ClickEvent, Context, FocusHandle, IntoElement, KeyBinding,
+    MouseButton, MouseDownEvent, Render, Task, Window, WindowBackgroundAppearance, WindowBounds,
+    WindowHandle, WindowKind, WindowOptions, actions, div, img,
     layer_shell::{Anchor, KeyboardInteractivity, Layer, LayerShellOptions},
     point,
     prelude::*,
@@ -41,6 +41,44 @@ pub(crate) fn bind_keys(cx: &mut App) {
         KeyBinding::new("up", MoveUp, Some(CONTEXT)),
         KeyBinding::new("down", MoveDown, Some(CONTEXT)),
     ]);
+}
+
+#[derive(Clone)]
+pub(crate) struct DraggedCard {
+    pub addr: String,
+    pub ws: i32,
+}
+
+struct DragPreview {
+    title: String,
+    icon: Option<PathBuf>,
+}
+
+impl Render for DragPreview {
+    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let t = cx.theme();
+        let p = t.palette;
+        div()
+            .flex()
+            .items_center()
+            .gap(px(t.shape.padding))
+            .p(px(t.shape.padding))
+            .w(px(160.))
+            .rounded(px(t.shape.radius))
+            .border(px(t.shape.border_width * 2.))
+            .border_color(p.primary)
+            .bg(p.surface)
+            .child(app_icon_el(self.icon.clone(), SMALL_ICON, p.foreground))
+            .child(
+                div()
+                    .min_w_0()
+                    .flex_1()
+                    .truncate()
+                    .text_xs()
+                    .text_color(p.foreground)
+                    .child(self.title.clone()),
+            )
+    }
 }
 
 pub(crate) type Sink = Rc<dyn Fn(String)>;
@@ -203,6 +241,12 @@ impl Overview {
         window.remove_window();
     }
 
+    pub(crate) fn drop_card(&mut self, dragged: &DraggedCard, target_col: usize) {
+        if let Some(n) = model::drop_target(dragged.ws, target_col) {
+            (self.sink)(dsp::move_window_to(&dragged.addr, n));
+        }
+    }
+
     fn app_icon(&self, w: &ClientRect) -> Option<PathBuf> {
         self.matcher.lookup(&w.class, &w.class)?.icon.clone()
     }
@@ -266,19 +310,26 @@ impl Render for Overview {
                     gpui::transparent_black()
                 })
                 .child(icon(WORKSPACE_ICONS[c], color))
-                .on_mouse_down(
-                    MouseButton::Left,
-                    cx.listener(move |this, _: &MouseDownEvent, window, cx| {
-                        cx.stop_propagation();
+                .id(("header", c))
+                .occlude()
+                .on_drop(cx.listener(move |this, d: &DraggedCard, _, _| this.drop_card(d, c)))
+                .on_click(cx.listener(move |this, ev: &ClickEvent, window, _| {
+                    if ev.standard_click() {
                         this.activate(Sel::Header(c), window);
-                    }),
-                );
+                    }
+                }));
             if empty && !focused {
                 header = header.opacity(EMPTY_ALPHA);
             }
 
             let cards = col.windows.iter().enumerate().map(|(i, w)| {
                 let selected = self.sel == Sel::Card(c, i);
+                let dragged = DraggedCard {
+                    addr: w.addr.clone(),
+                    ws: w.workspace,
+                };
+                let title = card_title(w).to_owned();
+                let icon_path = self.app_icon(w);
                 let ratio = if w.size.1 > 0 {
                     (w.size.0 as f32 / w.size.1 as f32).clamp(0.5, 2.5)
                 } else {
@@ -320,15 +371,22 @@ impl Render for Overview {
                                     .child(card_title(w).to_owned()),
                             ),
                     )
-                    .on_mouse_down(
-                        MouseButton::Left,
-                        cx.listener(move |this, _: &MouseDownEvent, window, cx| {
-                            cx.stop_propagation();
+                    .id(("card", c * WORKSPACE_COUNT * 10 + i))
+                    .occlude()
+                    .on_click(cx.listener(move |this, ev: &ClickEvent, window, _| {
+                        if ev.standard_click() {
                             this.activate(Sel::Card(c, i), window);
-                        }),
-                    )
+                        }
+                    }))
+                    .on_drag(dragged, move |_, _, _, cx| {
+                        cx.new(|_| DragPreview {
+                            title: title.clone(),
+                            icon: icon_path.clone(),
+                        })
+                    })
             });
 
+            let over = p.surface;
             let mut column = div()
                 .flex_1()
                 .min_w_0()
@@ -338,7 +396,9 @@ impl Render for Overview {
                 .overflow_hidden()
                 .child(header)
                 .children(cards)
-                .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation());
+                .occlude()
+                .drag_over::<DraggedCard>(move |style, _, _, _| style.bg(over))
+                .on_drop(cx.listener(move |this, d: &DraggedCard, _, _| this.drop_card(d, c)));
             if col.more > 0 {
                 column = column.child(
                     div()
@@ -356,11 +416,21 @@ impl Render for Overview {
             .key_context(CONTEXT)
             .track_focus(&self.focus)
             .size_full()
-            .flex()
-            .gap(gap)
-            .p(gap)
+            .relative()
             .bg(p.background.opacity(BACKDROP_ALPHA))
-            .children(columns)
+            .child(div().absolute().size_full().on_mouse_down(
+                MouseButton::Left,
+                cx.listener(|_, _: &MouseDownEvent, window, _| window.remove_window()),
+            ))
+            .child(
+                div()
+                    .absolute()
+                    .size_full()
+                    .flex()
+                    .gap(gap)
+                    .p(gap)
+                    .children(columns),
+            )
             .on_action(cx.listener(|_, _: &Close, window, _| window.remove_window()))
             .on_action(cx.listener(|this, _: &Activate, window, _| {
                 let sel = this.sel;
@@ -370,10 +440,6 @@ impl Render for Overview {
             .on_action(cx.listener(|this, _: &MoveRight, _, cx| this.step(Dir::Right, cx)))
             .on_action(cx.listener(|this, _: &MoveUp, _, cx| this.step(Dir::Up, cx)))
             .on_action(cx.listener(|this, _: &MoveDown, _, cx| this.step(Dir::Down, cx)))
-            .on_mouse_down(
-                MouseButton::Left,
-                cx.listener(|_, _: &MouseDownEvent, window, _| window.remove_window()),
-            )
     }
 }
 
@@ -451,6 +517,22 @@ mod tests {
         cx.dispatch_action(MoveRight);
         cx.dispatch_action(Activate);
         assert_eq!(*sent.borrow(), [dsp::focus_workspace(2)]);
+    }
+
+    #[gpui::test]
+    fn drop_moves_only_to_another_column_and_stays_open(cx: &mut TestAppContext) {
+        let dir = tempfile::tempdir().unwrap();
+        let (view, cx, sent) = open_view(cx, dir.path());
+        view.update(cx, |v, cx| v.set_snapshot(snapshot(None), cx));
+        let card = DraggedCard {
+            addr: "b".into(),
+            ws: 3,
+        };
+        view.update(cx, |v, _| v.drop_card(&card, 2));
+        assert!(sent.borrow().is_empty());
+        view.update(cx, |v, _| v.drop_card(&card, 4));
+        assert_eq!(*sent.borrow(), [dsp::move_window_to("b", 5)]);
+        assert_eq!(cx.update(|_, cx| cx.windows().len()), 1);
     }
 
     #[gpui::test]
