@@ -121,6 +121,11 @@ impl TextInput {
         }
     }
 
+    pub fn set_placeholder(&mut self, text: impl Into<SharedString>, cx: &mut Context<Self>) {
+        self.placeholder = text.into();
+        cx.notify();
+    }
+
     fn display_text(&self) -> SharedString {
         if self.masked {
             self.content
@@ -205,6 +210,7 @@ impl TextInput {
         if self.selected_range.is_empty() {
             let next = self.next_boundary(self.cursor_offset());
             if self.cursor_offset() == next {
+                cx.propagate();
                 return;
             }
             self.select_to(next, window, cx)
@@ -816,6 +822,74 @@ mod tests {
         cx.dispatch_action(Cut);
         input.read_with(cx, |input, _| assert_eq!(input.content(), "secret12"));
         assert!(cx.read_from_clipboard().is_none());
+    }
+
+    struct Host {
+        input: Entity<TextInput>,
+        deletes: usize,
+    }
+
+    impl Render for Host {
+        fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+            div()
+                .on_action(cx.listener(|this, _: &Delete, _, _| this.deletes += 1))
+                .child(self.input.clone())
+        }
+    }
+
+    fn host(cx: &mut TestAppContext) -> (Entity<Host>, &mut gpui::VisualTestContext) {
+        cx.update(|cx| {
+            crate::theme::apply(cx, crate::theme::builtin(), marka_settings::Mode::Dark);
+            bind_keys(cx);
+        });
+        let (host, cx) = cx.add_window_view(|_, cx| Host {
+            input: cx.new(|cx| TextInput::new("", cx)),
+            deletes: 0,
+        });
+        let input = host.read_with(cx, |h, _| h.input.clone());
+        cx.update(|window, cx| window.focus(&input.focus_handle(cx), cx));
+        cx.run_until_parked();
+        input.update_in(cx, |input, window, cx| {
+            input.replace_text_in_range(None, "ab", window, cx)
+        });
+        (host, cx)
+    }
+
+    fn state(host: &Entity<Host>, cx: &mut gpui::VisualTestContext) -> (String, usize) {
+        host.read_with(cx, |h, cx| {
+            (h.input.read(cx).content().to_string(), h.deletes)
+        })
+    }
+
+    #[gpui::test]
+    fn delete_at_end_propagates(cx: &mut TestAppContext) {
+        let (host, cx) = host(cx);
+        cx.dispatch_action(Delete);
+        assert_eq!(state(&host, cx), ("ab".into(), 1));
+    }
+
+    #[gpui::test]
+    fn delete_mid_text_deletes(cx: &mut TestAppContext) {
+        let (host, cx) = host(cx);
+        cx.dispatch_action(Home);
+        cx.dispatch_action(Delete);
+        assert_eq!(state(&host, cx), ("b".into(), 0));
+    }
+
+    #[gpui::test]
+    fn delete_with_selection_deletes(cx: &mut TestAppContext) {
+        let (host, cx) = host(cx);
+        cx.dispatch_action(SelectAll);
+        cx.dispatch_action(Delete);
+        assert_eq!(state(&host, cx), ("".into(), 0));
+    }
+
+    #[gpui::test]
+    fn set_placeholder_replaces(cx: &mut TestAppContext) {
+        let (host, cx) = host(cx);
+        let input = host.read_with(cx, |h, _| h.input.clone());
+        input.update(cx, |input, cx| input.set_placeholder("x", cx));
+        input.read_with(cx, |input, _| assert_eq!(input.placeholder, "x"));
     }
 
     #[gpui::test]
