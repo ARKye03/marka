@@ -324,7 +324,7 @@ mod tests {
         assert_eq!(human_size(1 << 20), "1.0 MiB");
         assert_eq!(age(0, 30_000), "just now");
         assert_eq!(age(0, 120_000), "2 min ago");
-        assert_eq!(age(0, 2 * 3600_000), "2 h ago");
+        assert_eq!(age(0, 2 * 3_600_000), "2 h ago");
         assert_eq!(age(0, 3 * 86_400_000), "3 d ago");
         assert_eq!(age(10_000, 0), "just now");
         let mut x = t(1, false);
