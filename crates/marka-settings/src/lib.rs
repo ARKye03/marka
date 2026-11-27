@@ -236,10 +236,29 @@ impl Settings {
         if let Some(parent) = path.parent() {
             std::fs::create_dir_all(parent)?;
         }
-        let mut doc = std::fs::read_to_string(path)
-            .ok()
-            .and_then(|s| s.parse::<DocumentMut>().ok())
-            .unwrap_or_default();
+        let mut backup_err = None;
+        let mut doc = match std::fs::read(path) {
+            Ok(bytes) => std::str::from_utf8(&bytes)
+                .ok()
+                .and_then(|s| s.parse::<DocumentMut>().ok())
+                .unwrap_or_else(|| {
+                    let bak = sibling(path, ".bak");
+                    log::warn!(
+                        "settings: {} unparsable, backing up to {}",
+                        path.display(),
+                        bak.display()
+                    );
+                    if let Err(e) = std::fs::write(&bak, &bytes) {
+                        backup_err = Some(e);
+                    }
+                    DocumentMut::new()
+                }),
+            Err(e) if e.kind() == io::ErrorKind::NotFound => DocumentMut::new(),
+            Err(e) => return Err(e),
+        };
+        if let Some(e) = backup_err {
+            return Err(e);
+        }
         let new = toml_edit::ser::to_document(self).map_err(invalid)?;
         merge(doc.as_table_mut(), new.as_table());
         let tmp = sibling(path, ".tmp");
@@ -493,6 +512,7 @@ mod tests {
         s.save(&p).unwrap();
         assert!(Settings::load(&p).audio_boost);
     }
+
     #[test]
     fn save_keeps_comments_and_unknown_keys() {
         let d = tempfile::tempdir().unwrap();
@@ -517,8 +537,22 @@ mod tests {
         ] {
             assert!(out.contains(want), "missing {want:?} in:\n{out}");
         }
-        assert!(out.find("theme").unwrap() < out.find("[dock]").unwrap());
+        assert!(out.find("theme = ").unwrap() < out.find("[dock]").unwrap());
         assert_eq!(Settings::load(&p), s);
+    }
+
+    #[test]
+    fn save_over_unparsable_file_keeps_backup() {
+        let d = tempfile::tempdir().unwrap();
+        let p = d.path().join("s.toml");
+        let broken = "# hand edit\ntheme = \"nord\"\n[oops";
+        std::fs::write(&p, broken).unwrap();
+        Settings::default().save(&p).unwrap();
+        assert_eq!(
+            std::fs::read_to_string(d.path().join("s.toml.bak")).unwrap(),
+            broken
+        );
+        assert_eq!(Settings::load(&p), Settings::default());
     }
 
     #[test]
