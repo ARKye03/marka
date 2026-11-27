@@ -7,8 +7,8 @@ use marka_gamma::{Gamma, Status};
 use marka_settings::{Mode, NIGHT_TEMP_MAX, NIGHT_TEMP_MIN, NIGHT_TEMP_STEP, Settings};
 use marka_system::backlight::SYS_ROOT;
 use marka_system::{
-    Backlight, BacklightWatch, ClipState, Clipboard, Coalescer, Inhibitor, Logind, PowerProfiles,
-    Profile,
+    Backlight, BacklightWatch, ClipState, Clipboard, Coalescer, Inhibitor, Logind, Origin,
+    PowerProfiles, Profile, Wallpaper, bounded,
 };
 use marka_ui::settings_store;
 use marka_ui::slider::snap;
@@ -17,8 +17,9 @@ use marka_ui::theme::{self, ThemeDef};
 use crate::caffeine::Preset;
 use crate::clip::{self, Toggle};
 use crate::layout::Visible;
-use crate::live::{self, BUS_TIMEOUT, Live, bounded};
+use crate::live::{self, BUS_TIMEOUT, Live};
 use crate::view::QuickMenu;
+use crate::wall;
 
 const START_POLL: Duration = Duration::from_millis(300);
 const START_TIMEOUT: Duration = Duration::from_secs(5);
@@ -27,6 +28,7 @@ pub(crate) struct Services {
     pub window: Option<WindowHandle<QuickMenu>>,
     pub gamma: Arc<Gamma>,
     pub clip: Option<Arc<Clipboard>>,
+    pub wall: Option<Arc<Wallpaper>>,
     pub logind: Option<Arc<Logind>>,
     pub backlight: Option<Backlight>,
     pub brightness: Arc<Coalescer<u32>>,
@@ -58,6 +60,7 @@ pub(crate) fn init(cx: &mut App) {
         window: None,
         gamma,
         clip: None,
+        wall: None,
         logind: None,
         backlight,
         brightness: Arc::new(Coalescer::new()),
@@ -69,6 +72,7 @@ pub(crate) fn init(cx: &mut App) {
     });
     live::watch_gamma(live.clone(), rx, cx);
     live::watch_clipboard(live.clone(), cx);
+    wall::watch(live.clone(), cx);
     live::watch_battery(live.clone(), cx);
     live::watch_profiles(live.clone(), cx);
     live::connect_logind(live, cx);
@@ -195,7 +199,7 @@ pub(crate) fn set_brightness(f: f32, cx: &mut App) {
     };
     cx.background_spawn(async move {
         loop {
-            if let Err(e) = logind.set_brightness("backlight", &bl.name, raw).await {
+            if let Err(e) = bl.set(&logind, raw, Origin::Ui).await {
                 log::warn!("set brightness: {e}");
             }
             // Runs after failures too, so one bad call never wedges later updates.

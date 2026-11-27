@@ -6,9 +6,11 @@ use gpui::{
     prelude::*,
     px,
 };
+use marka_capture_ui::{Chip, chip};
+use marka_network::Indicator;
 use marka_ui::{
     theme::{ActiveTheme, BAR_HEIGHT},
-    widgets::{icon_button, pill, stub_button},
+    widgets::{icon_button, pill},
 };
 
 use crate::{clock::Clock, store::HyprStore, workspaces::Workspaces};
@@ -19,6 +21,8 @@ pub struct Bar {
     store: Entity<HyprStore>,
     workspaces: Entity<Workspaces>,
     clock: Entity<Clock>,
+    network: Entity<Indicator>,
+    capture_chip: Entity<Chip>,
 }
 
 impl Bar {
@@ -27,10 +31,14 @@ impl Bar {
         cx.observe(&store, |_, _, cx| cx.notify()).detach();
         let workspaces = cx.new(|cx| Workspaces::new(store.clone(), cx));
         let clock = cx.new(Clock::new);
+        let network = cx.new(Indicator::new);
+        let capture_chip = chip(cx);
         Self {
             store,
             workspaces,
             clock,
+            network,
+            capture_chip,
         }
     }
 }
@@ -92,8 +100,15 @@ impl Render for Bar {
                     .items_center()
                     .justify_end()
                     .gap(px(t.shape.gap))
-                    .child(stub_button(&t, "tray", "icons/tray.svg"))
-                    .child(stub_button(&t, "volume", "icons/volume.svg"))
+                    .child(
+                        div()
+                            .id("network")
+                            .cursor_pointer()
+                            .on_click(|_, _, cx| cx.defer(marka_quickmenu::toggle_network))
+                            .child(self.network.clone()),
+                    )
+                    .child(self.capture_chip.clone())
+                    .child(marka_tray::button(cx))
                     .child(self.clock.clone())
                     .child(icon_button(&t, "power", "icons/power.svg", |_, _, cx| {
                         cx.defer(marka_quickmenu::toggle)

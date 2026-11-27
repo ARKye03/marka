@@ -339,6 +339,17 @@ impl Store {
         }));
     }
 
+    pub fn flush(&mut self, cx: &mut Context<Self>) -> Task<()> {
+        self.save_task = None;
+        let dir = self.dir.clone();
+        let history = self.history.clone();
+        cx.background_spawn(async move {
+            if let Err(e) = persist::save(&dir, &history) {
+                log::warn!("notifications: save: {e}");
+            }
+        })
+    }
+
     fn schedule_save(&mut self, cx: &mut Context<Self>) {
         let dir = self.dir.clone();
         self.save_task = Some(cx.spawn(async move |this, cx| {
@@ -624,6 +635,19 @@ pub(crate) mod tests {
         cx.executor().advance_clock(SAVE_DEBOUNCE);
         cx.run_until_parked();
         assert_eq!(persist::load(&dir.path().join("state")).next_id(), 6);
+    }
+
+    #[gpui::test]
+    fn flush_saves_without_debounce(cx: &mut TestAppContext) {
+        let (store, dir) = setup(cx);
+        let file = persist::history_path(&dir.path().join("state"));
+        feed(&store, cx, notified(note(1, Urgency::Normal)));
+        let task = store.update(cx, |s, cx| s.flush(cx));
+        cx.run_until_parked();
+        drop(task);
+        assert!(file.exists());
+        assert_eq!(persist::load(&dir.path().join("state")).items().len(), 1);
+        assert!(store.read_with(cx, |s, _| s.save_task.is_none()));
     }
 
     #[gpui::test]

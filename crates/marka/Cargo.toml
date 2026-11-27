@@ -12,6 +12,7 @@ gpui_platform.workspace = true
 env_logger.workspace = true
 gpui.workspace = true
 smol.workspace = true
+clap = { version = "4", features = ["derive"] }
 log.workspace = true
 marka-bar = { path = "../marka-bar" }
 marka-dock = { path = "../marka-dock" }
@@ -22,3 +23,9 @@ marka-runner = { version = "0.1.0", path = "../marka-runner" }
 marka-powermenu = { path = "../marka-powermenu" }
 marka-quickmenu = { path = "../marka-quickmenu" }
 marka-notifications = { path = "../marka-notifications" }
+marka-osd = { path = "../marka-osd" }
+marka-volume = { path = "../marka-volume" }
+marka-network = { path = "../marka-network" }
+marka-bluetooth = { path = "../marka-bluetooth" }
+marka-tray = { path = "../marka-tray" }
+marka-capture-ui = { path = "../marka-capture-ui" }

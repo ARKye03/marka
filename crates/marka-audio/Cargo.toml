@@ -1,0 +1,10 @@
+[package]
+name = "marka-audio"
+version = "0.1.0"
+edition.workspace = true
+
+[dependencies]
+libpulse-binding = "2.30"
+log.workspace = true
+marka-system = { path = "../marka-system" }
+smol.workspace = true

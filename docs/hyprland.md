@@ -29,5 +29,29 @@ The dock writes `dispatch <lua>` to the Hyprland request socket; each replies `o
 - `visibility`: `always` | `autohide` (default `always`). Read at startup only.
 - `animate`: `true` | `false` (default `true`). `false` turns off the autohide slide, icon hover zoom and launch pulse. Read at startup only.
 - `pinned`: desktop IDs in order, e.g. `["firefox.desktop"]`. Absent seeds the defaults once; `[]` means no pins.
-- Edit the file while marka is stopped: the running process overwrites it on its next pin or quick menu write.
+- After editing the file, run `marka reload`.
 - An unknown or wrongly typed value resets only that key. An unparsable file is copied to `settings.json.bak` and defaults are used.
+
+## Binds and daemons
+
+```lua
+hl.bind("Caps_Lock", hl.dsp.exec_cmd("marka osd capslock"), { release = true, locked = true })
+hl.bind("XF86AudioRaiseVolume", hl.dsp.exec_cmd("marka volume up"), { locked = true, repeating = true })
+hl.bind("XF86AudioLowerVolume", hl.dsp.exec_cmd("marka volume down"), { locked = true, repeating = true })
+hl.bind("XF86AudioMute", hl.dsp.exec_cmd("marka volume mute"), { locked = true })
+hl.bind("XF86AudioMicMute", hl.dsp.exec_cmd("marka mic mute"), { locked = true })
+hl.bind("XF86MonBrightnessUp", hl.dsp.exec_cmd("marka brightness up"), { locked = true, repeating = true })
+hl.bind("XF86MonBrightnessDown", hl.dsp.exec_cmd("marka brightness down"), { locked = true, repeating = true })
+hl.bind("SUPER + V", hl.dsp.exec_cmd("marka toggle clipboard"), { release = true })
+hl.bind("Print", hl.dsp.exec_cmd("marka capture"))
+hl.bind("SUPER + Print", hl.dsp.exec_cmd("marka capture screen"))
+hl.bind("SUPER + SHIFT + Print", hl.dsp.exec_cmd("marka capture region --record"))
+hl.bind("SUPER + CTRL + Print", hl.dsp.exec_cmd("marka capture stop"))
+```
+
+- `volume up|down` and `brightness up|down` take an optional percent (default 5).
+- `marka capture [screen|window|region|stop] [--record] [--delay N]`; bare `capture` opens the toolbar.
+- `marka-wall`: copy `contrib/systemd/marka-wall.service` to `~/.config/systemd/user/`, then `systemctl --user enable --now marka-wall.service`. It expects `~/.cargo/bin/marka-wall`.
+- `marka-clip` (clipboard history) works the same with `contrib/systemd/marka-clip.service`.
+
+Layer namespaces: `marka.osd`, `marka.capture`, `marka.capture.thumbnail`, `marka.tray`, `marka.bar`, `marka.dock`, `marka.dock.menu`, `marka.notifications`, `marka.notification-center`.

@@ -13,3 +13,7 @@ marka-hyprland = { path = "../marka-hyprland" }
 marka-runner = { path = "../marka-runner" }
 marka-quickmenu = { path = "../marka-quickmenu" }
 marka-notifications = { path = "../marka-notifications" }
+marka-volume = { path = "../marka-volume" }
+marka-network = { path = "../marka-network" }
+marka-tray = { path = "../marka-tray" }
+marka-capture-ui = { path = "../marka-capture-ui" }

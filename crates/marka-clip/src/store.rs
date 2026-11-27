@@ -1,4 +1,4 @@
-use std::future::Future;
+use std::{cmp::Reverse, future::Future};
 
 use turso::{Row, Value};
 
@@ -38,6 +38,8 @@ pub trait Store {
     fn list(&self, q: &Query) -> impl Future<Output = Result<Vec<Summary>>> + Send;
     fn snapshot(&self, id: i64) -> impl Future<Output = Result<Option<Snapshot>>> + Send;
     fn data(&self, id: i64, mime: &str) -> impl Future<Output = Result<Option<Vec<u8>>>> + Send;
+    /// Empty when the id is unknown.
+    fn mimes(&self, id: i64) -> impl Future<Output = Result<Vec<String>>> + Send;
     fn touch(&self, id: i64, now_ms: i64) -> impl Future<Output = Result<()>> + Send;
     fn set_pinned(&self, id: i64, pinned: bool) -> impl Future<Output = Result<bool>> + Send;
     fn delete(&self, id: i64) -> impl Future<Output = Result<bool>> + Send;
@@ -58,6 +60,35 @@ pub struct TursoStore {
 impl TursoStore {
     pub fn new(db: Db) -> TursoStore {
         TursoStore { db }
+    }
+
+    async fn list_where(
+        &self,
+        mut clauses: Vec<String>,
+        mut params: Vec<Value>,
+        q: &Query,
+    ) -> Result<Vec<Summary>> {
+        if let Some(kind) = q.kind {
+            params.push(Value::Text(kind.as_str().into()));
+            clauses.push(format!("kind = ?{}", params.len()));
+        }
+        params.push(Value::Integer(q.limit.into()));
+        let filter = if clauses.is_empty() {
+            String::new()
+        } else {
+            format!("WHERE {}", clauses.join(" AND "))
+        };
+        let sql = format!(
+            "SELECT id, created_at, pinned, kind, preview, size FROM entries {filter} \
+             ORDER BY pinned DESC, created_at DESC, id DESC LIMIT ?{}",
+            params.len()
+        );
+        self.db
+            .query(&sql, params)
+            .await?
+            .iter()
+            .map(summary)
+            .collect()
     }
 
     async fn begin(&self) -> Result<()> {
@@ -166,41 +197,39 @@ impl Store for TursoStore {
     }
 
     async fn list(&self, q: &Query) -> Result<Vec<Summary>> {
-        let mut clauses = Vec::new();
+        let Some(text) = &q.text else {
+            return self.list_where(Vec::new(), Vec::new(), q).await;
+        };
+        let Some(t) = terms(text) else {
+            return Ok(Vec::new());
+        };
+        let mut clauses = vec!["kind != 'image'".to_string()];
         let mut params = Vec::new();
-        if let Some(text) = &q.text {
-            let Some(fts) = fts_query(text) else {
-                return Ok(Vec::new());
-            };
+        if let Some(fts) = fts_query(&t.exact) {
             params.push(Value::Text(fts));
             clauses.push(format!("search_text MATCH ?{}", params.len()));
         }
-        if let Some(kind) = q.kind {
-            params.push(Value::Text(kind.as_str().into()));
-            clauses.push(format!("kind = ?{}", params.len()));
+        if let Some(p) = &t.partial {
+            params.push(Value::Text(p.clone()));
+            clauses.push(format!("instr(lower(search_text), ?{}) > 0", params.len()));
         }
-        params.push(Value::Integer(q.limit.into()));
-        let filter = if clauses.is_empty() {
-            String::new()
-        } else {
-            format!("WHERE {}", clauses.join(" AND "))
-        };
-        let order = if q.text.is_some() {
-            "created_at DESC, id DESC"
-        } else {
-            "pinned DESC, created_at DESC, id DESC"
-        };
-        let sql = format!(
-            "SELECT id, created_at, pinned, kind, preview, size FROM entries {filter} \
-             ORDER BY {order} LIMIT ?{}",
-            params.len()
-        );
-        self.db
-            .query(&sql, params)
-            .await?
-            .iter()
-            .map(summary)
-            .collect()
+        let mut hits = self.list_where(clauses, params, q).await?;
+
+        let mut clauses = vec!["kind = 'image'".to_string()];
+        let mut params = Vec::new();
+        for tok in t.exact.iter().chain(&t.partial) {
+            params.push(Value::Text(tok.clone()));
+            let n = params.len();
+            clauses.push(format!(
+                "(instr('image', ?{n}) > 0 OR id IN \
+                 (SELECT entry_id FROM items WHERE instr(lower(mime), ?{n}) > 0))"
+            ));
+        }
+        hits.extend(self.list_where(clauses, params, q).await?);
+        // MATCH cannot sit under OR, hence two queries merged here.
+        hits.sort_by_key(|s| (Reverse(s.pinned), Reverse(s.created_at), Reverse(s.id)));
+        hits.truncate(q.limit as usize);
+        Ok(hits)
     }
 
     async fn snapshot(&self, id: i64) -> Result<Option<Snapshot>> {
@@ -235,6 +264,18 @@ impl Store for TursoStore {
             )
             .await?;
         rows.first().map(|r| blob(r, 0)).transpose()
+    }
+
+    async fn mimes(&self, id: i64) -> Result<Vec<String>> {
+        self.db
+            .query(
+                "SELECT mime FROM items WHERE entry_id = ?1 ORDER BY rowid",
+                [id],
+            )
+            .await?
+            .iter()
+            .map(|r| text_col(r, 0))
+            .collect()
     }
 
     async fn touch(&self, id: i64, now_ms: i64) -> Result<()> {
@@ -329,15 +370,37 @@ impl Store for TursoStore {
     }
 }
 
-/// Maps user text to `+"tok" +"tok"` (all terms required). Tokens are split on non-alphanumerics,
-/// so FTS operators and punctuation never reach the parser; the quotes neutralize `AND`/`OR`/`NOT`.
-fn fts_query(text: &str) -> Option<String> {
-    let terms: Vec<String> = text
+struct Terms {
+    exact: Vec<String>,
+    partial: Option<String>,
+}
+
+/// Tokens split on non-alphanumerics; unless the text ends in whitespace the last token is a
+/// lowercased prefix-in-progress and matched by substring instead of as a full FTS term.
+fn terms(text: &str) -> Option<Terms> {
+    let mut exact: Vec<String> = text
         .split(|c: char| !c.is_alphanumeric())
         .filter(|t| !t.is_empty())
-        .map(|t| format!("+\"{t}\""))
+        .map(str::to_lowercase)
         .collect();
-    (!terms.is_empty()).then(|| terms.join(" "))
+    let partial = if text.ends_with(char::is_whitespace) {
+        None
+    } else {
+        exact.pop()
+    };
+    (partial.is_some() || !exact.is_empty()).then_some(Terms { exact, partial })
+}
+
+/// Maps exact tokens to `+"tok" +"tok"` (all terms required); the quotes neutralize
+/// `AND`/`OR`/`NOT` and tokens carry no punctuation, so nothing reaches the FTS parser raw.
+fn fts_query(exact: &[String]) -> Option<String> {
+    (!exact.is_empty()).then(|| {
+        exact
+            .iter()
+            .map(|t| format!("+\"{t}\""))
+            .collect::<Vec<_>>()
+            .join(" ")
+    })
 }
 
 fn corrupt(row_col: usize, want: &str, got: &Value) -> Error {
@@ -488,15 +551,116 @@ mod tests {
     }
 
     #[test]
-    fn search_ignores_pin_order_and_sorts_newest_first() {
+    fn search_keeps_pins_first() {
         smol::block_on(async {
             let s = store().await;
-            let a = s.insert(&text("needle one"), 10).await.unwrap().id;
-            let b = s.insert(&text("needle two"), 20).await.unwrap().id;
-            s.insert(&text("other"), 30).await.unwrap();
-            s.set_pinned(a, true).await.unwrap();
-            let hits = s.list(&q(Some("needle"), None)).await.unwrap();
-            assert_eq!(ids(&hits), vec![b, a]);
+            let a1 = s.insert(&text("a1"), 10).await.unwrap().id;
+            let a2 = s.insert(&text("a2"), 20).await.unwrap().id;
+            s.set_pinned(a1, true).await.unwrap();
+            let hits = s.list(&q(Some("a"), None)).await.unwrap();
+            assert_eq!(ids(&hits), vec![a1, a2]);
+        });
+    }
+
+    #[test]
+    fn pins_survive_limit() {
+        smol::block_on(async {
+            let s = store().await;
+            let mut first = 0;
+            for i in 0..5 {
+                let id = s.insert(&text(&format!("e{i}")), i).await.unwrap().id;
+                if i == 0 {
+                    first = id;
+                }
+            }
+            s.set_pinned(first, true).await.unwrap();
+            let mut query = q(None, None);
+            query.limit = 2;
+            let hits = s.list(&query).await.unwrap();
+            assert_eq!(hits.len(), 2);
+            assert_eq!(hits[0].id, first);
+        });
+    }
+
+    #[test]
+    fn partial_last_token() {
+        smol::block_on(async {
+            let s = store().await;
+            let hello = s.insert(&text("hello"), 1).await.unwrap().id;
+            let help = s.insert(&text("help me"), 2).await.unwrap().id;
+            s.insert(&text("world"), 3).await.unwrap();
+            let hw = s.insert(&text("hello world"), 4).await.unwrap().id;
+            let hits = s.list(&q(Some("hel"), None)).await.unwrap();
+            assert_eq!(ids(&hits), vec![hw, help, hello]);
+            let hits = s.list(&q(Some("HEL"), None)).await.unwrap();
+            assert_eq!(ids(&hits), vec![hw, help, hello]);
+            let hits = s.list(&q(Some("hello wor"), None)).await.unwrap();
+            assert_eq!(ids(&hits), vec![hw]);
+            assert!(s.list(&q(Some("hel "), None)).await.unwrap().is_empty());
+            let hits = s.list(&q(Some("hello "), None)).await.unwrap();
+            assert_eq!(ids(&hits), vec![hw, hello]);
+        });
+    }
+
+    #[test]
+    fn punctuation_only_query_is_empty() {
+        smol::block_on(async {
+            let s = store().await;
+            let ab = s.insert(&text("a b"), 1).await.unwrap().id;
+            s.insert(&image(b"i"), 2).await.unwrap();
+            for odd in ["%", "_", "'", ":", "---", "🙂"] {
+                assert!(
+                    s.list(&q(Some(odd), None)).await.unwrap().is_empty(),
+                    "{odd:?}"
+                );
+            }
+            let hits = s.list(&q(Some("a_b"), None)).await.unwrap();
+            assert_eq!(ids(&hits), vec![ab]);
+        });
+    }
+
+    #[test]
+    fn image_matches_kind_and_mime() {
+        smol::block_on(async {
+            let s = store().await;
+            let t = s.insert(&text("png notes"), 1).await.unwrap().id;
+            let i = s.insert(&image(b"i"), 2).await.unwrap().id;
+            assert_eq!(
+                ids(&s.list(&q(Some("png"), None)).await.unwrap()),
+                vec![i, t]
+            );
+            for term in ["image", "ima"] {
+                assert_eq!(ids(&s.list(&q(Some(term), None)).await.unwrap()), vec![i]);
+            }
+            assert!(s.list(&q(Some("jpeg"), None)).await.unwrap().is_empty());
+            assert_eq!(
+                ids(&s.list(&q(Some("image png"), None)).await.unwrap()),
+                vec![i]
+            );
+        });
+    }
+
+    #[test]
+    fn text_search_misses_images() {
+        smol::block_on(async {
+            let s = store().await;
+            s.insert(&image(b"png bytes"), 1).await.unwrap();
+            assert!(s.list(&q(Some("hello"), None)).await.unwrap().is_empty());
+            let by_kind = s.list(&q(None, Some(Kind::Image))).await.unwrap();
+            assert_eq!(by_kind.len(), 1);
+        });
+    }
+
+    #[test]
+    fn kind_filter_applies_to_search() {
+        smol::block_on(async {
+            let s = store().await;
+            let t = s.insert(&text("png notes"), 1).await.unwrap().id;
+            let i = s.insert(&image(b"i"), 2).await.unwrap().id;
+            let hits = s.list(&q(Some("png"), Some(Kind::Image))).await.unwrap();
+            assert_eq!(ids(&hits), vec![i]);
+            let hits = s.list(&q(Some("png"), Some(Kind::Text))).await.unwrap();
+            assert_eq!(ids(&hits), vec![t]);
         });
     }
 
@@ -521,18 +685,6 @@ mod tests {
                     .unwrap()
                     .is_empty()
             );
-        });
-    }
-
-    #[test]
-    fn search_misses_images() {
-        smol::block_on(async {
-            let s = store().await;
-            s.insert(&image(b"png bytes"), 1).await.unwrap();
-            assert!(s.list(&q(Some("image"), None)).await.unwrap().is_empty());
-            assert!(s.list(&q(Some("png"), None)).await.unwrap().is_empty());
-            let by_kind = s.list(&q(None, Some(Kind::Image))).await.unwrap();
-            assert_eq!(by_kind.len(), 1);
         });
     }
 
@@ -619,6 +771,21 @@ mod tests {
             assert_eq!(s.data(id, "text/plain").await.unwrap().unwrap(), b"plain");
             assert!(s.data(id, "image/png").await.unwrap().is_none());
             assert!(s.data(id + 1, "text/plain").await.unwrap().is_none());
+        });
+    }
+
+    #[test]
+    fn mimes_in_stored_order() {
+        smol::block_on(async {
+            let s = store().await;
+            let snap = Snapshot::new(vec![
+                item("text/html", b"<i>rich</i>"),
+                item("text/plain", b"plain"),
+            ])
+            .unwrap();
+            let id = s.insert(&snap, 1).await.unwrap().id;
+            assert_eq!(s.mimes(id).await.unwrap(), ["text/html", "text/plain"]);
+            assert!(s.mimes(id + 1).await.unwrap().is_empty());
         });
     }
 

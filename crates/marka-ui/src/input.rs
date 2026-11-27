@@ -2,14 +2,14 @@
 
 use std::ops::Range;
 
+use crate::theme::ActiveTheme;
 use gpui::{
     App, Bounds, ClipboardItem, Context, CursorStyle, ElementId, ElementInputHandler, Entity,
-    EntityInputHandler, EventEmitter, FocusHandle, Focusable, GlobalElementId, KeyBinding,
+    EntityInputHandler, EventEmitter, FocusHandle, Focusable, Global, GlobalElementId, KeyBinding,
     LayoutId, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, PaintQuad, Pixels, Point,
     ShapedLine, SharedString, Style, TextRun, UTF16Selection, UnderlineStyle, Window, actions, div,
     fill, point, prelude::*, px, relative, size,
 };
-use marka_ui::theme::ActiveTheme;
 use unicode_segmentation::*;
 
 actions!(
@@ -32,7 +32,15 @@ actions!(
 
 const CONTEXT: &str = "TextInput";
 
+struct KeysBound;
+
+impl Global for KeysBound {}
+
 pub fn bind_keys(cx: &mut App) {
+    if cx.has_global::<KeysBound>() {
+        return;
+    }
+    cx.set_global(KeysBound);
     let ctx = Some(CONTEXT);
     cx.bind_keys([
         KeyBinding::new("backspace", Backspace, ctx),
@@ -63,6 +71,24 @@ pub struct TextInput {
     last_layout: Option<ShapedLine>,
     last_bounds: Option<Bounds<Pixels>>,
     is_selecting: bool,
+    masked: bool,
+}
+
+const MASK: char = '•';
+
+fn mask_offset(content: &str, offset: usize) -> usize {
+    content
+        .char_indices()
+        .take_while(|(idx, _)| *idx < offset)
+        .count()
+        * MASK.len_utf8()
+}
+
+fn unmask_offset(content: &str, display: usize) -> usize {
+    content
+        .char_indices()
+        .nth(display / MASK.len_utf8())
+        .map_or(content.len(), |(idx, _)| idx)
 }
 
 impl EventEmitter<Changed> for TextInput {}
@@ -79,6 +105,52 @@ impl TextInput {
             last_layout: None,
             last_bounds: None,
             is_selecting: false,
+            masked: false,
+        }
+    }
+
+    pub fn masked(&self) -> bool {
+        self.masked
+    }
+
+    pub fn set_masked(&mut self, masked: bool, cx: &mut Context<Self>) {
+        if self.masked != masked {
+            self.masked = masked;
+            self.last_layout = None;
+            cx.notify();
+        }
+    }
+
+    pub fn set_placeholder(&mut self, text: impl Into<SharedString>, cx: &mut Context<Self>) {
+        self.placeholder = text.into();
+        cx.notify();
+    }
+
+    fn display_text(&self) -> SharedString {
+        if self.masked {
+            self.content
+                .chars()
+                .map(|_| MASK)
+                .collect::<String>()
+                .into()
+        } else {
+            self.content.clone()
+        }
+    }
+
+    fn display_offset(&self, offset: usize) -> usize {
+        if self.masked {
+            mask_offset(&self.content, offset)
+        } else {
+            offset
+        }
+    }
+
+    fn content_offset(&self, display: usize) -> usize {
+        if self.masked {
+            unmask_offset(&self.content, display)
+        } else {
+            display
         }
     }
 
@@ -138,6 +210,7 @@ impl TextInput {
         if self.selected_range.is_empty() {
             let next = self.next_boundary(self.cursor_offset());
             if self.cursor_offset() == next {
+                cx.propagate();
                 return;
             }
             self.select_to(next, window, cx)
@@ -191,7 +264,7 @@ impl TextInput {
     }
 
     fn cut(&mut self, _: &Cut, window: &mut Window, cx: &mut Context<Self>) {
-        if !self.selected_range.is_empty() {
+        if !self.masked && !self.selected_range.is_empty() {
             cx.write_to_clipboard(ClipboardItem::new_string(
                 self.content[self.selected_range.clone()].to_string(),
             ));
@@ -229,7 +302,7 @@ impl TextInput {
         if position.y > bounds.bottom() {
             return self.content.len();
         }
-        line.closest_index_for_x(position.x - bounds.left())
+        self.content_offset(line.closest_index_for_x(position.x - bounds.left()))
     }
 
     fn select_to(&mut self, offset: usize, window: &Window, cx: &mut Context<Self>) {
@@ -450,17 +523,17 @@ impl EntityInputHandler for TextInput {
         _cx: &mut Context<Self>,
     ) -> Option<Bounds<Pixels>> {
         let last_layout = self.last_layout.as_ref()?;
-        if last_layout.text != self.content {
+        if last_layout.text != self.display_text() {
             return None;
         }
         let range = self.range_from_utf16(&range_utf16);
         Some(Bounds::from_corners(
             point(
-                bounds.left() + last_layout.x_for_index(range.start),
+                bounds.left() + last_layout.x_for_index(self.display_offset(range.start)),
                 bounds.top(),
             ),
             point(
-                bounds.left() + last_layout.x_for_index(range.end),
+                bounds.left() + last_layout.x_for_index(self.display_offset(range.end)),
                 bounds.bottom(),
             ),
         ))
@@ -487,10 +560,10 @@ impl EntityInputHandler for TextInput {
         let line_point = self.last_bounds?.localize(&point)?;
         let last_layout = self.last_layout.as_ref()?;
 
-        if last_layout.text != self.content {
+        if last_layout.text != self.display_text() {
             return None;
         }
-        let utf8_index = last_layout.closest_index_for_x(line_point.x);
+        let utf8_index = self.content_offset(last_layout.closest_index_for_x(line_point.x));
         Some(self.offset_to_utf16(utf8_index))
     }
 }
@@ -541,9 +614,10 @@ impl Element for TextElement {
     ) -> Self::PrepaintState {
         let palette = cx.theme().palette;
         let input = self.input.read(cx);
-        let content = input.content.clone();
-        let selected_range = input.selected_range.clone();
-        let cursor = input.cursor_offset();
+        let content = input.display_text();
+        let selected_range = input.display_offset(input.selected_range.start)
+            ..input.display_offset(input.selected_range.end);
+        let cursor = input.display_offset(input.cursor_offset());
         let style = window.text_style();
 
         let (display_text, text_color) = if content.is_empty() {
@@ -560,7 +634,11 @@ impl Element for TextElement {
             underline: None,
             strikethrough: None,
         };
-        let runs = if let Some(marked_range) = input.marked_range.as_ref() {
+        let marked_range = input
+            .marked_range
+            .as_ref()
+            .map(|range| input.display_offset(range.start)..input.display_offset(range.end));
+        let runs = if let Some(marked_range) = marked_range {
             vec![
                 TextRun {
                     len: marked_range.start,
@@ -706,5 +784,123 @@ impl Render for TextInput {
 impl Focusable for TextInput {
     fn focus_handle(&self, _: &App) -> FocusHandle {
         self.focus_handle.clone()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use gpui::{Keystroke, TestAppContext};
+
+    #[test]
+    fn mask_offsets_by_char() {
+        let content = "aé1";
+        let masked: Vec<_> = [0, 1, 3, 4].map(|o| mask_offset(content, o)).into();
+        assert_eq!(masked, [0, 3, 6, 9]);
+        let unmasked: Vec<_> = [0, 3, 6, 9].map(|d| unmask_offset(content, d)).into();
+        assert_eq!(unmasked, [0, 1, 3, 4]);
+        assert_eq!(unmask_offset(content, 100), 4);
+    }
+
+    #[gpui::test]
+    fn masked_cut_is_noop(cx: &mut TestAppContext) {
+        cx.update(|cx| {
+            crate::theme::apply(cx, crate::theme::builtin(), marka_settings::Mode::Dark);
+            bind_keys(cx);
+        });
+        let (input, cx) = cx.add_window_view(|_, cx| {
+            let mut input = TextInput::new("", cx);
+            input.set_masked(true, cx);
+            input
+        });
+        cx.update(|window, cx| window.focus(&input.focus_handle(cx), cx));
+        cx.run_until_parked();
+        input.update_in(cx, |input, window, cx| {
+            input.replace_text_in_range(None, "secret12", window, cx);
+            input.select_all(&SelectAll, window, cx);
+        });
+        cx.dispatch_action(Cut);
+        input.read_with(cx, |input, _| assert_eq!(input.content(), "secret12"));
+        assert!(cx.read_from_clipboard().is_none());
+    }
+
+    struct Host {
+        input: Entity<TextInput>,
+        deletes: usize,
+    }
+
+    impl Render for Host {
+        fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+            div()
+                .on_action(cx.listener(|this, _: &Delete, _, _| this.deletes += 1))
+                .child(self.input.clone())
+        }
+    }
+
+    fn host(cx: &mut TestAppContext) -> (Entity<Host>, &mut gpui::VisualTestContext) {
+        cx.update(|cx| {
+            crate::theme::apply(cx, crate::theme::builtin(), marka_settings::Mode::Dark);
+            bind_keys(cx);
+        });
+        let (host, cx) = cx.add_window_view(|_, cx| Host {
+            input: cx.new(|cx| TextInput::new("", cx)),
+            deletes: 0,
+        });
+        let input = host.read_with(cx, |h, _| h.input.clone());
+        cx.update(|window, cx| window.focus(&input.focus_handle(cx), cx));
+        cx.run_until_parked();
+        input.update_in(cx, |input, window, cx| {
+            input.replace_text_in_range(None, "ab", window, cx)
+        });
+        (host, cx)
+    }
+
+    fn state(host: &Entity<Host>, cx: &mut gpui::VisualTestContext) -> (String, usize) {
+        host.read_with(cx, |h, cx| {
+            (h.input.read(cx).content().to_string(), h.deletes)
+        })
+    }
+
+    #[gpui::test]
+    fn delete_at_end_propagates(cx: &mut TestAppContext) {
+        let (host, cx) = host(cx);
+        cx.dispatch_action(Delete);
+        assert_eq!(state(&host, cx), ("ab".into(), 1));
+    }
+
+    #[gpui::test]
+    fn delete_mid_text_deletes(cx: &mut TestAppContext) {
+        let (host, cx) = host(cx);
+        cx.dispatch_action(Home);
+        cx.dispatch_action(Delete);
+        assert_eq!(state(&host, cx), ("b".into(), 0));
+    }
+
+    #[gpui::test]
+    fn delete_with_selection_deletes(cx: &mut TestAppContext) {
+        let (host, cx) = host(cx);
+        cx.dispatch_action(SelectAll);
+        cx.dispatch_action(Delete);
+        assert_eq!(state(&host, cx), ("".into(), 0));
+    }
+
+    #[gpui::test]
+    fn set_placeholder_replaces(cx: &mut TestAppContext) {
+        let (host, cx) = host(cx);
+        let input = host.read_with(cx, |h, _| h.input.clone());
+        input.update(cx, |input, cx| input.set_placeholder("x", cx));
+        input.read_with(cx, |input, _| assert_eq!(input.placeholder, "x"));
+    }
+
+    #[gpui::test]
+    fn bind_keys_is_idempotent(cx: &mut TestAppContext) {
+        let ctrl_x = [Keystroke::parse("ctrl-x").unwrap()];
+        cx.update(|cx| {
+            bind_keys(cx);
+            let once = cx.all_bindings_for_input(&ctrl_x).len();
+            assert!(once > 0);
+            bind_keys(cx);
+            assert_eq!(cx.all_bindings_for_input(&ctrl_x).len(), once);
+        });
     }
 }

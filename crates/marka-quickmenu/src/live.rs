@@ -1,5 +1,3 @@
-use std::fmt::Display;
-use std::future::Future;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
@@ -10,7 +8,7 @@ use std::path::Path;
 use marka_system::backlight::SYS_ROOT;
 use marka_system::{
     Backlight, BacklightWatch, Battery, BatteryInfo, ClipState, Clipboard, Logind, PowerProfiles,
-    ProfilesInfo,
+    ProfilesInfo, bounded,
 };
 use smol::channel::Receiver;
 use smol::stream::{Stream, StreamExt};
@@ -18,22 +16,10 @@ use smol::stream::{Stream, StreamExt};
 use crate::caffeine::CaffeineState;
 use crate::clip::{ClipUi, apply_read};
 use crate::services::Services;
+use crate::wall::WallUi;
 
 const CAFFEINE_TICK: Duration = Duration::from_secs(60);
 pub(crate) const BUS_TIMEOUT: Duration = Duration::from_secs(5);
-
-/// A hung peer must not leave the UI waiting: the call fails with a message instead.
-pub(crate) async fn bounded<T, E: Display>(
-    limit: Duration,
-    call: impl Future<Output = Result<T, E>>,
-) -> Result<T, String> {
-    let call = async { call.await.map_err(|e| e.to_string()) };
-    let timeout = async {
-        smol::Timer::after(limit).await;
-        Err(format!("no reply within {}s", limit.as_secs_f32()))
-    };
-    smol::future::or(call, timeout).await
-}
 
 /// Hardware state that arrives in the background. The open menu observes it.
 pub(crate) struct Live {
@@ -42,6 +28,7 @@ pub(crate) struct Live {
     pub gamma: Status,
     pub clip: ClipUi,
     pub caffeine: CaffeineState,
+    pub wall: WallUi,
 }
 
 impl Live {
@@ -52,6 +39,7 @@ impl Live {
             gamma,
             clip: ClipUi::default(),
             caffeine: CaffeineState::default(),
+            wall: WallUi::default(),
         }
     }
 }
@@ -68,7 +56,7 @@ fn set<T: PartialEq>(live: &Entity<Live>, cx: &mut AsyncApp, slot: fn(&mut Live)
 
 /// Waits for the next change, then swallows the rest of its burst: one real change
 /// arrives as several property signals.
-async fn next_burst(changes: &mut (impl Stream<Item = ()> + Unpin)) -> bool {
+pub(crate) async fn next_burst(changes: &mut (impl Stream<Item = ()> + Unpin)) -> bool {
     if changes.next().await.is_none() {
         return false;
     }
@@ -255,17 +243,6 @@ pub(crate) fn connect_logind(live: Entity<Live>, cx: &mut App) {
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn bounded_times_out_and_passes_through() {
-        let ms = Duration::from_millis;
-        let hung = bounded(ms(20), std::future::pending::<Result<(), String>>());
-        assert!(smol::block_on(hung).is_err());
-        let ok = bounded(ms(20), async { Ok::<_, String>(7) });
-        assert_eq!(smol::block_on(ok), Ok(7));
-        let err = bounded(ms(20), async { Err::<(), _>("boom") });
-        assert_eq!(smol::block_on(err), Err("boom".to_string()));
-    }
 
     #[test]
     fn wake_delay_caps_and_saturates() {

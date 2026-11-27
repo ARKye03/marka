@@ -1,0 +1,21 @@
+[package]
+name = "marka-osd"
+version = "0.1.0"
+edition.workspace = true
+
+[dependencies]
+gpui.workspace = true
+smol.workspace = true
+log.workspace = true
+marka-ui = { path = "../marka-ui" }
+marka-system = { path = "../marka-system" }
+marka-hyprland = { path = "../marka-hyprland" }
+marka-sound = { path = "../marka-sound" }
+marka-notifd = { path = "../marka-notifd" }
+marka-volume = { path = "../marka-volume" }
+marka-audio = { path = "../marka-audio" }
+
+[dev-dependencies]
+gpui = { workspace = true, features = ["test-support"] }
+marka-settings = { path = "../marka-settings" }
+tempfile.workspace = true

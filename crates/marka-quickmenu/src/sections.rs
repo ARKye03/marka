@@ -213,15 +213,14 @@ fn tiles(cx: &mut Context<QuickMenu>) -> impl IntoElement {
     .disabled(view.disabled)
     .on_toggle(cx.listener(|_, _, _, cx| services::clipboard_toggle(cx)));
     let mut cells = [
-        stub_tile("wifi", "icons/wifi.svg", "Wi-Fi", Some(Page::Network), cx),
-        stub_tile(
-            "bluetooth",
-            "icons/bluetooth.svg",
-            "Bluetooth",
-            Some(Page::Bluetooth),
-            cx,
-        ),
-        stub_tile("audio", "icons/volume.svg", "Audio", Some(Page::Audio), cx),
+        marka_network::tile(cx).on_extras(cx.listener(|this, _, _, cx| {
+            this.set_page(Page::Network, cx);
+            marka_network::scan(cx);
+        })),
+        marka_bluetooth::tile(cx)
+            .on_extras(cx.listener(|this, _, _, cx| this.set_page(Page::Bluetooth, cx))),
+        marka_volume::tile(cx)
+            .on_extras(cx.listener(|this, _, _, cx| this.set_page(Page::Audio, cx))),
         dnd,
         clipboard,
         night,
@@ -264,21 +263,6 @@ fn night_disabled(on: bool, gamma: Status) -> bool {
 
 fn cell(t: Tile) -> Div {
     div().flex_1().min_w_0().flex().flex_col().child(t)
-}
-
-fn stub_tile(
-    id: &'static str,
-    icon_path: &'static str,
-    name: &'static str,
-    extras: Option<Page>,
-    cx: &mut Context<QuickMenu>,
-) -> Tile {
-    let mut t = tile(id, icon_path, name.into(), "Off".into(), false)
-        .on_toggle(move |_, _, _| log::debug!("stub: {id}"));
-    if let Some(page) = extras {
-        t = t.on_extras(cx.listener(move |this, _, _, cx| this.set_page(page, cx)));
-    }
-    t
 }
 
 fn hardware(menu: &QuickMenu, cx: &mut Context<QuickMenu>) -> Option<impl IntoElement> {

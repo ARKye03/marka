@@ -8,25 +8,19 @@ mod sections;
 mod services;
 mod theme_page;
 mod view;
-
-use std::sync::Mutex;
+mod wall;
 
 use gpui::App;
+use marka_ui::{commands, panel};
 
 use crate::services::Services;
 use crate::view::open_menu;
 
-static ON_OPEN: Mutex<Option<fn(&mut App)>> = Mutex::new(None);
-
-/// Runs `f` each time the menu opens; lets another menu close itself without a crate cycle.
-pub fn set_on_open(f: fn(&mut App)) {
-    *ON_OPEN.lock().unwrap_or_else(|e| e.into_inner()) = Some(f);
-}
-
 pub fn init(cx: &mut App) {
     view::bind_keys(cx);
     services::init(cx);
-    marka_powermenu::set_on_open(close);
+    commands::register_window(cx, "quickmenu", toggle);
+    panel::register_panel(cx, "quickmenu", close);
 }
 
 pub fn toggle(cx: &mut App) {
@@ -37,14 +31,18 @@ pub fn toggle(cx: &mut App) {
     {
         return;
     }
-    marka_powermenu::close(cx);
-    let on_open = *ON_OPEN.lock().unwrap_or_else(|e| e.into_inner());
-    if let Some(f) = on_open {
-        f(cx);
-    }
+    panel::opening(cx, "quickmenu");
     match open_menu(cx) {
         Ok(handle) => cx.global_mut::<Services>().window = Some(handle),
         Err(e) => log::error!("open quick menu: {e}"),
+    }
+}
+
+pub fn toggle_network(cx: &mut App) {
+    toggle(cx);
+    if let Some(handle) = cx.global::<Services>().window {
+        let _ = handle.update(cx, |menu, _, cx| menu.set_page(page::Page::Network, cx));
+        marka_network::scan(cx);
     }
 }
 

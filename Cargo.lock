@@ -171,6 +171,21 @@ dependencies = [
 ]
 
 [[package]]
+name = "alloc-no-stdlib"
+version = "2.0.4"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "cc7bb162ec39d46ab1ca8c77bf72e890535becd1751bb45f64c597edb4c8c6b3"
+
+[[package]]
+name = "alloc-stdlib"
+version = "0.2.4"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "0e76a019e91224d279006ff972f1e984179a6e9feb050adba6ce8274aef23195"
+dependencies = [
+ "alloc-no-stdlib",
+]
+
+[[package]]
 name = "alloca"
 version = "0.4.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -910,6 +925,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "brotli-decompressor"
+version = "5.0.3"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "3a32acac15fe1967bc3986b2a6347dffc965602354ea6f450ad07e8bfd253583"
+dependencies = [
+ "alloc-no-stdlib",
+ "alloc-stdlib",
+]
+
+[[package]]
 name = "built"
 version = "0.8.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -1552,6 +1577,12 @@ dependencies = [
 ]
 
 [[package]]
+name = "cursor-icon"
+version = "1.2.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "f27ae1dd37df86211c42e150270f82743308803d90a6f6e6651cd730d5e1732f"
+
+[[package]]
 name = "darling"
 version = "0.24.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -1961,6 +1992,18 @@ name = "fallible-iterator"
 version = "0.3.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "2acce4a10f12dc2fb14a218589d4f1f62ef011b2d0cc4b3cb1bba8e94da14649"
+
+[[package]]
+name = "fast_image_resize"
+version = "6.2.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "f056f6b866ac980e0ebf973c6579170fa03285cb79d448435bd4d8fa2a74b511"
+dependencies = [
+ "cfg-if",
+ "document-features",
+ "num-traits",
+ "thiserror 2.0.21",
+]
 
 [[package]]
 name = "fastbloom"
@@ -3485,6 +3528,184 @@ dependencies = [
 ]
 
 [[package]]
+name = "jxl-bitstream"
+version = "1.1.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "b480e752277e29eb4054f69546887a9b84656fe78c08f54ba5850ced98a378fe"
+dependencies = [
+ "tracing",
+]
+
+[[package]]
+name = "jxl-coding"
+version = "1.0.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "cd972bcd125e776f1eb241ac50e39f956095a1c2770c64736c968f8946bd9a3c"
+dependencies = [
+ "jxl-bitstream",
+ "tracing",
+]
+
+[[package]]
+name = "jxl-color"
+version = "0.11.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "f316b1358c1711755b3ee8e8cb5c4a1dad12e796233088a7a513440782de80b2"
+dependencies = [
+ "jxl-bitstream",
+ "jxl-coding",
+ "jxl-grid",
+ "jxl-image",
+ "jxl-oxide-common",
+ "jxl-threadpool",
+ "tracing",
+]
+
+[[package]]
+name = "jxl-frame"
+version = "0.13.3"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "2d967c6fd669c7c01060b5022d8835fa82fd46b06ffc98b549f17600a097c2b3"
+dependencies = [
+ "jxl-bitstream",
+ "jxl-coding",
+ "jxl-grid",
+ "jxl-image",
+ "jxl-modular",
+ "jxl-oxide-common",
+ "jxl-threadpool",
+ "jxl-vardct",
+ "tracing",
+]
+
+[[package]]
+name = "jxl-grid"
+version = "0.6.2"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "01671307879a033bfa52e6e8784b941aca770b3f3a7d33830b455b6844f793fb"
+dependencies = [
+ "tracing",
+]
+
+[[package]]
+name = "jxl-image"
+version = "0.13.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "c5f752d62577c702a94dbbce4045caf08cb58639e8a4d56464b40ecf33ffe565"
+dependencies = [
+ "jxl-bitstream",
+ "jxl-grid",
+ "jxl-oxide-common",
+ "tracing",
+]
+
+[[package]]
+name = "jxl-jbr"
+version = "0.2.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "e35d032bcec660647828527ff42c6f5776d2fd44b8357f9f6d9ac6dc07218e46"
+dependencies = [
+ "brotli-decompressor",
+ "jxl-bitstream",
+ "jxl-frame",
+ "jxl-grid",
+ "jxl-image",
+ "jxl-modular",
+ "jxl-oxide-common",
+ "jxl-threadpool",
+ "jxl-vardct",
+ "tracing",
+]
+
+[[package]]
+name = "jxl-modular"
+version = "0.11.3"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "2a2f045b24c738dd91d482be385512b512721ae08a671bd4b27bf1c47f215235"
+dependencies = [
+ "jxl-bitstream",
+ "jxl-coding",
+ "jxl-grid",
+ "jxl-oxide-common",
+ "jxl-threadpool",
+ "tracing",
+]
+
+[[package]]
+name = "jxl-oxide"
+version = "0.12.6"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "d36c662923f47586880211f3bc7c0d83fb3a9b410d278c7bde93450748abeef3"
+dependencies = [
+ "brotli-decompressor",
+ "jxl-bitstream",
+ "jxl-color",
+ "jxl-frame",
+ "jxl-grid",
+ "jxl-image",
+ "jxl-jbr",
+ "jxl-oxide-common",
+ "jxl-render",
+ "jxl-threadpool",
+ "tracing",
+]
+
+[[package]]
+name = "jxl-oxide-common"
+version = "1.0.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "b62394c5021b3a9e7e0dbb2d639d555d019090c9946c39f6d3b09d390db4157b"
+dependencies = [
+ "jxl-bitstream",
+]
+
+[[package]]
+name = "jxl-render"
+version = "0.12.4"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "d34386bfdb6a19b5a30cc9beb4d475d537422c31ae8c39bb69640fcce3fcaf19"
+dependencies = [
+ "bytemuck",
+ "jxl-bitstream",
+ "jxl-coding",
+ "jxl-color",
+ "jxl-frame",
+ "jxl-grid",
+ "jxl-image",
+ "jxl-modular",
+ "jxl-oxide-common",
+ "jxl-threadpool",
+ "jxl-vardct",
+ "tracing",
+]
+
+[[package]]
+name = "jxl-threadpool"
+version = "1.0.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "25f15eb830aa77a7f21148d72e153562a26bfe570139bd4922eab1908dd499d3"
+dependencies = [
+ "rayon",
+ "rayon-core",
+ "tracing",
+]
+
+[[package]]
+name = "jxl-vardct"
+version = "0.11.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "ce72a18c6d3a47172ab6c479be2bdb56f22066b5d7092663f03b4490820b4511"
+dependencies = [
+ "jxl-bitstream",
+ "jxl-coding",
+ "jxl-grid",
+ "jxl-modular",
+ "jxl-oxide-common",
+ "jxl-threadpool",
+ "tracing",
+]
+
+[[package]]
 name = "khronos-egl"
 version = "6.0.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -3607,6 +3828,33 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "6a45a52f43e1c16f667ccfe4dd8c85b7f7c204fd5e3bf46c5b0db9a5c3c0b8e9"
 dependencies = [
  "cc",
+]
+
+[[package]]
+name = "libpulse-binding"
+version = "2.30.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "909eb3049e16e373680fe65afe6e2a722ace06b671250cc4849557bc57d6a397"
+dependencies = [
+ "bitflags 2.13.2",
+ "libc",
+ "libpulse-sys",
+ "num-derive",
+ "num-traits",
+ "winapi",
+]
+
+[[package]]
+name = "libpulse-sys"
+version = "1.23.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "d74371848b22e989f829cc1621d2ebd74960711557d8b45cfe740f60d0a05e61"
+dependencies = [
+ "libc",
+ "num-derive",
+ "num-traits",
+ "pkg-config",
+ "winapi",
 ]
 
 [[package]]
@@ -3805,19 +4053,26 @@ checksum = "fc04a4c58212d57930a24bf47d3fa87485264a3a054e9c10e042eb373573ad3c"
 name = "marka"
 version = "0.1.0"
 dependencies = [
+ "clap",
  "env_logger",
  "gpui",
  "gpui_platform",
  "log",
  "marka-bar",
+ "marka-bluetooth",
+ "marka-capture-ui",
  "marka-dock",
  "marka-ipc",
+ "marka-network",
  "marka-notifications",
+ "marka-osd",
  "marka-powermenu",
  "marka-quickmenu",
  "marka-runner",
  "marka-settings",
+ "marka-tray",
  "marka-ui",
+ "marka-volume",
  "smol",
 ]
 
@@ -3837,16 +4092,95 @@ dependencies = [
 ]
 
 [[package]]
+name = "marka-audio"
+version = "0.1.0"
+dependencies = [
+ "libpulse-binding",
+ "log",
+ "marka-system",
+ "smol",
+]
+
+[[package]]
 name = "marka-bar"
 version = "0.1.0"
 dependencies = [
  "chrono",
  "gpui",
  "log",
+ "marka-capture-ui",
  "marka-hyprland",
+ "marka-network",
  "marka-notifications",
  "marka-quickmenu",
  "marka-runner",
+ "marka-tray",
+ "marka-ui",
+ "marka-volume",
+ "smol",
+]
+
+[[package]]
+name = "marka-bluetooth"
+version = "0.1.0"
+dependencies = [
+ "gpui",
+ "log",
+ "marka-bluez",
+ "marka-settings",
+ "marka-ui",
+ "smol",
+ "zbus 5.19.0",
+]
+
+[[package]]
+name = "marka-bluez"
+version = "0.1.0"
+dependencies = [
+ "clap",
+ "env_logger",
+ "log",
+ "marka-system",
+ "serde",
+ "serde_json",
+ "smol",
+ "tempfile",
+ "zbus 5.19.0",
+]
+
+[[package]]
+name = "marka-capture"
+version = "0.1.0"
+dependencies = [
+ "chrono",
+ "log",
+ "marka-hyprland",
+ "marka-settings",
+ "png 0.18.1",
+ "rustix 1.1.6",
+ "serde",
+ "serde_json",
+ "smol",
+ "tempfile",
+ "wayland-client",
+ "wayland-protocols",
+ "wayland-protocols-wlr",
+ "zbus 5.19.0",
+]
+
+[[package]]
+name = "marka-capture-ui"
+version = "0.1.0"
+dependencies = [
+ "chrono",
+ "gpui",
+ "image",
+ "log",
+ "marka-capture",
+ "marka-hyprland",
+ "marka-ipc",
+ "marka-settings",
+ "marka-system",
  "marka-ui",
  "smol",
 ]
@@ -3918,6 +4252,33 @@ name = "marka-math"
 version = "0.1.0"
 
 [[package]]
+name = "marka-net"
+version = "0.1.0"
+dependencies = [
+ "clap",
+ "env_logger",
+ "log",
+ "marka-system",
+ "serde",
+ "serde_json",
+ "smol",
+ "tempfile",
+ "zbus 5.19.0",
+ "zeroize",
+]
+
+[[package]]
+name = "marka-network"
+version = "0.1.0"
+dependencies = [
+ "gpui",
+ "log",
+ "marka-net",
+ "marka-settings",
+ "marka-ui",
+]
+
+[[package]]
 name = "marka-notifd"
 version = "0.1.0"
 dependencies = [
@@ -3944,10 +4305,27 @@ dependencies = [
  "log",
  "marka-apps",
  "marka-notifd",
- "marka-quickmenu",
  "marka-settings",
  "marka-sound",
  "marka-ui",
+ "smol",
+ "tempfile",
+]
+
+[[package]]
+name = "marka-osd"
+version = "0.1.0"
+dependencies = [
+ "gpui",
+ "log",
+ "marka-audio",
+ "marka-hyprland",
+ "marka-notifd",
+ "marka-settings",
+ "marka-sound",
+ "marka-system",
+ "marka-ui",
+ "marka-volume",
  "smol",
  "tempfile",
 ]
@@ -3968,11 +4346,14 @@ version = "0.1.0"
 dependencies = [
  "gpui",
  "log",
+ "marka-bluetooth",
  "marka-gamma",
+ "marka-network",
  "marka-powermenu",
  "marka-settings",
  "marka-system",
  "marka-ui",
+ "marka-volume",
  "smol",
 ]
 
@@ -3986,9 +4367,9 @@ dependencies = [
  "marka-apps",
  "marka-math",
  "marka-search",
+ "marka-system",
  "marka-ui",
  "smol",
- "unicode-segmentation",
 ]
 
 [[package]]
@@ -4008,6 +4389,18 @@ dependencies = [
  "serde",
  "serde_json",
  "tempfile",
+]
+
+[[package]]
+name = "marka-sni"
+version = "0.1.0"
+dependencies = [
+ "log",
+ "marka-system",
+ "serde",
+ "smol",
+ "tempfile",
+ "zbus 5.19.0",
 ]
 
 [[package]]
@@ -4033,15 +4426,67 @@ dependencies = [
 ]
 
 [[package]]
+name = "marka-tray"
+version = "0.1.0"
+dependencies = [
+ "gpui",
+ "image",
+ "log",
+ "marka-apps",
+ "marka-settings",
+ "marka-sni",
+ "marka-ui",
+ "smol",
+ "tempfile",
+ "zbus 5.19.0",
+]
+
+[[package]]
 name = "marka-ui"
 version = "0.1.0"
 dependencies = [
  "gpui",
  "log",
+ "marka-ipc",
  "marka-settings",
  "serde",
  "tempfile",
  "toml 0.8.23",
+ "unicode-segmentation",
+]
+
+[[package]]
+name = "marka-volume"
+version = "0.1.0"
+dependencies = [
+ "gpui",
+ "marka-apps",
+ "marka-audio",
+ "marka-ipc",
+ "marka-system",
+ "marka-ui",
+ "smol",
+]
+
+[[package]]
+name = "marka-wall"
+version = "0.1.0"
+dependencies = [
+ "clap",
+ "env_logger",
+ "fast_image_resize",
+ "image",
+ "jxl-oxide",
+ "log",
+ "resvg",
+ "serde",
+ "serde_json",
+ "smithay-client-toolkit",
+ "smol",
+ "tempfile",
+ "wayland-client",
+ "wayland-protocols",
+ "zbus 5.19.0",
 ]
 
 [[package]]
@@ -6388,6 +6833,31 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "3244542535d5de959d90ec55d1b5ff0fd2bb7b1310223907d5f11932847f7b59"
 
 [[package]]
+name = "smithay-client-toolkit"
+version = "0.21.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "74dc9ee14b0fdcb535f9556141bacac070c994a977d2240ee455d7438a617f00"
+dependencies = [
+ "bitflags 2.13.2",
+ "calloop",
+ "calloop-wayland-source",
+ "cursor-icon",
+ "log",
+ "memmap2",
+ "rustix 1.1.6",
+ "thiserror 2.0.21",
+ "wayland-client",
+ "wayland-csd-frame",
+ "wayland-cursor",
+ "wayland-protocols",
+ "wayland-protocols-experimental",
+ "wayland-protocols-misc",
+ "wayland-protocols-wlr",
+ "wayland-scanner",
+ "xkeysym",
+]
+
+[[package]]
 name = "smol"
 version = "2.0.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -7792,6 +8262,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "wayland-csd-frame"
+version = "0.3.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "625c5029dbd43d25e6aa9615e88b829a5cad13b2819c4ae129fdbb7c31ab4c7e"
+dependencies = [
+ "bitflags 2.13.2",
+ "cursor-icon",
+ "wayland-backend",
+]
+
+[[package]]
 name = "wayland-cursor"
 version = "0.31.14"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -7811,6 +8292,32 @@ dependencies = [
  "bitflags 2.13.2",
  "wayland-backend",
  "wayland-client",
+ "wayland-scanner",
+]
+
+[[package]]
+name = "wayland-protocols-experimental"
+version = "20251230.0.3"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "91c6c3e7178e553d093d46999032bc79aafea9dedd71dd702c8ace7bbc25cf13"
+dependencies = [
+ "bitflags 2.13.2",
+ "wayland-backend",
+ "wayland-client",
+ "wayland-protocols",
+ "wayland-scanner",
+]
+
+[[package]]
+name = "wayland-protocols-misc"
+version = "0.3.12"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "6e9567599ef23e09b8dad6e429e5738d4509dfc46b3b21f32841a304d16b29c8"
+dependencies = [
+ "bitflags 2.13.2",
+ "wayland-backend",
+ "wayland-client",
+ "wayland-protocols",
  "wayland-scanner",
 ]
 

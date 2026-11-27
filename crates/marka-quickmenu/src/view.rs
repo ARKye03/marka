@@ -10,6 +10,8 @@ use gpui::{
     prelude::*,
     px, size,
 };
+use marka_bluetooth::BluetoothPage;
+use marka_network::NetworkPage;
 use marka_system::{format_uptime, uptime, uptime::PROC_UPTIME};
 use marka_ui::{
     session::Action,
@@ -72,6 +74,8 @@ pub(crate) struct QuickMenu {
     pub(crate) caffeine_menu_open: bool,
     pub(crate) brightness: Entity<Slider>,
     pub(crate) night: Entity<Slider>,
+    pub(crate) network: Entity<NetworkPage>,
+    pub(crate) bluetooth: Option<Entity<BluetoothPage>>,
     pub(crate) user: SharedString,
     pub(crate) avatar: Option<PathBuf>,
     pub(crate) uptime: SharedString,
@@ -79,7 +83,8 @@ pub(crate) struct QuickMenu {
     pub(crate) visible: Visible,
     size: gpui::Size<gpui::Pixels>,
     focus: FocusHandle,
-    _subscriptions: [Subscription; 4],
+    leaving_network: bool,
+    _subscriptions: [Subscription; 6],
     _tick: Task<()>,
 }
 
@@ -92,8 +97,11 @@ impl QuickMenu {
         let brightness = cx.new(|cx| Slider::new(level, cx));
         let night_frac = services::night_frac(&services::settings(cx));
         let night = cx.new(|cx| Slider::new(night_frac, cx));
+        let network = cx.new(|cx| NetworkPage::new(focus.clone(), cx));
         let live = cx.global::<Services>().live.clone();
         let subscriptions = [
+            cx.observe(&marka_network::state(cx), |_, _, cx| cx.notify()),
+            cx.observe(&marka_bluetooth::state(cx), |_, _, cx| cx.notify()),
             cx.subscribe(&brightness, |_, slider, e: &SliderEvent, cx| match *e {
                 SliderEvent::Changed(f) => services::set_brightness(f, cx),
                 SliderEvent::Released(f) => {
@@ -160,6 +168,8 @@ impl QuickMenu {
             caffeine_menu_open: false,
             brightness,
             night,
+            network,
+            bluetooth: None,
             user: std::env::var("USER").unwrap_or_default().into(),
             avatar: std::env::var_os("HOME")
                 .map(|h| PathBuf::from(h).join(".face.icon"))
@@ -169,6 +179,7 @@ impl QuickMenu {
             visible,
             size: panel_size(visible, &cx.theme().shape),
             focus,
+            leaving_network: false,
             _subscriptions: subscriptions,
             _tick: tick,
         }
@@ -183,7 +194,19 @@ impl QuickMenu {
     }
 
     pub(crate) fn set_page(&mut self, page: Page, cx: &mut Context<Self>) {
+        self.leaving_network |= self.page == Page::Network && page != Page::Network;
         self.page = page;
+        self.bluetooth = (page == Page::Bluetooth).then(|| {
+            let menu = cx.weak_entity();
+            let focus = self.focus.clone();
+            cx.new(|cx| {
+                let back = move |_: &mut Window, cx: &mut App| {
+                    menu.update(cx, |menu, cx| menu.set_page(Page::Main, cx))
+                        .ok();
+                };
+                BluetoothPage::new(back, focus, cx)
+            })
+        });
         if page == Page::Theme {
             self.themes = discover();
         }
@@ -218,11 +241,32 @@ impl QuickMenu {
 }
 
 impl Render for QuickMenu {
-    fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        if std::mem::take(&mut self.leaving_network) {
+            // An open password prompt must not outlive its page, or its input keeps focus unseen.
+            self.network
+                .update(cx, |p, cx| while p.dismiss(window, cx) {});
+        }
         let body: Vec<gpui::AnyElement> = match self.page {
             Page::Main => sections::main_page(self, cx),
             Page::NightLight => night::page(self, cx),
             Page::Theme => theme_page::page(self, cx),
+            Page::Network => vec![
+                sections::page_header(Page::Network, cx)
+                    .child(div().flex_1())
+                    .child(marka_network::page_actions(cx))
+                    .into_any_element(),
+                self.network.clone().into_any_element(),
+            ],
+            Page::Bluetooth => self
+                .bluetooth
+                .iter()
+                .map(|page| page.clone().into_any_element())
+                .collect(),
+            Page::Audio => vec![
+                sections::page_header(Page::Audio, cx).into_any_element(),
+                marka_volume::page(cx).into_any_element(),
+            ],
             page => sections::sub_page(page, cx),
         };
         let t = cx.theme();
@@ -244,6 +288,16 @@ impl Render for QuickMenu {
             .track_focus(&self.focus)
             .key_context(CONTEXT)
             .on_action(cx.listener(|this, _: &Close, window, cx| {
+                if let Some(bt) = this.bluetooth.clone()
+                    && bt.update(cx, |p, cx| p.dismiss(window, cx))
+                {
+                    return;
+                }
+                if this.page == Page::Network
+                    && this.network.update(cx, |p, cx| p.dismiss(window, cx))
+                {
+                    return;
+                }
                 if this.caffeine_menu_open {
                     this.close_caffeine_menu(cx);
                 } else if this.confirming.is_some() {

@@ -1,4 +1,7 @@
 pub mod assets;
+pub mod commands;
+pub mod input;
+pub mod panel;
 pub mod pointer;
 pub mod popover;
 pub mod segmented;

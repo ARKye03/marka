@@ -12,3 +12,6 @@ marka-system = { path = "../marka-system" }
 marka-powermenu = { path = "../marka-powermenu" }
 marka-settings = { path = "../marka-settings" }
 marka-gamma = { path = "../marka-gamma" }
+marka-volume = { path = "../marka-volume" }
+marka-network = { path = "../marka-network" }
+marka-bluetooth = { path = "../marka-bluetooth" }

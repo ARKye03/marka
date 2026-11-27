@@ -86,6 +86,7 @@ pub struct Settings {
     #[serde(deserialize_with = "lenient")]
     pub mode: Mode,
     pub dock: DockSettings,
+    pub audio_boost: bool,
 }
 
 impl Default for Settings {
@@ -97,6 +98,7 @@ impl Default for Settings {
             theme: "mocha".into(),
             mode: Mode::default(),
             dock: DockSettings::default(),
+            audio_boost: false,
         }
     }
 }
@@ -149,6 +151,15 @@ impl Settings {
                 }
                 Self::default()
             }
+        }
+    }
+
+    /// Missing file gives defaults; an unparsable one is an `InvalidData` error, untouched.
+    pub fn try_load(path: &Path) -> io::Result<Self> {
+        match std::fs::read(path) {
+            Ok(bytes) => Ok(serde_json::from_slice::<Self>(&bytes)?.clamped()),
+            Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(Self::default()),
+            Err(e) => Err(e),
         }
     }
 
@@ -259,6 +270,18 @@ mod tests {
         assert_eq!(Settings::load(&p), Settings::default());
         let bak = std::fs::read_to_string(d.path().join("s.json.bak")).unwrap();
         assert_eq!(bak, broken);
+    }
+
+    #[test]
+    fn try_load_rejects_garbage() {
+        let d = tempfile::tempdir().unwrap();
+        let p = d.path().join("s.json");
+        assert_eq!(Settings::try_load(&p).unwrap(), Settings::default());
+        std::fs::write(&p, "not json").unwrap();
+        let e = Settings::try_load(&p).unwrap_err();
+        assert_eq!(e.kind(), io::ErrorKind::InvalidData);
+        assert!(!d.path().join("s.json.bak").exists());
+        assert_eq!(std::fs::read(&p).unwrap(), b"not json");
     }
 
     #[test]
@@ -378,5 +401,20 @@ mod tests {
         let out = d.path().join("out.json");
         s.save(&out).unwrap();
         assert_eq!(Settings::load(&out).dock.pinned, Some(vec![]));
+    }
+
+    #[test]
+    fn audio_boost_defaults_off_and_round_trips() {
+        let d = tempfile::tempdir().unwrap();
+        let p = d.path().join("s.json");
+        assert!(!Settings::load(&p).audio_boost);
+        std::fs::write(&p, r#"{"dnd":true}"#).unwrap();
+        assert!(!Settings::load(&p).audio_boost);
+        let s = Settings {
+            audio_boost: true,
+            ..Settings::default()
+        };
+        s.save(&p).unwrap();
+        assert!(Settings::load(&p).audio_boost);
     }
 }

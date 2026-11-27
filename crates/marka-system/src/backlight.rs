@@ -1,7 +1,12 @@
+use std::collections::VecDeque;
 use std::io;
 use std::path::Path;
+use std::sync::Mutex;
+use std::time::{Duration, Instant};
 
 use notify::{EventKind, RecommendedWatcher, RecursiveMode, Watcher};
+
+use crate::{Logind, Origin};
 
 pub const SYS_ROOT: &str = "/sys/class/backlight";
 
@@ -9,6 +14,50 @@ pub const SYS_ROOT: &str = "/sys/class/backlight";
 pub struct Backlight {
     pub name: String,
     pub max: u32,
+}
+
+pub const MATCH_WINDOW: Duration = Duration::from_millis(500);
+const LOG_CAP: usize = 64;
+
+/// Recent brightness writes, so a sysfs change can be traced back to who caused it.
+pub struct WriteLog(VecDeque<(u32, Origin, Instant)>);
+
+impl WriteLog {
+    pub const fn new() -> Self {
+        Self(VecDeque::new())
+    }
+
+    pub fn record(&mut self, raw: u32, origin: Origin, now: Instant) {
+        if self.0.len() == LOG_CAP {
+            self.0.pop_front();
+        }
+        self.0.push_back((raw, origin, now));
+    }
+
+    /// Other values stay: a coalesced slider may land on any of them.
+    pub fn take(&mut self, raw: u32, now: Instant) -> Origin {
+        self.0
+            .retain(|&(_, _, t)| now.saturating_duration_since(t) <= MATCH_WINDOW);
+        match self.0.iter().rposition(|&(r, _, _)| r == raw) {
+            Some(i) => self.0.remove(i).map_or(Origin::External, |(_, o, _)| o),
+            None => Origin::External,
+        }
+    }
+}
+
+impl Default for WriteLog {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+static WRITES: Mutex<WriteLog> = Mutex::new(WriteLog::new());
+
+pub fn take_origin(raw: u32) -> Origin {
+    WRITES
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .take(raw, Instant::now())
 }
 
 pub struct BacklightWatch(#[allow(dead_code)] RecommendedWatcher);
@@ -52,6 +101,15 @@ impl Backlight {
             RecursiveMode::NonRecursive,
         )?;
         Ok(BacklightWatch(w))
+    }
+
+    /// Records the write before sending it so the watcher can attribute the sysfs change.
+    pub async fn set(&self, logind: &Logind, raw: u32, origin: Origin) -> zbus::Result<()> {
+        WRITES
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .record(raw, origin, Instant::now());
+        logind.set_brightness("backlight", &self.name, raw).await
     }
 
     pub fn to_fraction(&self, raw: u32) -> f32 {
@@ -144,6 +202,67 @@ mod tests {
         assert_eq!(bl.to_raw(0.005), 960);
         assert_eq!(bl.to_raw(1.0), 96000);
         assert!((bl.min_fraction() - 0.01).abs() < 1e-6);
+    }
+
+    fn at(t: Instant, ms: u64) -> Instant {
+        t + Duration::from_millis(ms)
+    }
+
+    #[test]
+    fn match_takes_origin() {
+        let (mut log, t0) = (WriteLog::new(), Instant::now());
+        log.record(50, Origin::Command, t0);
+        assert_eq!(log.take(50, at(t0, 100)), Origin::Command);
+    }
+
+    #[test]
+    fn mismatch_is_external() {
+        let (mut log, t0) = (WriteLog::new(), Instant::now());
+        log.record(50, Origin::Ui, t0);
+        assert_eq!(log.take(51, t0), Origin::External);
+    }
+
+    #[test]
+    fn expired_is_external() {
+        let (mut log, t0) = (WriteLog::new(), Instant::now());
+        log.record(50, Origin::Ui, t0);
+        assert_eq!(log.take(50, at(t0, 501)), Origin::External);
+    }
+
+    #[test]
+    fn entry_used_once() {
+        let (mut log, t0) = (WriteLog::new(), Instant::now());
+        log.record(50, Origin::Command, t0);
+        assert_eq!(log.take(50, t0), Origin::Command);
+        assert_eq!(log.take(50, t0), Origin::External);
+    }
+
+    #[test]
+    fn newest_wins() {
+        let (mut log, t0) = (WriteLog::new(), Instant::now());
+        log.record(50, Origin::Ui, t0);
+        log.record(50, Origin::Command, at(t0, 10));
+        assert_eq!(log.take(50, at(t0, 20)), Origin::Command);
+    }
+
+    #[test]
+    fn coalesced_writes_all_match() {
+        let (mut log, t0) = (WriteLog::new(), Instant::now());
+        for raw in [10, 20, 30] {
+            log.record(raw, Origin::Ui, t0);
+        }
+        assert_eq!(log.take(30, t0), Origin::Ui);
+        assert_eq!(log.take(20, t0), Origin::Ui);
+    }
+
+    #[test]
+    fn log_is_capped() {
+        let (mut log, t0) = (WriteLog::new(), Instant::now());
+        for raw in 0..100 {
+            log.record(raw, Origin::Ui, t0);
+        }
+        assert_eq!(log.take(0, t0), Origin::External);
+        assert_eq!(log.take(99, t0), Origin::Ui);
     }
 
     #[test]

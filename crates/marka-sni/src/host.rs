@@ -1,0 +1,523 @@
+use std::collections::HashMap;
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::time::Duration;
+
+use marka_system::bounded;
+use smol::channel::{Receiver, Sender, unbounded};
+use smol::stream::{Stream, StreamExt};
+use zbus::Connection;
+use zbus::fdo::{self, RequestNameFlags};
+use zbus::proxy::CacheProperties;
+
+use crate::item::{StatusNotifierItemProxy, changes, fetch, next_burst};
+use crate::watcher::resolve;
+use crate::{
+    Item, ItemId, MenuClient, Orientation, TrayEvent, WATCHER_NAME, WatcherProxy, claim,
+    parse_entry, serve_watcher,
+};
+
+pub async fn connect() -> zbus::Result<Connection> {
+    Connection::session().await
+}
+
+#[derive(Clone)]
+pub struct Host {
+    conn: Connection,
+    limit: Duration,
+}
+
+impl Host {
+    async fn call(
+        &self,
+        id: &ItemId,
+        f: impl AsyncFnOnce(StatusNotifierItemProxy<'static>) -> zbus::Result<()>,
+    ) -> Result<(), String> {
+        bounded(self.limit, async {
+            let proxy = StatusNotifierItemProxy::builder(&self.conn)
+                .destination(id.bus.clone())?
+                .path(id.path.clone())?
+                .cache_properties(CacheProperties::No)
+                .build()
+                .await?;
+            f(proxy).await
+        })
+        .await
+    }
+
+    pub fn menu(&self, item: &Item) -> Option<MenuClient> {
+        Some(MenuClient {
+            conn: self.conn.clone(),
+            bus: item.id.bus.clone(),
+            path: item.menu.clone()?,
+            limit: self.limit,
+        })
+    }
+
+    pub async fn activate(&self, id: &ItemId, x: i32, y: i32) -> Result<(), String> {
+        self.call(id, async |p| p.activate(x, y).await).await
+    }
+
+    pub async fn secondary_activate(&self, id: &ItemId, x: i32, y: i32) -> Result<(), String> {
+        self.call(id, async |p| p.secondary_activate(x, y).await)
+            .await
+    }
+
+    pub async fn context_menu(&self, id: &ItemId, x: i32, y: i32) -> Result<(), String> {
+        self.call(id, async |p| p.context_menu(x, y).await).await
+    }
+
+    pub async fn scroll(&self, id: &ItemId, delta: i32, o: Orientation) -> Result<(), String> {
+        self.call(id, async |p| p.scroll(delta, o.as_str()).await)
+            .await
+    }
+}
+
+enum Signal {
+    Registered(String),
+    Unregistered(String),
+    Owner { name: String, gone: bool },
+}
+
+struct Known {
+    task: smol::Task<()>,
+    announced: Arc<AtomicBool>,
+}
+
+struct Tracker {
+    conn: Connection,
+    dbus: fdo::DBusProxy<'static>,
+    watcher: WatcherProxy<'static>,
+    host_name: String,
+    limit: Duration,
+    tx: Sender<TrayEvent>,
+    known: HashMap<ItemId, Known>,
+    aliases: HashMap<ItemId, ItemId>,
+    owns_watcher: bool,
+}
+
+async fn run_item(
+    conn: Connection,
+    id: ItemId,
+    limit: Duration,
+    tx: Sender<TrayEvent>,
+    announced: Arc<AtomicBool>,
+) {
+    let mut stream = match changes(&conn, &id).await {
+        Ok(s) => s,
+        Err(e) => return log::debug!("tray: no signals from {id}: {e}"),
+    };
+    let mut item = match fetch(&conn, &id, limit).await {
+        Ok(i) => i,
+        Err(e) => return log::debug!("tray: skipping {id}: {e}"),
+    };
+    announced.store(true, Ordering::SeqCst);
+    if tx
+        .try_send(TrayEvent::Added(id.clone(), item.clone()))
+        .is_err()
+    {
+        announced.store(false, Ordering::SeqCst);
+        return;
+    }
+    while next_burst(&mut stream).await {
+        match fetch(&conn, &id, limit).await {
+            Ok(next) if next != item => {
+                item = next;
+                if tx
+                    .try_send(TrayEvent::Changed(id.clone(), item.clone()))
+                    .is_err()
+                {
+                    return;
+                }
+            }
+            Ok(_) => {}
+            Err(e) => log::warn!("tray: refreshing {id}: {e}"),
+        }
+    }
+}
+
+impl Tracker {
+    async fn add(&mut self, raw: ItemId) {
+        let Some(id) = resolve(&self.dbus, raw.clone()).await else {
+            return log::debug!("tray: {raw} has no owner");
+        };
+        self.aliases.insert(raw, id.clone());
+        if self.known.get(&id).is_some_and(|k| !k.task.is_finished()) {
+            return;
+        }
+        let announced = Arc::new(AtomicBool::new(false));
+        let task = smol::spawn(run_item(
+            self.conn.clone(),
+            id.clone(),
+            self.limit,
+            self.tx.clone(),
+            announced.clone(),
+        ));
+        self.known.insert(id, Known { task, announced });
+    }
+
+    fn remove(&mut self, id: &ItemId) {
+        self.aliases.retain(|_, v| v != id);
+        if let Some(k) = self.known.remove(id)
+            && k.announced.load(Ordering::SeqCst)
+        {
+            let _ = self.tx.try_send(TrayEvent::Removed(id.clone()));
+        }
+    }
+
+    async fn resync(&mut self) {
+        let name = self.host_name.as_str();
+        if let Err(e) = bounded(self.limit, self.watcher.register_status_notifier_host(name)).await
+        {
+            log::warn!("tray: registering host failed: {e}");
+        }
+        match bounded(self.limit, self.watcher.registered_status_notifier_items()).await {
+            Ok(entries) => {
+                for id in entries.iter().filter_map(|e| parse_entry(e)) {
+                    self.add(id).await;
+                }
+            }
+            Err(e) => log::warn!("tray: reading items failed: {e}"),
+        }
+    }
+
+    async fn handle(&mut self, signal: Signal) {
+        match signal {
+            Signal::Registered(entry) => {
+                if let Some(id) = parse_entry(&entry) {
+                    self.add(id).await;
+                }
+            }
+            Signal::Unregistered(entry) => {
+                if let Some(raw) = parse_entry(&entry) {
+                    let id = self.aliases.get(&raw).cloned().unwrap_or(raw);
+                    self.remove(&id);
+                }
+            }
+            Signal::Owner { name, gone: true } if name == WATCHER_NAME => {
+                if !self.owns_watcher {
+                    self.owns_watcher = claim(&self.conn).await.unwrap_or_else(|e| {
+                        log::warn!("tray: claiming watcher failed: {e}");
+                        false
+                    });
+                    self.resync().await;
+                }
+            }
+            Signal::Owner { name, gone: true } => {
+                let lost: Vec<_> = self
+                    .known
+                    .keys()
+                    .filter(|i| i.bus == name)
+                    .cloned()
+                    .collect();
+                for id in lost {
+                    self.remove(&id);
+                }
+            }
+            Signal::Owner { .. } => {}
+        }
+    }
+}
+
+async fn run(mut tracker: Tracker, signals: impl Stream<Item = Signal>, _watcher: smol::Task<()>) {
+    let mut signals = Box::pin(signals);
+    while let Some(signal) = signals.next().await {
+        tracker.handle(signal).await;
+    }
+}
+
+/// Serves and claims the watcher when nobody else does, registers as a host and follows items.
+/// `limit` bounds every call to the watcher and to items.
+pub async fn start(
+    conn: Connection,
+    limit: Duration,
+) -> Result<(Host, Receiver<TrayEvent>), String> {
+    let err = |e: zbus::Error| e.to_string();
+    let watcher_task = serve_watcher(&conn).await.map_err(err)?;
+    let owns_watcher = claim(&conn).await.map_err(err)?;
+    let host_name = format!("org.kde.StatusNotifierHost-{}", std::process::id());
+    if let Err(e) = conn
+        .request_name_with_flags(host_name.as_str(), RequestNameFlags::DoNotQueue.into())
+        .await
+    {
+        log::debug!("tray: host name {host_name}: {e}");
+    }
+
+    let watcher = WatcherProxy::builder(&conn)
+        .cache_properties(CacheProperties::No)
+        .build()
+        .await
+        .map_err(err)?;
+    let dbus = fdo::DBusProxy::new(&conn).await.map_err(err)?;
+    let registered = watcher
+        .receive_status_notifier_item_registered()
+        .await
+        .map_err(err)?
+        .filter_map(|m| Some(Signal::Registered(m.args().ok()?.service().to_string())));
+    let unregistered = watcher
+        .receive_status_notifier_item_unregistered()
+        .await
+        .map_err(err)?
+        .filter_map(|m| Some(Signal::Unregistered(m.args().ok()?.service().to_string())));
+    let owners = dbus
+        .receive_name_owner_changed()
+        .await
+        .map_err(err)?
+        .filter_map(|m| {
+            let args = m.args().ok()?;
+            Some(Signal::Owner {
+                name: args.name().to_string(),
+                gone: args.new_owner().is_none(),
+            })
+        });
+
+    bounded(limit, watcher.register_status_notifier_host(&host_name)).await?;
+    let entries = bounded(limit, watcher.registered_status_notifier_items()).await?;
+
+    let (tx, rx) = unbounded();
+    let mut tracker = Tracker {
+        conn: conn.clone(),
+        dbus,
+        watcher,
+        host_name,
+        limit,
+        tx,
+        known: HashMap::new(),
+        aliases: HashMap::new(),
+        owns_watcher,
+    };
+    for id in entries.iter().filter_map(|e| parse_entry(e)) {
+        tracker.add(id).await;
+    }
+    smol::spawn(run(
+        tracker,
+        registered.or(unregistered).or(owners),
+        watcher_task,
+    ))
+    .detach();
+    Ok((Host { conn, limit }, rx))
+}
+
+#[cfg(test)]
+mod tests {
+    use zbus::fdo::DBusProxy;
+    use zbus::names::BusName;
+
+    use super::*;
+    use crate::fake::FakeItem;
+    use crate::testbus::{TestBus, within};
+    use crate::{Icon, Status};
+
+    const LIMIT: Duration = Duration::from_millis(300);
+    const WAIT: Duration = Duration::from_secs(2);
+
+    async fn recv_within(rx: &Receiver<TrayEvent>, d: Duration) -> Option<TrayEvent> {
+        within(d, rx.recv()).await?.ok()
+    }
+
+    async fn next(rx: &Receiver<TrayEvent>) -> TrayEvent {
+        recv_within(rx, WAIT).await.expect("tray event")
+    }
+
+    async fn added(rx: &Receiver<TrayEvent>) -> (ItemId, crate::Item) {
+        match next(rx).await {
+            TrayEvent::Added(id, item) => (id, item),
+            e => panic!("expected Added, got {e:?}"),
+        }
+    }
+
+    async fn changed(rx: &Receiver<TrayEvent>) -> crate::Item {
+        match next(rx).await {
+            TrayEvent::Changed(_, item) => item,
+            e => panic!("expected Changed, got {e:?}"),
+        }
+    }
+
+    async fn host(bus: &TestBus) -> (Host, Receiver<TrayEvent>) {
+        start(bus.connect().await.unwrap(), LIMIT).await.unwrap()
+    }
+
+    fn unique(conn: &Connection) -> String {
+        conn.unique_name().unwrap().to_string()
+    }
+
+    #[test]
+    fn item_lifecycle() {
+        let Some(bus) = TestBus::start() else { return };
+        smol::block_on(async {
+            let (_host, rx) = host(&bus).await;
+            let app = bus.connect().await.unwrap();
+            let fake = FakeItem::new("a");
+            fake.register(&app).await.unwrap();
+            let (id, item) = added(&rx).await;
+            assert_eq!(id.bus, unique(&app));
+            assert_eq!(item.icon, Icon::Name("a".into()));
+
+            fake.set("IconName", "b");
+            fake.emit_new_icon(&app).await.unwrap();
+            assert_eq!(changed(&rx).await.icon, Icon::Name("b".into()));
+
+            fake.set("Status", "NeedsAttention");
+            fake.emit_new_status(&app).await.unwrap();
+            assert_eq!(changed(&rx).await.status, Status::NeedsAttention);
+
+            drop(app);
+            assert_eq!(next(&rx).await, TrayEvent::Removed(id));
+        });
+    }
+
+    #[test]
+    fn exit_removes_item() {
+        let Some(bus) = TestBus::start() else { return };
+        smol::block_on(async {
+            let (_host, rx) = host(&bus).await;
+            let app = bus.connect().await.unwrap();
+            FakeItem::new("a").register(&app).await.unwrap();
+            let (id, _) = added(&rx).await;
+            drop(app);
+            assert_eq!(next(&rx).await, TrayEvent::Removed(id));
+            assert!(recv_within(&rx, LIMIT).await.is_none());
+        });
+    }
+
+    #[test]
+    fn signal_storm_coalesces() {
+        let Some(bus) = TestBus::start() else { return };
+        smol::block_on(async {
+            let (_host, rx) = host(&bus).await;
+            let app = bus.connect().await.unwrap();
+            let fake = FakeItem::new("a");
+            fake.register(&app).await.unwrap();
+            added(&rx).await;
+            fake.set("IconName", "b");
+            for _ in 0..50 {
+                fake.emit_new_icon(&app).await.unwrap();
+            }
+            let item = recv_within(&rx, Duration::from_secs(1)).await;
+            assert!(matches!(item, Some(TrayEvent::Changed(..))));
+            assert!(recv_within(&rx, LIMIT).await.is_none());
+        });
+    }
+
+    #[test]
+    fn hung_item_skipped() {
+        let Some(bus) = TestBus::start() else { return };
+        smol::block_on(async {
+            let (_host, rx) = host(&bus).await;
+            let hung_app = bus.connect().await.unwrap();
+            let hung = FakeItem {
+                hang: true,
+                ..FakeItem::new("x")
+            };
+            hung.register(&hung_app).await.unwrap();
+            let app = bus.connect().await.unwrap();
+            FakeItem::new("a").register(&app).await.unwrap();
+            let (id, _) = added(&rx).await;
+            assert_eq!(id.bus, unique(&app));
+            assert!(recv_within(&rx, LIMIT).await.is_none());
+            drop(hung_app);
+            assert!(recv_within(&rx, LIMIT).await.is_none());
+        });
+    }
+
+    async fn foreign_watcher(bus: &TestBus) -> (Connection, smol::Task<()>) {
+        let conn = bus.connect().await.unwrap();
+        let task = serve_watcher(&conn).await.unwrap();
+        assert!(claim(&conn).await.unwrap());
+        (conn, task)
+    }
+
+    #[test]
+    fn host_only_follows_foreign_watcher() {
+        let Some(bus) = TestBus::start() else { return };
+        smol::block_on(async {
+            let (_a, _task) = foreign_watcher(&bus).await;
+            let (_host, rx) = host(&bus).await;
+            let app = bus.connect().await.unwrap();
+            FakeItem::new("a").register(&app).await.unwrap();
+            let (id, _) = added(&rx).await;
+            drop(app);
+            assert_eq!(next(&rx).await, TrayEvent::Removed(id));
+        });
+    }
+
+    #[test]
+    fn reclaims_watcher() {
+        let Some(bus) = TestBus::start() else { return };
+        smol::block_on(async {
+            let (a, task) = foreign_watcher(&bus).await;
+            let b = bus.connect().await.unwrap();
+            let b_name = unique(&b);
+            let _host = start(b.clone(), LIMIT).await.unwrap();
+            drop(task);
+            drop(a);
+            let dbus = DBusProxy::new(&b).await.unwrap();
+            let owner = within(WAIT, async {
+                loop {
+                    let name = BusName::try_from(WATCHER_NAME).unwrap();
+                    if let Ok(o) = dbus.get_name_owner(name).await
+                        && o.as_str() == b_name
+                    {
+                        return;
+                    }
+                    smol::Timer::after(Duration::from_millis(20)).await;
+                }
+            })
+            .await;
+            assert!(owner.is_some(), "host did not take over the watcher name");
+        });
+    }
+
+    #[test]
+    fn dedupes_reregistration() {
+        let Some(bus) = TestBus::start() else { return };
+        smol::block_on(async {
+            let (_host, rx) = host(&bus).await;
+            let app = bus.connect().await.unwrap();
+            let fake = FakeItem::new("a");
+            fake.register(&app).await.unwrap();
+            fake.register(&app).await.unwrap();
+            added(&rx).await;
+            assert!(recv_within(&rx, LIMIT).await.is_none());
+        });
+    }
+
+    #[test]
+    fn unique_and_well_known_registration_gives_one_item() {
+        let Some(bus) = TestBus::start() else { return };
+        smol::block_on(async {
+            let (_host, rx) = host(&bus).await;
+            let app = bus.connect().await.unwrap();
+            app.request_name("org.test.Fake").await.unwrap();
+            let fake = FakeItem::new("a");
+            fake.register(&app).await.unwrap();
+            let proxy = WatcherProxy::new(&app).await.unwrap();
+            proxy
+                .register_status_notifier_item("org.test.Fake")
+                .await
+                .unwrap();
+            let (id, _) = added(&rx).await;
+            assert_eq!(id.bus, unique(&app));
+            assert!(recv_within(&rx, LIMIT).await.is_none());
+            drop(proxy);
+            drop(app);
+            assert_eq!(next(&rx).await, TrayEvent::Removed(id));
+            assert!(recv_within(&rx, LIMIT).await.is_none());
+        });
+    }
+
+    #[test]
+    fn action_calls_reach_item() {
+        let Some(bus) = TestBus::start() else { return };
+        smol::block_on(async {
+            let (host, rx) = host(&bus).await;
+            let app = bus.connect().await.unwrap();
+            let fake = FakeItem::new("a");
+            fake.register(&app).await.unwrap();
+            let (id, _) = added(&rx).await;
+            host.activate(&id, 3, 4).await.unwrap();
+            host.scroll(&id, 120, Orientation::Vertical).await.unwrap();
+            assert_eq!(fake.calls(), ["Activate 3 4", "Scroll 120 vertical"]);
+        });
+    }
+}

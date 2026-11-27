@@ -5,7 +5,7 @@ use smol::future;
 
 use crate::engine::{Engine, Step};
 use crate::wayland::{Event, Status};
-use crate::{Limits, Query, Result, Snapshot, Store, Summary};
+use crate::{Item, Limits, Query, Result, Snapshot, Store, Summary};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct StatusInfo {
@@ -32,12 +32,21 @@ pub enum Request {
         pinned: bool,
         reply: Sender<Result<bool>>,
     },
+    /// Empty when the entry is missing.
+    Mimes(i64, Sender<Result<Vec<String>>>),
     /// `false` when the entry is missing.
     Delete(i64, Sender<Result<bool>>),
     /// Replies with the number of entries removed.
     Clear {
         keep_pinned: bool,
         reply: Sender<Result<u64>>,
+    },
+    /// `None` when `mime` is not allowed, `data` is empty or too large. Stored and offered
+    /// even while recording is paused.
+    Put {
+        mime: String,
+        data: Vec<u8>,
+        reply: Sender<Result<Option<i64>>>,
     },
     SetRecording(bool, Sender<Result<()>>),
     Status(Sender<Result<StatusInfo>>),
@@ -167,6 +176,20 @@ where
         Ok(true)
     }
 
+    async fn put(&mut self, mime: String, data: Vec<u8>) -> Result<Option<i64>> {
+        let Some(snap) = Snapshot::new(vec![Item { mime, data }]) else {
+            return Ok(None);
+        };
+        let id = self.store.insert(&snap, (self.now_ms)()).await?.id;
+        if let Err(e) = self.store.evict(&self.limits).await {
+            log::warn!("clip: eviction failed: {e}");
+        }
+        (self.offer)(Arc::new(snap));
+        self.engine.offered(id);
+        (self.changed)();
+        Ok(Some(id))
+    }
+
     async fn set_recording(&mut self, on: bool) -> Result<()> {
         self.store.set_recording(on).await?;
         if self.engine.recording() != on {
@@ -190,6 +213,7 @@ where
             Request::Data { id, mime, reply } => {
                 respond(reply, "data", self.store.data(id, &mime).await)
             }
+            Request::Mimes(id, reply) => respond(reply, "mimes", self.store.mimes(id).await),
             Request::Copy(id, reply) => respond(reply, "copy", self.copy(id).await),
             Request::Pin { id, pinned, reply } => {
                 let r = self.store.set_pinned(id, pinned).await;
@@ -213,6 +237,7 @@ where
                 }
                 respond(reply, "clear", r)
             }
+            Request::Put { mime, data, reply } => respond(reply, "put", self.put(mime, data).await),
             Request::SetRecording(on, reply) => {
                 respond(reply, "set recording", self.set_recording(on).await)
             }
@@ -416,6 +441,63 @@ mod tests {
         });
     }
 
+    fn put_request(
+        mime: &str,
+        data: Vec<u8>,
+    ) -> impl FnOnce(Sender<Result<Option<i64>>>) -> Request {
+        let mime = mime.to_owned();
+        move |reply| Request::Put { mime, data, reply }
+    }
+
+    #[test]
+    fn put_inserts_and_offers() {
+        with_core(Limits::DEFAULT, nothing, |h| async move {
+            h.selection(Selection::Captured(snap("a"))).await;
+            let id = h
+                .ask(put_request("image/png", vec![1, 2, 3]))
+                .await
+                .unwrap()
+                .unwrap();
+            let l = h.list().await;
+            assert_eq!(l.len(), 2);
+            assert_eq!((l[0].id, l[0].kind), (id, crate::Kind::Image));
+            let want = Snapshot::new(vec![Item {
+                mime: "image/png".into(),
+                data: vec![1, 2, 3],
+            }])
+            .unwrap();
+            assert_eq!(h.offered(), vec![Arc::new(want)]);
+            assert_eq!(h.changed(), 2);
+        });
+    }
+
+    #[test]
+    fn put_rejects() {
+        with_core(Limits::DEFAULT, nothing, |h| async move {
+            for (mime, data) in [
+                ("text/x-foo", vec![1]),
+                ("image/png", vec![]),
+                ("image/png", vec![0; crate::MAX_ENTRY_BYTES + 1]),
+            ] {
+                assert_eq!(h.ask(put_request(mime, data)).await.unwrap(), None);
+            }
+            assert!(h.list().await.is_empty());
+            assert!(h.offered().is_empty());
+            assert_eq!(h.changed(), 0);
+        });
+    }
+
+    #[test]
+    fn put_while_paused_still_offers() {
+        with_core(Limits::DEFAULT, nothing, |h| async move {
+            h.ask(|r| Request::SetRecording(false, r)).await.unwrap();
+            let id = h.ask(put_request("image/png", vec![1])).await.unwrap();
+            assert!(id.is_some());
+            assert_eq!(h.list().await.len(), 1);
+            assert_eq!(h.offered().len(), 1);
+        });
+    }
+
     #[test]
     fn eviction_runs_after_insert() {
         let limits = Limits {
@@ -463,6 +545,9 @@ mod tests {
         }
         async fn data(&self, id: i64, mime: &str) -> Result<Option<Vec<u8>>> {
             self.0.data(id, mime).await
+        }
+        async fn mimes(&self, id: i64) -> Result<Vec<String>> {
+            self.0.mimes(id).await
         }
         async fn touch(&self, id: i64, now_ms: i64) -> Result<()> {
             self.0.touch(id, now_ms).await

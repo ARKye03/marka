@@ -50,6 +50,47 @@ const ICONS: &[(&str, &[u8])] = &[
         "icons/bluetooth.svg",
         include_bytes!("../assets/icons/bluetooth.svg"),
     ),
+    (
+        "icons/bt-headset.svg",
+        include_bytes!("../assets/icons/bt-headset.svg"),
+    ),
+    (
+        "icons/bt-headphones.svg",
+        include_bytes!("../assets/icons/bt-headphones.svg"),
+    ),
+    (
+        "icons/bt-speaker.svg",
+        include_bytes!("../assets/icons/bt-speaker.svg"),
+    ),
+    (
+        "icons/bt-keyboard.svg",
+        include_bytes!("../assets/icons/bt-keyboard.svg"),
+    ),
+    (
+        "icons/bt-mouse.svg",
+        include_bytes!("../assets/icons/bt-mouse.svg"),
+    ),
+    (
+        "icons/bt-gamepad.svg",
+        include_bytes!("../assets/icons/bt-gamepad.svg"),
+    ),
+    (
+        "icons/bt-phone.svg",
+        include_bytes!("../assets/icons/bt-phone.svg"),
+    ),
+    (
+        "icons/bt-computer.svg",
+        include_bytes!("../assets/icons/bt-computer.svg"),
+    ),
+    (
+        "icons/bt-scan.svg",
+        include_bytes!("../assets/icons/bt-scan.svg"),
+    ),
+    ("icons/more.svg", include_bytes!("../assets/icons/more.svg")),
+    (
+        "icons/spinner.svg",
+        include_bytes!("../assets/icons/spinner.svg"),
+    ),
     ("icons/dnd.svg", include_bytes!("../assets/icons/dnd.svg")),
     (
         "icons/clipboard.svg",
@@ -123,11 +164,98 @@ const ICONS: &[(&str, &[u8])] = &[
         include_bytes!("../assets/icons/close.svg"),
     ),
     ("icons/pin.svg", include_bytes!("../assets/icons/pin.svg")),
+    (
+        "icons/image.svg",
+        include_bytes!("../assets/icons/image.svg"),
+    ),
     ("icons/user.svg", include_bytes!("../assets/icons/user.svg")),
     ("icons/bell.svg", include_bytes!("../assets/icons/bell.svg")),
     (
         "icons/trash.svg",
         include_bytes!("../assets/icons/trash.svg"),
+    ),
+    (
+        "icons/volume-mute.svg",
+        include_bytes!("../assets/icons/volume-mute.svg"),
+    ),
+    (
+        "icons/volume-low.svg",
+        include_bytes!("../assets/icons/volume-low.svg"),
+    ),
+    ("icons/mic.svg", include_bytes!("../assets/icons/mic.svg")),
+    (
+        "icons/mic-off.svg",
+        include_bytes!("../assets/icons/mic-off.svg"),
+    ),
+    ("icons/swap.svg", include_bytes!("../assets/icons/swap.svg")),
+    (
+        "icons/caps-lock.svg",
+        include_bytes!("../assets/icons/caps-lock.svg"),
+    ),
+    (
+        "icons/keyboard.svg",
+        include_bytes!("../assets/icons/keyboard.svg"),
+    ),
+    (
+        "icons/wifi-1.svg",
+        include_bytes!("../assets/icons/wifi-1.svg"),
+    ),
+    (
+        "icons/wifi-2.svg",
+        include_bytes!("../assets/icons/wifi-2.svg"),
+    ),
+    (
+        "icons/wifi-3.svg",
+        include_bytes!("../assets/icons/wifi-3.svg"),
+    ),
+    (
+        "icons/wifi-4.svg",
+        include_bytes!("../assets/icons/wifi-4.svg"),
+    ),
+    (
+        "icons/wifi-off.svg",
+        include_bytes!("../assets/icons/wifi-off.svg"),
+    ),
+    (
+        "icons/ethernet.svg",
+        include_bytes!("../assets/icons/ethernet.svg"),
+    ),
+    ("icons/vpn.svg", include_bytes!("../assets/icons/vpn.svg")),
+    (
+        "icons/airplane.svg",
+        include_bytes!("../assets/icons/airplane.svg"),
+    ),
+    (
+        "icons/refresh.svg",
+        include_bytes!("../assets/icons/refresh.svg"),
+    ),
+    (
+        "icons/timer.svg",
+        include_bytes!("../assets/icons/timer.svg"),
+    ),
+    (
+        "icons/record.svg",
+        include_bytes!("../assets/icons/record.svg"),
+    ),
+    (
+        "icons/capture-screen.svg",
+        include_bytes!("../assets/icons/capture-screen.svg"),
+    ),
+    (
+        "icons/capture-window.svg",
+        include_bytes!("../assets/icons/capture-window.svg"),
+    ),
+    (
+        "icons/capture-region.svg",
+        include_bytes!("../assets/icons/capture-region.svg"),
+    ),
+    (
+        "icons/record-screen.svg",
+        include_bytes!("../assets/icons/record-screen.svg"),
+    ),
+    (
+        "icons/record-region.svg",
+        include_bytes!("../assets/icons/record-region.svg"),
     ),
 ];
 
@@ -184,9 +312,44 @@ mod tests {
             "icons/check.svg",
             "icons/close.svg",
             "icons/pin.svg",
+            "icons/image.svg",
             "icons/user.svg",
             "icons/bell.svg",
             "icons/trash.svg",
+            "icons/volume-mute.svg",
+            "icons/volume-low.svg",
+            "icons/mic.svg",
+            "icons/mic-off.svg",
+            "icons/swap.svg",
+            "icons/caps-lock.svg",
+            "icons/keyboard.svg",
+            "icons/wifi-1.svg",
+            "icons/wifi-2.svg",
+            "icons/wifi-3.svg",
+            "icons/wifi-4.svg",
+            "icons/wifi-off.svg",
+            "icons/ethernet.svg",
+            "icons/vpn.svg",
+            "icons/airplane.svg",
+            "icons/refresh.svg",
+            "icons/bt-headset.svg",
+            "icons/bt-headphones.svg",
+            "icons/bt-speaker.svg",
+            "icons/bt-keyboard.svg",
+            "icons/bt-mouse.svg",
+            "icons/bt-gamepad.svg",
+            "icons/bt-phone.svg",
+            "icons/bt-computer.svg",
+            "icons/bt-scan.svg",
+            "icons/more.svg",
+            "icons/spinner.svg",
+            "icons/timer.svg",
+            "icons/record.svg",
+            "icons/capture-screen.svg",
+            "icons/capture-window.svg",
+            "icons/capture-region.svg",
+            "icons/record-screen.svg",
+            "icons/record-region.svg",
         ];
         for p in WORKSPACE_ICONS.iter().chain(stubs.iter()) {
             assert!(matches!(Assets.load(p), Ok(Some(_))), "missing {p}");

@@ -1,0 +1,16 @@
+[package]
+name = "marka-volume"
+version = "0.1.0"
+edition.workspace = true
+
+[dependencies]
+gpui.workspace = true
+smol.workspace = true
+marka-audio = { path = "../marka-audio" }
+marka-ui = { path = "../marka-ui" }
+marka-system = { path = "../marka-system" }
+marka-ipc = { path = "../marka-ipc" }
+marka-apps = { path = "../marka-apps" }
+
+[dev-dependencies]
+gpui = { workspace = true, features = ["test-support"] }
