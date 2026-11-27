@@ -60,6 +60,7 @@ pub(crate) struct SettingsView {
     focus: FocusHandle,
     night: Entity<Slider>,
     _subscriptions: [Subscription; 2],
+    _live: Option<Subscription>,
 }
 
 impl SettingsView {
@@ -90,6 +91,7 @@ impl SettingsView {
             focus,
             night,
             _subscriptions: [on_slider, on_settings],
+            _live: marka_quickmenu::observe_live(cx, |_, cx| cx.notify()),
         }
     }
 

@@ -2,7 +2,7 @@ use std::path::Path;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-use gpui::{App, AppContext as _, Entity, Global, WindowHandle};
+use gpui::{App, AppContext as _, Context, Entity, Global, Subscription, WindowHandle};
 use marka_gamma::{Gamma, Status};
 use marka_settings::{NIGHT_TEMP_MAX, NIGHT_TEMP_MIN, NIGHT_TEMP_STEP, Settings};
 use marka_system::backlight::SYS_ROOT;
@@ -95,6 +95,15 @@ pub fn gamma_status(cx: &App) -> Status {
     cx.global::<Services>().live.read(cx).gamma
 }
 
+/// Calls `f` when live state (including gamma status) changes; `None` before `init`.
+pub fn observe_live<T: 'static>(
+    cx: &mut Context<T>,
+    mut f: impl FnMut(&mut T, &mut Context<T>) + 'static,
+) -> Option<Subscription> {
+    let live = cx.try_global::<Services>()?.live.clone();
+    Some(cx.observe(&live, move |this, _, cx| f(this, cx)))
+}
+
 pub(crate) fn settings(cx: &App) -> Settings {
     settings_store::settings(cx).clone()
 }
@@ -106,7 +115,8 @@ pub(crate) fn update_settings(cx: &mut App, f: impl FnOnce(&mut Settings)) {
 
 fn gamma_target(applied: (bool, u16), s: &Settings) -> Option<(bool, u16)> {
     let target = (s.night_light, s.night_temp);
-    (target != applied).then_some(target)
+    let idle = !applied.0 && !s.night_light;
+    (target != applied && !idle).then_some(target)
 }
 
 pub(crate) fn save_settings(cx: &App) {
@@ -269,6 +279,13 @@ mod tests {
         assert_eq!(gamma_target((false, 3000), &s), Some((true, 3000)));
         assert_eq!(gamma_target((true, 4000), &s), Some((true, 3000)));
         assert_eq!(gamma_target((true, 3000), &s), None);
+        let off = Settings {
+            night_light: false,
+            night_temp: 4000,
+            ..Settings::default()
+        };
+        assert_eq!(gamma_target((false, 3000), &off), None);
+        assert_eq!(gamma_target((true, 3000), &off), Some((false, 4000)));
     }
 
     #[test]
