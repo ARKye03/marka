@@ -13,7 +13,11 @@ use marka_ui::{
     widgets::{icon_button, pill},
 };
 
-use crate::{clock::Clock, store::HyprStore, workspaces::Workspaces};
+use crate::{
+    clock::Clock,
+    store::HyprStore,
+    workspaces::{Workspaces, workspace_pad_x},
+};
 
 const TITLE_MAX_W: f32 = 160.;
 
@@ -75,7 +79,7 @@ impl Render for Bar {
                         cx.defer(marka_runner::toggle)
                     }))
                     .children(title.map(|title| {
-                        pill(&t).px_2().child(
+                        pill(&t).h(px(t.shape.control_height())).px_2().child(
                             div()
                                 .max_w(px(TITLE_MAX_W))
                                 .overflow_hidden()
@@ -86,12 +90,12 @@ impl Render for Bar {
                     })),
             )
             .child(
-                div()
-                    .flex_1()
-                    .flex()
-                    .items_center()
-                    .justify_center()
-                    .child(pill(&t).child(self.workspaces.clone())),
+                div().flex_1().flex().items_center().justify_center().child(
+                    pill(&t)
+                        .h(px(t.shape.control_height()))
+                        .px(px(workspace_pad_x(&t.shape)))
+                        .child(self.workspaces.clone()),
+                ),
             )
             .child(
                 div()

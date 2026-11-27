@@ -31,6 +31,11 @@ impl Shape {
     pub fn inner_radius(&self) -> f32 {
         (self.radius - self.padding).max(0.)
     }
+
+    /// Outer height of an icon pill; text pills in a row use it too so heights match.
+    pub fn control_height(&self) -> f32 {
+        super::ICON + 2. * (self.padding + self.border_width)
+    }
 }
 
 #[derive(Clone, Debug, PartialEq)]

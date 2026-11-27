@@ -6,14 +6,33 @@ use gpui::{
 };
 use marka_hyprland::{WORKSPACE_COUNT, dsp};
 use marka_ui::{
-    theme::{ActiveTheme, UNDERLINE_H, WORKSPACE_ICONS, WS_ITEM_GAP, WS_ITEM_W},
+    theme::{ActiveTheme, Shape, UNDERLINE_H, WORKSPACE_ICONS, WS_ITEM_GAP, WS_ITEM_W},
     widgets::icon,
 };
 
 use crate::store::HyprStore;
 
+/// How far the underline reaches past its item on each side.
+const UNDERLINE_OVERHANG: f32 = 5.0;
+
 pub fn underline_x(index: usize) -> f32 {
-    index as f32 * (WS_ITEM_W + WS_ITEM_GAP) - 5.0
+    index as f32 * (WS_ITEM_W + WS_ITEM_GAP) - UNDERLINE_OVERHANG
+}
+
+/// Horizontal padding for the workspaces pill that keeps the underline's ends
+/// inside the rounded corners, so large radii don't clip it.
+pub fn workspace_pad_x(s: &Shape) -> f32 {
+    let r = s.radius;
+    // Underline's bottom edge, measured up from the pill's outer bottom edge.
+    let d = s.border_width + (s.padding - UNDERLINE_H).max(0.);
+    let corner = if d >= r {
+        0.
+    } else {
+        r - (r * r - (r - d) * (r - d)).sqrt()
+    };
+    s.padding
+        .max(UNDERLINE_OVERHANG + corner - s.border_width)
+        .ceil()
 }
 
 /// Workspace index under `x`, measured from the row's left edge; gaps map to `None`.
@@ -26,7 +45,7 @@ pub fn index_at(x: f32) -> Option<usize> {
     (i < WORKSPACE_COUNT && x - i as f32 * stride < WS_ITEM_W).then_some(i)
 }
 
-const UNDERLINE_W: f32 = WS_ITEM_W + 10.0;
+const UNDERLINE_W: f32 = WS_ITEM_W + 2. * UNDERLINE_OVERHANG;
 
 /// `Some(true)` = wheel up. GPUI reports wheel-up as positive y on Wayland and X11.
 fn scroll_up(delta: &ScrollDelta) -> Option<bool> {
@@ -185,6 +204,20 @@ impl Render for Workspaces {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn pad_clears_rounded_corners() {
+        let s = |radius| Shape {
+            radius,
+            padding: 5.,
+            gap: 10.,
+            border_width: 1.,
+        };
+        assert_eq!(workspace_pad_x(&s(0.)), 5.);
+        assert_eq!(workspace_pad_x(&s(3.)), 5.);
+        // r=16, underline 3px above the outer edge: corner inset ~6.7px.
+        assert_eq!(workspace_pad_x(&s(16.)), 11.);
+    }
 
     #[test]
     fn underline_positions() {

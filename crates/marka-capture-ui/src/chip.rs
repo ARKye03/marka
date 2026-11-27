@@ -78,6 +78,7 @@ impl Render for Chip {
         div().child(
             pill(&t)
                 .id("capture-chip")
+                .h(px(t.shape.control_height()))
                 .gap(px(t.shape.gap))
                 .cursor_pointer()
                 .on_click(|_, _, cx| {

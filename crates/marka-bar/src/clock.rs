@@ -1,7 +1,9 @@
 use std::{sync::Arc, time::Duration};
 
 use chrono::{DateTime, Local, Timelike};
-use gpui::{Context, FontFeatures, IntoElement, Render, SharedString, Task, Window, prelude::*};
+use gpui::{
+    Context, FontFeatures, IntoElement, Render, SharedString, Task, Window, prelude::*, px,
+};
 use marka_ui::{theme::ActiveTheme, widgets::pill};
 
 pub const CLOCK_FORMAT: &str = "%H:%M %b %d";
@@ -51,6 +53,7 @@ impl Render for Clock {
             .id("clock")
             .cursor_pointer()
             .on_click(|_, _, cx| cx.defer(marka_notifications::toggle))
+            .h(px(t.shape.control_height()))
             .px_2()
             .font_features(FontFeatures(Arc::new(vec![("tnum".into(), 1)])))
             .text_color(t.palette.foreground)
