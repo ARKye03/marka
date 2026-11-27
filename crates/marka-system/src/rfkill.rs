@@ -153,6 +153,10 @@ pub struct Rfkill {
     state: RfkillState,
 }
 
+fn decode(buf: &[u8]) -> io::Result<Event> {
+    parse_event(buf).ok_or_else(|| io::ErrorKind::UnexpectedEof.into())
+}
+
 impl Rfkill {
     pub fn open() -> io::Result<Self> {
         let file = OpenOptions::new().read(true).write(true).open(PATH)?;
@@ -179,13 +183,10 @@ impl Rfkill {
 
     pub async fn next(&mut self) -> io::Result<Event> {
         let mut buf = [0u8; EVENT_SIZE];
-        loop {
-            let n = self.dev.read_with(|f| (&*f).read(&mut buf)).await?;
-            if let Some(ev) = parse_event(&buf[..n]) {
-                self.state.apply(&ev);
-                return Ok(ev);
-            }
-        }
+        let n = self.dev.read_with(|f| (&*f).read(&mut buf)).await?;
+        let ev = decode(&buf[..n])?;
+        self.state.apply(&ev);
+        Ok(ev)
     }
 
     pub async fn block(&self, kind: RadioType, soft: bool) -> io::Result<()> {
@@ -230,6 +231,19 @@ mod tests {
             parse_event(&ev(0, 42, 0, 0, 0)).unwrap().kind,
             RadioType::Other(42)
         );
+    }
+
+    #[test]
+    fn short_read_is_eof() {
+        assert_eq!(
+            decode(&[]).unwrap_err().kind(),
+            io::ErrorKind::UnexpectedEof
+        );
+        assert_eq!(
+            decode(&[0; 7]).unwrap_err().kind(),
+            io::ErrorKind::UnexpectedEof
+        );
+        assert!(decode(&ev(0, 1, 0, 0, 0)).is_ok());
     }
 
     #[test]
