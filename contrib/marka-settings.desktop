@@ -2,7 +2,7 @@
 Type=Application
 Name=Marka Settings
 Comment=Configure the Marka shell
-Exec=marka toggle settings
+Exec=marka -t settings
 Icon=preferences-system
-Categories=Settings;DesktopSettings;
+Categories=Settings;
 Terminal=false
