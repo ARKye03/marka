@@ -6,6 +6,7 @@ pub mod logind;
 pub mod profiles;
 pub mod rfkill;
 pub mod uptime;
+pub mod wallpaper;
 
 mod bounded;
 mod origin;
@@ -20,3 +21,4 @@ pub use origin::Origin;
 pub use profiles::{PowerProfiles, Profile, ProfilesInfo, degraded_message};
 pub use rfkill::{RadioType, Rfkill, RfkillState};
 pub use uptime::{format_uptime, uptime};
+pub use wallpaper::{WallState, Wallpaper};
