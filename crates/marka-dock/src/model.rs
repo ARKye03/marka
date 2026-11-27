@@ -2,10 +2,8 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use gpui::{SharedString, TouchPhase};
-use marka_apps::AppEntry;
+use marka_apps::{AppEntry, Matcher};
 use marka_hyprland::ClientInfo;
-
-use crate::matcher::Matcher;
 
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub(crate) enum AppKey {

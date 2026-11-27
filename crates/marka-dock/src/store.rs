@@ -4,7 +4,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use gpui::{App, AppContext as _, AsyncApp, Context, Subscription, Task, WeakEntity};
-use marka_apps::AppEntry;
+use marka_apps::{AppEntry, Matcher};
 use marka_hyprland::{
     ClientEvent, ClientInfo, Hypr, dsp, line_event, parse_active_window, parse_clients,
 };
@@ -13,7 +13,6 @@ use marka_ui::settings_store::{self, SettingsStore};
 use smol::channel::{Receiver, unbounded};
 
 use crate::defaults::{pick_defaults, should_seed, system_defaults};
-use crate::matcher::Matcher;
 use crate::model::{Click, DockItem, LaunchOrder, build_items, click_target, cycle, reorder};
 
 const PENDING_TIMEOUT: Duration = Duration::from_secs(10);

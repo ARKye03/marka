@@ -4,6 +4,7 @@ mod exec;
 pub mod icons;
 mod index;
 mod launch;
+mod matcher;
 mod rank;
 mod watch;
 
@@ -12,6 +13,7 @@ pub use entry::{AppAction, AppEntry, parse_entry};
 pub use exec::split_exec;
 pub use index::{ScanOptions, app_dirs, scan};
 pub use launch::{Launcher, argv, scope_name};
+pub use matcher::Matcher;
 pub use rank::{Ranker, boosted};
 pub use watch::{AppsWatcher, watch};
 

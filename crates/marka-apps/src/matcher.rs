@@ -1,9 +1,9 @@
 use std::collections::HashMap;
 use std::sync::Arc;
 
-use marka_apps::AppEntry;
+use crate::AppEntry;
 
-pub(crate) struct Matcher {
+pub struct Matcher {
     by_exact_id: HashMap<String, Arc<AppEntry>>,
     // Rule order: ID, StartupWMClass, last ID segment, exec basename.
     rules: [HashMap<String, Arc<AppEntry>>; 4],
@@ -20,7 +20,7 @@ fn insert_first(map: &mut HashMap<String, Arc<AppEntry>>, key: &str, app: &Arc<A
 }
 
 impl Matcher {
-    pub(crate) fn new(apps: &[Arc<AppEntry>]) -> Self {
+    pub fn new(apps: &[Arc<AppEntry>]) -> Self {
         let mut sorted: Vec<&Arc<AppEntry>> = apps.iter().collect();
         sorted.sort_by(|a, b| a.id.cmp(&b.id));
 
@@ -43,7 +43,7 @@ impl Matcher {
         Self { by_exact_id, rules }
     }
 
-    pub(crate) fn lookup(&self, class: &str, initial_class: &str) -> Option<Arc<AppEntry>> {
+    pub fn lookup(&self, class: &str, initial_class: &str) -> Option<Arc<AppEntry>> {
         let keys = [class.to_lowercase(), initial_class.to_lowercase()];
         self.rules.iter().find_map(|rule| {
             keys.iter()
@@ -53,7 +53,7 @@ impl Matcher {
         })
     }
 
-    pub(crate) fn by_id(&self, id: &str) -> Option<Arc<AppEntry>> {
+    pub fn by_id(&self, id: &str) -> Option<Arc<AppEntry>> {
         self.by_exact_id.get(id).cloned()
     }
 }
@@ -61,7 +61,7 @@ impl Matcher {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use marka_apps::parse_entry;
+    use crate::parse_entry;
 
     fn app(id: &str, extra: &str, exec: &str) -> Arc<AppEntry> {
         let src = format!("[Desktop Entry]\nType=Application\nName={id}\nExec={exec}\n{extra}\n");
