@@ -360,7 +360,8 @@ where
             return;
         };
         let Some((choice, mtime, src)) = self.pick(name).await else {
-            if self.painted.remove(name).is_some() {
+            let nothing = self.playlist_choice().is_none() && !self.state.pins.contains_key(name);
+            if nothing && self.painted.remove(name).is_some() {
                 (self.paint)(Command::Clear {
                     output: name.to_owned(),
                 });
@@ -752,6 +753,21 @@ mod tests {
             assert_eq!(paint(&got[0]).1.key.path, a);
             h.step(Dir::Next).await;
             assert!(h.saved().pins.contains_key("DP-1"));
+        });
+    }
+
+    #[test]
+    fn decode_failure_keeps_painted_frame() {
+        let dir = tempfile::tempdir().unwrap();
+        let a = png(dir.path(), "a.png", 40, 20);
+        with_core(State::default(), |h| async move {
+            let _dir = dir;
+            h.output("DP-1", (100, 50), ONE).await;
+            h.set(&[&a]).await.unwrap();
+            assert_eq!(h.painted().len(), 1);
+            std::fs::write(&a, b"not an image").unwrap();
+            h.output("DP-1", (120, 60), ONE).await;
+            assert!(h.painted().is_empty());
         });
     }
 
