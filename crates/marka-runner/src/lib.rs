@@ -4,4 +4,4 @@ pub mod model;
 mod services;
 mod view;
 
-pub use services::{AppIndex, init, launch_app, toggle};
+pub use services::{AppIndex, init, launch_app, toggle, toggle_clipboard};

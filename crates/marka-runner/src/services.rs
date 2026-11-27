@@ -7,11 +7,21 @@ use marka_apps::{
     AppEntry, AppsWatcher, LaunchCounts, Launcher, ScanOptions, app_dirs, scan, watch,
 };
 use marka_search::{SearchProvider, find_provider};
+use marka_system::Clipboard;
 use marka_ui::commands;
 
-use crate::view::{Runner, open_runner};
+use crate::clip::mode::{ClipOrigin, ClipToggle, clip_toggle};
+use crate::view::{Runner, Start, open_runner};
 
 const PROVIDER_INI: &str = "org.gnome.Nautilus.search-provider.ini";
+
+#[derive(Clone, Default)]
+pub(crate) enum ClipClient {
+    #[default]
+    Unknown,
+    Ready(Arc<Clipboard>),
+    Failed,
+}
 
 #[derive(Default)]
 pub(crate) struct Services {
@@ -19,6 +29,7 @@ pub(crate) struct Services {
     pub launcher: Option<Arc<Launcher>>,
     pub provider: Option<Arc<SearchProvider>>,
     pub window: Option<WindowHandle<Runner>>,
+    pub clip: ClipClient,
     _watcher: Option<AppsWatcher>,
 }
 
@@ -35,6 +46,7 @@ pub fn init(cx: &mut App) {
     marka_ui::input::bind_keys(cx);
     crate::view::bind_keys(cx);
     commands::register_window(cx, "runner", toggle);
+    commands::register_window(cx, "clipboard", toggle_clipboard);
 
     let dirs = app_dirs();
     let (tx, rx) = smol::channel::unbounded::<()>();
@@ -129,7 +141,34 @@ pub fn toggle(cx: &mut App) {
     {
         return;
     }
-    match open_runner(received, cx) {
+    open(received, Start::Search, cx);
+}
+
+pub fn toggle_clipboard(cx: &mut App) {
+    let received = Instant::now();
+    let handle = cx.global::<Services>().window;
+    let clipboard = handle.and_then(|h| h.update(cx, |runner, _, _| runner.is_clipboard()).ok());
+    match clip_toggle(clipboard) {
+        ClipToggle::Open => open(received, Start::Clipboard, cx),
+        ClipToggle::Switch => {
+            if let Some(handle) = handle {
+                let _ = handle.update(cx, |runner, window, cx| {
+                    runner.enter_clipboard(ClipOrigin::Keybind, window, cx)
+                });
+            }
+        }
+        ClipToggle::Close => {
+            if let Some(handle) = cx.global_mut::<Services>().window.take() {
+                let _ = handle.update(cx, |runner, window, cx| {
+                    runner.close_from_toggle(window, cx)
+                });
+            }
+        }
+    }
+}
+
+fn open(received: Instant, start: Start, cx: &mut App) {
+    match open_runner(received, start, cx) {
         Ok(handle) => cx.global_mut::<Services>().window = Some(handle),
         Err(e) => log::error!("open runner: {e}"),
     }

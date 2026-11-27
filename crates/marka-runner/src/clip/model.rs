@@ -109,6 +109,13 @@ impl ClipModel {
         self.filter
     }
 
+    pub(crate) fn set_filter(&mut self, filter: Filter) {
+        if self.filter != filter {
+            self.filter = filter;
+            self.rebuild();
+        }
+    }
+
     pub(crate) fn cycle(&mut self, forward: bool) {
         self.filter = if forward {
             self.filter.next()
