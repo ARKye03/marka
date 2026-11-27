@@ -63,7 +63,9 @@ fn kind_icon(kind: EntryKind) -> &'static str {
 fn banner(state: PageState) -> Option<(&'static str, bool)> {
     match state {
         PageState::Daemon(ClipState::Paused) => Some(("Recording paused", true)),
-        PageState::Daemon(ClipState::Unavailable) => Some(("Clipboard watcher unavailable", false)),
+        PageState::Daemon(ClipState::Unavailable) => {
+            Some(("Not recording: compositor lacks data-control", false))
+        }
         _ => None,
     }
 }

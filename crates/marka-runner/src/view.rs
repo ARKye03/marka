@@ -47,7 +47,7 @@ actions!(
 const CONTEXT: &str = "Runner";
 const CLIP_CONTEXT: &str = "RunnerClip";
 const CLIP_KEY_CONTEXT: &str = "Runner RunnerClip";
-const CLIP_PLACEHOLDER: &str = "Search clipboard history";
+const CLIP_PLACEHOLDER: &str = "Search clipboard";
 const WIDTH: f32 = 600.;
 const ICON_SIZE: f32 = 32.;
 const DEBOUNCE: Duration = Duration::from_millis(150);
