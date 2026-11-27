@@ -78,7 +78,7 @@ impl RunnerModel {
     }
 
     pub fn wants_file_search(&self) -> bool {
-        self.query.chars().count() >= MIN_FILE_QUERY
+        !self.query.starts_with(':') && self.query.chars().count() >= MIN_FILE_QUERY
     }
 
     pub fn rows(&self) -> &[Row] {
@@ -307,6 +307,12 @@ mod tests {
         assert!(m.wants_file_search());
         m.set_files("docs", files(1));
         assert_eq!(count(&m, is_file), 1);
+    }
+
+    #[test]
+    fn colon_queries_skip_file_search() {
+        assert!(!model_for(":c", &[]).wants_file_search());
+        assert!(model_for("ab", &[]).wants_file_search());
     }
 
     #[test]
