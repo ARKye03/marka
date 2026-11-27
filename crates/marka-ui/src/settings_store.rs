@@ -55,10 +55,9 @@ pub fn pins(cx: &App) -> Option<&[String]> {
 /// Applies `f` to the pins (starting empty if unset), writes them and notifies observers.
 pub fn update_pins(cx: &mut App, f: impl FnOnce(&mut Vec<String>)) {
     cx.update_global::<SettingsStore, _>(|store, _| {
-        f(store.pins.get_or_insert_with(Vec::new));
-        if let Some(pins) = &store.pins
-            && let Err(e) = save_pins(&store.pins_path, pins)
-        {
+        let pins = store.pins.get_or_insert_with(Vec::new);
+        f(pins);
+        if let Err(e) = save_pins(&store.pins_path, pins) {
             log::warn!("pins: save {}: {e}", store.pins_path.display());
         }
     });

@@ -630,7 +630,7 @@ mod tests {
         assert!(default_path().ends_with("marka/settings.toml"));
     }
 
-    const LEGACY: &str = r#"{"theme":"nord","dnd":true,"night_temp":3200,"dock":{"position":"left","pinned":["a.desktop","b.desktop"]}}"#;
+    const LEGACY: &str = r#"{"theme":"nord","mode":"light","dnd":true,"night_light":true,"night_temp":3200,"audio_boost":true,"dock":{"position":"left","visibility":"autohide","animate":false,"pinned":["a.desktop","b.desktop"]}}"#;
 
     fn legacy_dir(json: Option<&str>) -> (tempfile::TempDir, PathBuf, PathBuf, PathBuf) {
         let d = tempfile::tempdir().unwrap();
@@ -649,11 +649,20 @@ mod tests {
     fn migrate_converts_json_and_moves_pins() {
         let (_d, json, toml, pins) = legacy_dir(Some(LEGACY));
         assert!(migrate(&json, &toml, &pins).unwrap());
-        let s = Settings::load(&toml);
-        assert_eq!(s.theme, "nord");
-        assert!(s.dnd);
-        assert_eq!(s.night_temp, 3200);
-        assert_eq!(s.dock.position, Position::Left);
+        let expected = Settings {
+            theme: "nord".into(),
+            mode: Mode::Light,
+            dnd: true,
+            night_light: true,
+            night_temp: 3200,
+            audio_boost: true,
+            dock: DockSettings {
+                position: Position::Left,
+                visibility: Visibility::Autohide,
+                animate: false,
+            },
+        };
+        assert_eq!(Settings::load(&toml), expected);
         assert!(!std::fs::read_to_string(&toml).unwrap().contains("pinned"));
         assert_eq!(
             load_pins(&pins),
