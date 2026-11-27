@@ -1,12 +1,18 @@
 pub(crate) mod appearance;
+pub(crate) mod clipboard;
 pub(crate) mod display;
 pub(crate) mod dock;
 pub(crate) mod notifications;
 pub(crate) mod sound;
+pub(crate) mod wallpaper;
 
-use gpui::{AnyElement, App, Entity, IntoElement, div, prelude::*};
+use gpui::{AnyElement, App, Div, ElementId, Entity, IntoElement, Stateful, div, prelude::*, px};
 use marka_ui::slider::Slider;
 use marka_ui::theme::{Theme, ThemeDef};
+use marka_ui::widgets::icon_button_state;
+
+use self::clipboard::ClipPage;
+use self::wallpaper::WallPage;
 
 use crate::nav::Section;
 
@@ -14,6 +20,8 @@ pub(crate) fn render(
     section: Section,
     themes: &[ThemeDef],
     night: &Entity<Slider>,
+    wall: &Entity<WallPage>,
+    clip: &Entity<ClipPage>,
     t: &Theme,
     cx: &App,
 ) -> AnyElement {
@@ -23,15 +31,8 @@ pub(crate) fn render(
         Section::Display => display::render(t, night, cx).into_any_element(),
         Section::Sound => sound::render(t, cx).into_any_element(),
         Section::Notifications => notifications::render(t, cx).into_any_element(),
-        _ => div()
-            .size_full()
-            .flex()
-            .items_center()
-            .justify_center()
-            .text_sm()
-            .text_color(t.palette.muted_foreground)
-            .child("Coming soon")
-            .into_any_element(),
+        Section::Wallpaper => wall.clone().into_any_element(),
+        Section::Clipboard => clip.clone().into_any_element(),
     }
 }
 
@@ -40,6 +41,21 @@ pub(crate) fn label(t: &Theme, text: &'static str) -> impl IntoElement {
         .flex_none()
         .text_xs()
         .text_color(t.palette.muted_foreground)
+        .child(text)
+}
+
+pub(crate) fn text_button(
+    t: &Theme,
+    id: impl Into<ElementId>,
+    icon: &'static str,
+    text: &'static str,
+    enabled: bool,
+) -> Stateful<Div> {
+    icon_button_state(t, id, icon, false, !enabled)
+        .flex_none()
+        .gap(px(t.shape.padding))
+        .pr(px(t.shape.padding * 2.))
+        .text_sm()
         .child(text)
 }
 

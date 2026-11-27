@@ -1,5 +1,6 @@
 mod nav;
 mod pages;
+mod wall;
 mod window;
 
 use gpui::{App, Global, WindowHandle};

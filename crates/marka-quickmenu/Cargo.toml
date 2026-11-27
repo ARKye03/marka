@@ -7,8 +7,6 @@ edition.workspace = true
 gpui.workspace = true
 smol.workspace = true
 log.workspace = true
-ashpd = { version = "0.13", default-features = false, features = ["async-io", "file_chooser"] }
-url = "2"
 marka-ui = { path = "../marka-ui" }
 marka-system = { path = "../marka-system" }
 marka-powermenu = { path = "../marka-powermenu" }

@@ -1,5 +1,9 @@
+use std::time::{Duration, Instant};
+
 use smol::stream::{Stream, StreamExt};
 use zbus::Connection;
+
+use crate::bounded::{BUS_TIMEOUT, bounded};
 
 pub const NAME: &str = "org.marka.Clipboard";
 pub const PATH: &str = "/org/marka/Clipboard";
@@ -111,6 +115,35 @@ pub fn toggle_action(ui: &ClipUi) -> Option<Toggle> {
         ClipState::Paused => Some(Toggle::Resume),
         ClipState::NotRunning => Some(Toggle::Start),
         ClipState::Unavailable => None,
+    }
+}
+
+const START_POLL: Duration = Duration::from_millis(300);
+const START_TIMEOUT: Duration = Duration::from_secs(5);
+
+/// Runs `action`; `Start` also waits until the daemon answers on the bus.
+pub async fn run_toggle(clip: &Clipboard, action: Toggle) -> Result<(), String> {
+    match action {
+        Toggle::Pause => bounded(BUS_TIMEOUT, clip.set_recording(false)).await,
+        Toggle::Resume => bounded(BUS_TIMEOUT, clip.set_recording(true)).await,
+        Toggle::Start => {
+            bounded(BUS_TIMEOUT, clip.start_daemon()).await?;
+            wait_started(clip).await
+        }
+    }
+}
+
+async fn wait_started(clip: &Clipboard) -> Result<(), String> {
+    let deadline = Instant::now() + START_TIMEOUT;
+    loop {
+        match bounded(BUS_TIMEOUT, clip.state()).await? {
+            ClipState::NotRunning => {}
+            _ => return Ok(()),
+        }
+        if Instant::now() >= deadline {
+            return Err(format!("not running after {}s", START_TIMEOUT.as_secs()));
+        }
+        smol::Timer::after(START_POLL).await;
     }
 }
 

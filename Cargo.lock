@@ -4359,19 +4359,22 @@ dependencies = [
 name = "marka-prefs"
 version = "0.1.0"
 dependencies = [
+ "ashpd",
  "gpui",
  "log",
  "marka-quickmenu",
  "marka-settings",
+ "marka-system",
  "marka-ui",
+ "smol",
  "tempfile",
+ "url",
 ]
 
 [[package]]
 name = "marka-quickmenu"
 version = "0.1.0"
 dependencies = [
- "ashpd",
  "gpui",
  "log",
  "marka-bluetooth",
@@ -4383,7 +4386,6 @@ dependencies = [
  "marka-ui",
  "marka-volume",
  "smol",
- "url",
 ]
 
 [[package]]

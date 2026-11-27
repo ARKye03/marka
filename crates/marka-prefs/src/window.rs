@@ -15,7 +15,7 @@ use marka_ui::widgets::{icon, icon_button};
 
 use crate::State;
 use crate::nav::{Section, grouped};
-use crate::pages;
+use crate::pages::{self, clipboard::ClipPage, wallpaper::WallPage};
 
 actions!(settings, [Close]);
 
@@ -59,6 +59,8 @@ pub(crate) struct SettingsView {
     themes: Vec<ThemeDef>,
     focus: FocusHandle,
     night: Entity<Slider>,
+    wall: Entity<WallPage>,
+    clip: Entity<ClipPage>,
     _subscriptions: [Subscription; 2],
     _live: Option<Subscription>,
 }
@@ -90,6 +92,8 @@ impl SettingsView {
             themes: discover(),
             focus,
             night,
+            wall: cx.new(|_| WallPage::default()),
+            clip: cx.new(|_| ClipPage::default()),
             _subscriptions: [on_slider, on_settings],
             _live: marka_quickmenu::observe_live(cx, |_, cx| cx.notify()),
         }
@@ -139,10 +143,7 @@ impl SettingsView {
                                 d.hover(|s| s.bg(p.foreground.opacity(0.12)))
                             }
                         })
-                        .on_click(cx.listener(move |this, _, _, cx| {
-                            this.section = section;
-                            cx.notify();
-                        }))
+                        .on_click(cx.listener(move |this, _, _, cx| this.select(section, cx)))
                         .child(icon(section.icon(), fg))
                         .child(section.label()),
                 );
@@ -151,8 +152,26 @@ impl SettingsView {
         col
     }
 
+    fn select(&mut self, section: Section, cx: &mut Context<Self>) {
+        self.section = section;
+        match section {
+            Section::Wallpaper => self.wall.update(cx, |page, cx| page.start(cx)),
+            Section::Clipboard => self.clip.update(cx, |page, cx| page.start(cx)),
+            _ => {}
+        }
+        cx.notify();
+    }
+
     fn content(&self, t: &Theme, cx: &App) -> AnyElement {
-        pages::render(self.section, &self.themes, &self.night, t, cx)
+        pages::render(
+            self.section,
+            &self.themes,
+            &self.night,
+            &self.wall,
+            &self.clip,
+            t,
+            cx,
+        )
     }
 }
 

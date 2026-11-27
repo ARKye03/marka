@@ -13,8 +13,8 @@ mod origin;
 
 pub use backlight::{Backlight, BacklightWatch};
 pub use battery::{Battery, BatteryInfo, ChargeState, PowerState, battery_line};
-pub use bounded::bounded;
-pub use clipboard::{ClipState, ClipUi, Clipboard, Toggle, apply_read, toggle_action};
+pub use bounded::{BUS_TIMEOUT, bounded, next_burst};
+pub use clipboard::{ClipState, ClipUi, Clipboard, Toggle, apply_read, run_toggle, toggle_action};
 pub use coalesce::Coalescer;
 pub use logind::{Inhibitor, Logind};
 pub use origin::Origin;

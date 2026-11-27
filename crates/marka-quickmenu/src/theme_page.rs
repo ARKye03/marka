@@ -1,13 +1,19 @@
-use gpui::{AnyElement, Context, IntoElement, Styled as _};
+use gpui::{AnyElement, Context, IntoElement, div, prelude::*};
+use marka_ui::theme::ActiveTheme;
 
 use crate::page::Page;
 use crate::sections::page_header;
 use crate::view::QuickMenu;
-use crate::wall;
 
 pub(crate) fn page(_menu: &QuickMenu, cx: &mut Context<QuickMenu>) -> Vec<AnyElement> {
+    let muted = cx.theme().palette.muted_foreground;
     vec![
         page_header(Page::Theme, cx).flex_none().into_any_element(),
-        wall::row(cx),
+        div()
+            .flex_none()
+            .text_sm()
+            .text_color(muted)
+            .child("Moved to Settings")
+            .into_any_element(),
     ]
 }

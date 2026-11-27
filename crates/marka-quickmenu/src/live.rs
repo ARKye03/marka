@@ -1,22 +1,18 @@
 use std::sync::Arc;
-use std::time::Duration;
 
 use gpui::{App, AsyncApp, Entity};
 use marka_gamma::Status;
 use std::path::Path;
 
 use marka_system::backlight::SYS_ROOT;
+use marka_system::{BUS_TIMEOUT, next_burst};
 use marka_system::{
     Backlight, BacklightWatch, Battery, BatteryInfo, ClipState, ClipUi, Clipboard, Logind,
     PowerProfiles, ProfilesInfo, apply_read, bounded,
 };
 use smol::channel::Receiver;
-use smol::stream::{Stream, StreamExt};
 
 use crate::services::Services;
-use crate::wall::WallUi;
-
-pub(crate) const BUS_TIMEOUT: Duration = Duration::from_secs(5);
 
 /// Hardware state that arrives in the background. The open menu observes it.
 pub(crate) struct Live {
@@ -24,7 +20,6 @@ pub(crate) struct Live {
     pub profiles: Option<ProfilesInfo>,
     pub gamma: Status,
     pub clip: ClipUi,
-    pub wall: WallUi,
 }
 
 impl Live {
@@ -34,7 +29,6 @@ impl Live {
             profiles: None,
             gamma,
             clip: ClipUi::default(),
-            wall: WallUi::default(),
         }
     }
 }
@@ -47,16 +41,6 @@ fn set<T: PartialEq>(live: &Entity<Live>, cx: &mut AsyncApp, slot: fn(&mut Live)
             cx.notify();
         }
     });
-}
-
-/// Waits for the next change, then swallows the rest of its burst: one real change
-/// arrives as several property signals.
-pub(crate) async fn next_burst(changes: &mut (impl Stream<Item = ()> + Unpin)) -> bool {
-    if changes.next().await.is_none() {
-        return false;
-    }
-    while let Some(Some(())) = smol::future::poll_once(changes.next()).await {}
-    true
 }
 
 pub(crate) fn watch_gamma(live: Entity<Live>, rx: Receiver<Status>, cx: &mut App) {

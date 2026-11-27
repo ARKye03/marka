@@ -7,7 +7,6 @@ mod sections;
 mod services;
 mod theme_page;
 mod view;
-mod wall;
 
 use gpui::App;
 use marka_ui::{commands, panel};
