@@ -4350,8 +4350,11 @@ name = "marka-overview"
 version = "0.1.0"
 dependencies = [
  "gpui",
+ "image",
  "log",
  "marka-apps",
+ "marka-capture",
+ "marka-capture-ui",
  "marka-hyprland",
  "marka-runner",
  "marka-settings",

@@ -1,5 +1,6 @@
 mod data;
 mod model;
+mod thumbs;
 mod view;
 
 use gpui::{App, Global, WindowHandle};
@@ -17,6 +18,7 @@ impl Global for State {}
 pub fn init(cx: &mut App) {
     view::bind_keys(cx);
     cx.set_global(State::default());
+    cx.set_global(thumbs::Thumbs::default());
     commands::register_window(cx, "overview", toggle);
 }
 

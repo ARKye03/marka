@@ -1,24 +1,30 @@
+use std::collections::HashSet;
 use std::path::PathBuf;
 use std::rc::Rc;
 use std::sync::Arc;
 
 use gpui::{
     AnyElement, App, Bounds, ClickEvent, Context, FocusHandle, IntoElement, KeyBinding,
-    MouseButton, MouseDownEvent, Render, Task, Window, WindowBackgroundAppearance, WindowBounds,
-    WindowHandle, WindowKind, WindowOptions, actions, div, img,
+    MouseButton, MouseDownEvent, ObjectFit, Render, RenderImage, Task, Window,
+    WindowBackgroundAppearance, WindowBounds, WindowHandle, WindowKind, WindowOptions, actions,
+    div, img,
     layer_shell::{Anchor, KeyboardInteractivity, Layer, LayerShellOptions},
     point,
     prelude::*,
     px, size, svg,
 };
 use marka_apps::Matcher;
+use marka_capture::wayland::Capturer;
+use marka_capture_ui::thumbnail::render_image;
 use marka_hyprland::{ClientRect, Event, Hypr, WORKSPACE_COUNT, dsp, line_event, parse_event};
 use marka_runner::AppIndex;
 use marka_ui::theme::{ActiveTheme, WORKSPACE_ICONS};
 use marka_ui::widgets::icon;
+use smol::lock::Semaphore;
 
 use crate::data::{self, Snapshot};
 use crate::model::{self, Column, Dir, Sel};
+use crate::thumbs::{self, Thumbs};
 
 actions!(
     overview,
@@ -31,6 +37,7 @@ const BACKDROP_ALPHA: f32 = 0.85;
 const EMPTY_ALPHA: f32 = 0.4;
 const BIG_ICON: f32 = 48.;
 const SMALL_ICON: f32 = 16.;
+const CAPTURE_PARALLELISM: usize = 2;
 
 pub(crate) fn bind_keys(cx: &mut App) {
     cx.bind_keys([
@@ -140,6 +147,13 @@ pub(crate) struct Overview {
     sink: Sink,
     matcher: Matcher,
     focus: FocusHandle,
+    live: HashSet<String>,
+    captured: HashSet<String>,
+    capture_enabled: bool,
+    permits: Arc<Semaphore>,
+    captures: Vec<Task<()>>,
+    /// Replaced or dropped pictures, released from the window on the next render.
+    to_drop: Vec<Arc<RenderImage>>,
     _tasks: Vec<Task<()>>,
 }
 
@@ -157,6 +171,7 @@ impl Overview {
             None => Matcher::new(&[]),
         };
         let mut tasks = Vec::new();
+        let capture_enabled = hypr.is_some();
         if let Some(hypr) = hypr {
             let (tx, rx) = smol::channel::unbounded::<()>();
             let watcher = hypr.clone();
@@ -204,6 +219,12 @@ impl Overview {
             sink,
             matcher,
             focus,
+            live: HashSet::new(),
+            captured: HashSet::new(),
+            capture_enabled,
+            permits: Arc::new(Semaphore::new(CAPTURE_PARALLELISM)),
+            captures: Vec::new(),
+            to_drop: Vec::new(),
             _tasks: tasks,
         }
     }
@@ -221,6 +242,63 @@ impl Overview {
             )
         };
         self.loaded = true;
+
+        self.live = snapshot.clients.iter().map(|c| c.addr.clone()).collect();
+        let dropped = cx.default_global::<Thumbs>().retain(&self.live);
+        self.to_drop.extend(dropped);
+        self.captured.retain(|a| self.live.contains(a));
+        if self.capture_enabled {
+            self.capture_shown(cx);
+        }
+        cx.notify();
+    }
+
+    fn capture_shown(&mut self, cx: &mut Context<Self>) {
+        let shown: Vec<ClientRect> = self
+            .cols
+            .iter()
+            .flat_map(|c| c.windows.iter().cloned())
+            .filter(|w| self.captured.insert(w.addr.clone()))
+            .collect();
+        for client in shown {
+            let permits = self.permits.clone();
+            self.captures.push(cx.spawn(async move |this, cx| {
+                let _permit = permits.acquire_arc().await;
+                let addr = client.addr.clone();
+                let frame = match Capturer::toplevel(client, false).await {
+                    Ok(f) => f,
+                    Err(e) => {
+                        log::debug!("overview: capture {addr}: {e}");
+                        return;
+                    }
+                };
+                let image = cx
+                    .background_executor()
+                    .spawn(
+                        async move { render_image(&thumbs::downscale(&frame, thumbs::MAX_WIDTH)) },
+                    )
+                    .await;
+                if let Some(image) = image {
+                    let _ = this.update(cx, |v, cx| v.thumb_ready(addr, Arc::new(image), cx));
+                }
+            }));
+        }
+    }
+
+    /// A picture that lands after its window is gone is discarded.
+    pub(crate) fn thumb_ready(
+        &mut self,
+        addr: String,
+        image: Arc<RenderImage>,
+        cx: &mut Context<Self>,
+    ) {
+        if !self.live.contains(&addr) {
+            self.to_drop.push(image);
+            return;
+        }
+        if let Some(old) = cx.default_global::<Thumbs>().put(addr, image) {
+            self.to_drop.push(old);
+        }
         cx.notify();
     }
 
@@ -280,7 +358,10 @@ fn card_title(w: &ClientRect) -> &str {
 }
 
 impl Render for Overview {
-    fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        for image in self.to_drop.drain(..) {
+            window.drop_image(image).ok();
+        }
         let t = cx.theme();
         let (p, shape) = (t.palette, t.shape);
         let gap = px(shape.gap);
@@ -328,6 +409,7 @@ impl Render for Overview {
                     addr: w.addr.clone(),
                     ws: w.workspace,
                 };
+                let thumb = cx.try_global::<Thumbs>().and_then(|t| t.get(&w.addr));
                 let title = card_title(w).to_owned();
                 let icon_path = self.app_icon(w);
                 let ratio = if w.size.1 > 0 {
@@ -353,7 +435,13 @@ impl Render for Overview {
                             .justify_center()
                             .rounded(px(shape.inner_radius()))
                             .bg(p.background)
-                            .child(app_icon_el(self.app_icon(w), BIG_ICON, p.muted_foreground)),
+                            .child(match thumb {
+                                Some(image) => img(image)
+                                    .size_full()
+                                    .object_fit(ObjectFit::Contain)
+                                    .into_any_element(),
+                                None => app_icon_el(self.app_icon(w), BIG_ICON, p.muted_foreground),
+                            }),
                     )
                     .child(
                         div()
@@ -453,6 +541,12 @@ mod tests {
 
     use super::*;
 
+    fn pic() -> Arc<gpui::RenderImage> {
+        let buf =
+            image::ImageBuffer::<image::Rgba<u8>, _>::from_pixel(1, 1, image::Rgba([0, 0, 0, 255]));
+        Arc::new(gpui::RenderImage::new(vec![image::Frame::new(buf)]))
+    }
+
     fn rect(addr: &str, ws: i32, focus_history: i32) -> ClientRect {
         ClientRect {
             addr: addr.into(),
@@ -488,6 +582,7 @@ mod tests {
             settings_store::init(cx, dir.join("settings.toml"), dir.join("dock.json"));
             theme::apply(cx, theme::builtin(), Mode::Dark);
             bind_keys(cx);
+            cx.set_global(Thumbs::default());
         });
         let sent = Rc::new(RefCell::new(Vec::new()));
         let log = sent.clone();
@@ -533,6 +628,30 @@ mod tests {
         view.update(cx, |v, _| v.drop_card(&card, 4));
         assert_eq!(*sent.borrow(), [dsp::move_window_to("b", 5)]);
         assert_eq!(cx.update(|_, cx| cx.windows().len()), 1);
+    }
+
+    #[gpui::test]
+    fn pictures_of_gone_windows_are_ignored_and_dropped(cx: &mut TestAppContext) {
+        let dir = tempfile::tempdir().unwrap();
+        let (view, cx, _sent) = open_view(cx, dir.path());
+        view.update(cx, |v, cx| v.set_snapshot(snapshot(None), cx));
+        view.update(cx, |v, cx| {
+            v.thumb_ready("zzz".into(), pic(), cx);
+            v.thumb_ready("a".into(), pic(), cx);
+            v.thumb_ready("b".into(), pic(), cx);
+        });
+        let has = |cx: &mut gpui::VisualTestContext, addr: &str| {
+            cx.update(|_, cx| cx.global::<Thumbs>().get(addr).is_some())
+        };
+        assert!(!has(cx, "zzz"));
+        assert!(has(cx, "a") && has(cx, "b"));
+
+        let only_a = Snapshot {
+            clients: vec![rect("a", 1, 0)],
+            ..snapshot(None)
+        };
+        view.update(cx, |v, cx| v.set_snapshot(only_a, cx));
+        assert!(has(cx, "a") && !has(cx, "b"));
     }
 
     #[gpui::test]
