@@ -70,7 +70,7 @@ fn header(cx: &mut Context<QuickMenu>) -> impl IntoElement {
             cx.listener(|_, _, window, cx| {
                 close_window(window, cx);
                 cx.defer(|cx| {
-                    commands::toggle_window(cx, "settings");
+                    commands::open_window(cx, "settings");
                 });
             }),
         ))

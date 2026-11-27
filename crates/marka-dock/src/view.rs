@@ -14,9 +14,9 @@ use gpui::{
     pulsating_between, px, svg,
 };
 use marka_apps::AppEntry;
-use marka_settings::{Position, Visibility};
+use marka_settings::{DockSettings, Position, Visibility};
 use marka_ui::pointer::clear_stale_pointer;
-use marka_ui::settings_store;
+use marka_ui::settings_store::{self, SettingsStore};
 use marka_ui::theme::{ActiveTheme, Theme};
 use marka_ui::widgets::pill;
 
@@ -86,6 +86,14 @@ impl Dock {
             cx.observe_global_in::<Theme>(window, |this, window, cx| {
                 this.sync_surface(window, cx);
                 cx.notify();
+            }),
+            // Anchor, autohide and animation are fixed per window, so a change reopens it.
+            cx.observe_global_in::<SettingsStore>(window, |this, window, cx| {
+                let dock = &settings_store::settings(cx).dock;
+                if needs_reopen((this.position, this.visibility, this.animate), dock) {
+                    window.remove_window();
+                    cx.defer(open);
+                }
             }),
         ];
         let mut this = Self {
@@ -658,6 +666,10 @@ fn scale_animation(icon: Div, id: &'static str, from: f32, to: f32) -> AnyElemen
     .into_any_element()
 }
 
+fn needs_reopen(applied: (Position, Visibility, bool), dock: &DockSettings) -> bool {
+    applied != (dock.position, dock.visibility, dock.animate)
+}
+
 pub(crate) fn open(cx: &mut App) {
     let dock = settings_store::settings(cx).dock.clone();
     let (position, visibility, animate) = (dock.position, dock.visibility, dock.animate);
@@ -691,5 +703,32 @@ pub(crate) fn open(cx: &mut App) {
     );
     if let Err(e) = opened {
         log::error!("dock: cannot open window: {e}");
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn reopen_only_when_triple_differs() {
+        let dock = DockSettings::default();
+        let applied = (dock.position, dock.visibility, dock.animate);
+        assert!(!needs_reopen(applied, &dock));
+        let moved = DockSettings {
+            position: Position::Left,
+            ..dock.clone()
+        };
+        assert!(needs_reopen(applied, &moved));
+        let hidden = DockSettings {
+            visibility: Visibility::Autohide,
+            ..dock.clone()
+        };
+        assert!(needs_reopen(applied, &hidden));
+        let still = DockSettings {
+            animate: !dock.animate,
+            ..dock
+        };
+        assert!(needs_reopen(applied, &still));
     }
 }

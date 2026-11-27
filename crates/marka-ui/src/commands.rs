@@ -14,6 +14,7 @@ pub const SHUTDOWN_LIMIT: Duration = Duration::from_secs(1);
 struct Registry {
     handlers: HashMap<Topic, Rc<Handler>>,
     windows: HashMap<&'static str, fn(&mut App)>,
+    openers: HashMap<&'static str, fn(&mut App)>,
     hooks: Vec<ShutdownHook>,
     shutting_down: bool,
 }
@@ -57,6 +58,19 @@ pub fn register_window(cx: &mut App, name: &'static str, toggle: fn(&mut App)) {
     {
         log::warn!("window {name} replaced");
     }
+}
+
+/// Open-only counterpart of `register_window`, for windows that are not panels.
+pub fn register_opener(cx: &mut App, name: &'static str, open: fn(&mut App)) {
+    cx.default_global::<Registry>().openers.insert(name, open);
+}
+
+pub fn open_window(cx: &mut App, name: &str) -> Reply {
+    let Some(open) = cx.default_global::<Registry>().openers.get(name).copied() else {
+        return Reply::Err(format!("unknown window {name}"));
+    };
+    open(cx);
+    Reply::Ok
 }
 
 pub fn toggle_window(cx: &mut App, name: &str) -> Reply {
@@ -178,6 +192,21 @@ mod tests {
             register_window(cx, "runner", |cx| cx.global_mut::<Toggled>().0 += 1);
             assert_eq!(toggle_window(cx, "runner"), Reply::Ok);
             assert_eq!(cx.global::<Toggled>().0, 1);
+        });
+    }
+
+    #[gpui::test]
+    fn openers_open_or_err(cx: &mut TestAppContext) {
+        cx.update(|cx| {
+            cx.set_global(Toggled(0));
+            assert_eq!(
+                open_window(cx, "foo"),
+                Reply::Err("unknown window foo".into())
+            );
+            register_opener(cx, "foo", |cx| cx.global_mut::<Toggled>().0 += 1);
+            assert_eq!(open_window(cx, "foo"), Reply::Ok);
+            assert_eq!(open_window(cx, "foo"), Reply::Ok);
+            assert_eq!(cx.global::<Toggled>().0, 2);
         });
     }
 

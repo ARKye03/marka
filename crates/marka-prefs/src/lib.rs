@@ -19,6 +19,7 @@ pub fn init(cx: &mut App) {
     window::bind_keys(cx);
     cx.set_global(State::default());
     commands::register_window(cx, "settings", toggle);
+    commands::register_opener(cx, "settings", open);
 }
 
 fn is_open(cx: &mut App) -> bool {

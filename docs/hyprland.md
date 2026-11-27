@@ -27,10 +27,10 @@ The dock writes `dispatch <lua>` to the Hyprland request socket; each replies `o
 
 Pins are state, not config: `$XDG_STATE_HOME/marka/dock.json`.
 
-- `position`: `left` | `bottom` | `right` (default `bottom`). Read at startup only.
-- `visibility`: `always` | `autohide` (default `always`). Read at startup only.
-- `animate`: `true` | `false` (default `true`). `false` turns off the autohide slide, icon hover zoom and launch pulse. Read at startup only.
-- After editing the file, run `marka reload`.
+- `position`: `left` | `bottom` | `right` (default `bottom`). Applies live.
+- `visibility`: `always` | `autohide` (default `always`). Applies live.
+- `animate`: `true` | `false` (default `true`). `false` turns off the autohide slide, icon hover zoom and launch pulse. Applies live.
+- After editing the file, run `marka reload`. Changing position, visibility or animate reopens the dock window.
 - An unknown or wrongly typed value resets only that key. An unparsable file is copied to `settings.toml.bak` and defaults are used.
 
 ## Binds and daemons
