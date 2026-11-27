@@ -89,6 +89,13 @@ impl Service {
         }
     }
 
+    /// Changes the playlist mode only; per-output pins keep their own.
+    async fn set_mode(&self, mode_name: &str) -> fdo::Result<()> {
+        let mode =
+            mode(mode_name)?.ok_or_else(|| fdo::Error::InvalidArgs("mode required".into()))?;
+        self.ask(|reply| Request::SetMode { mode, reply }).await
+    }
+
     async fn next(&self) -> fdo::Result<()> {
         self.ask(|r| Request::Step(crate::Dir::Next, r)).await
     }
@@ -148,6 +155,7 @@ impl Service {
 pub trait Wallpaper {
     fn set_playlist(&self, paths: &[&str], mode_name: &str) -> zbus::Result<()>;
     fn set(&self, path: &str, output: &str, mode_name: &str) -> zbus::Result<()>;
+    fn set_mode(&self, mode_name: &str) -> zbus::Result<()>;
     fn next(&self) -> zbus::Result<()>;
     fn prev(&self) -> zbus::Result<()>;
     fn get(&self, output: &str) -> zbus::Result<(String, String)>;
@@ -260,6 +268,16 @@ mod tests {
             p.set(&a, "", "tile").await.unwrap();
             assert_eq!(p.playlist().await.unwrap(), (vec![a.clone()], 0));
             assert_eq!(p.get("DP-1").await.unwrap(), (a.clone(), "tile".into()));
+
+            p.set(&b, "DP-1", "fit").await.unwrap();
+            p.set_mode("center").await.unwrap();
+            assert_eq!(p.get("").await.unwrap(), (a.clone(), "center".into()));
+            assert_eq!(p.get("DP-1").await.unwrap(), (b.clone(), "fit".into()));
+            for bad in ["", "zoom"] {
+                let err = p.set_mode(bad).await.unwrap_err();
+                assert_eq!(error_name(&err), invalid);
+            }
+            p.set(&a, "", "tile").await.unwrap();
 
             let err = p.set_playlist(&["/nope.png"], "").await.unwrap_err();
             assert_eq!(error_name(&err), invalid);

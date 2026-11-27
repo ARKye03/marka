@@ -8,14 +8,13 @@ use marka_settings::{Mode, NIGHT_TEMP_MAX, NIGHT_TEMP_MIN, NIGHT_TEMP_STEP, Sett
 use marka_system::backlight::SYS_ROOT;
 use marka_system::{
     Backlight, BacklightWatch, ClipState, Clipboard, Coalescer, Inhibitor, Logind, Origin,
-    PowerProfiles, Profile, Wallpaper, bounded,
+    PowerProfiles, Profile, Toggle, Wallpaper, bounded, toggle_action,
 };
 use marka_ui::settings_store;
 use marka_ui::slider::snap;
 use marka_ui::theme::{self, ThemeDef};
 
 use crate::caffeine::Preset;
-use crate::clip::{self, Toggle};
 use crate::layout::Visible;
 use crate::live::{self, BUS_TIMEOUT, Live};
 use crate::view::QuickMenu;
@@ -133,7 +132,7 @@ pub(crate) fn clipboard_toggle(cx: &mut App) {
     let (Some(clip), live) = (s.clip.clone(), s.live.clone()) else {
         return;
     };
-    let Some(action) = clip::toggle_action(&live.read(cx).clip) else {
+    let Some(action) = toggle_action(&live.read(cx).clip) else {
         return;
     };
     live.update(cx, |l, cx| {

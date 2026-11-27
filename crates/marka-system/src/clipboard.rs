@@ -75,6 +75,45 @@ pub fn state_from(recording: bool, available: bool) -> ClipState {
     }
 }
 
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct ClipUi {
+    pub state: Option<ClipState>,
+    pub busy: bool,
+    pub failed: bool,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Toggle {
+    Pause,
+    Resume,
+    Start,
+}
+
+pub fn apply_read(ui: &mut ClipUi, read: Result<ClipState, ()>) {
+    match read {
+        Ok(s) => {
+            ui.state = Some(s);
+            ui.failed = false;
+        }
+        Err(()) => ui.failed = true,
+    }
+}
+
+pub fn toggle_action(ui: &ClipUi) -> Option<Toggle> {
+    if ui.busy {
+        return None;
+    }
+    if ui.failed {
+        return Some(Toggle::Start);
+    }
+    match ui.state? {
+        ClipState::Recording => Some(Toggle::Pause),
+        ClipState::Paused => Some(Toggle::Resume),
+        ClipState::NotRunning => Some(Toggle::Start),
+        ClipState::Unavailable => None,
+    }
+}
+
 pub fn is_down(e: &zbus::Error) -> bool {
     const DOWN: [&str; 2] = [
         "org.freedesktop.DBus.Error.ServiceUnknown",
@@ -110,6 +149,8 @@ trait Daemon {
     fn copy(&self, id: i64) -> zbus::Result<()>;
     fn pin(&self, id: i64, pinned: bool) -> zbus::Result<bool>;
     fn delete(&self, id: i64) -> zbus::Result<bool>;
+    fn count(&self) -> zbus::Result<u64>;
+    fn clear(&self, keep_pinned: bool) -> zbus::Result<u64>;
 
     #[zbus(property(emits_changed_signal = "false"))]
     fn recording(&self) -> zbus::Result<bool>;
@@ -205,6 +246,16 @@ impl Clipboard {
         self.proxy.delete(id).await
     }
 
+    pub async fn count(&self) -> zbus::Result<u64> {
+        self.proxy.count().await
+    }
+
+    /// Returns the number of removed entries.
+    pub async fn clear(&self, keep_pinned: bool) -> zbus::Result<u64> {
+        log::info!("clipboard: clear (keep pinned: {keep_pinned})");
+        self.proxy.clear(keep_pinned).await
+    }
+
     pub async fn start_daemon(&self) -> zbus::Result<()> {
         log::info!("clipboard: start {UNIT}");
         SystemdProxy::new(&self.conn)
@@ -244,6 +295,70 @@ mod tests {
     use zbus::object_server::SignalEmitter;
 
     use super::*;
+
+    use ClipState::*;
+
+    fn ui(state: Option<ClipState>, busy: bool, failed: bool) -> ClipUi {
+        ClipUi {
+            state,
+            busy,
+            failed,
+        }
+    }
+
+    #[test]
+    fn successful_read_clears_failed() {
+        let mut u = ui(Some(NotRunning), false, true);
+        apply_read(&mut u, Ok(Recording));
+        assert_eq!(u, ui(Some(Recording), false, false));
+    }
+
+    #[test]
+    fn failed_read_keeps_state_and_marks_failed() {
+        let mut u = ui(Some(Paused), false, false);
+        apply_read(&mut u, Err(()));
+        assert_eq!(u, ui(Some(Paused), false, true));
+    }
+
+    #[test]
+    fn toggle_recording_pauses() {
+        let a = toggle_action(&ui(Some(Recording), false, false));
+        assert_eq!(a, Some(Toggle::Pause));
+    }
+
+    #[test]
+    fn toggle_paused_resumes() {
+        let a = toggle_action(&ui(Some(Paused), false, false));
+        assert_eq!(a, Some(Toggle::Resume));
+    }
+
+    #[test]
+    fn toggle_not_running_starts() {
+        let a = toggle_action(&ui(Some(NotRunning), false, false));
+        assert_eq!(a, Some(Toggle::Start));
+    }
+
+    #[test]
+    fn toggle_ignored_while_busy() {
+        for s in [None, Some(Recording), Some(Paused), Some(NotRunning)] {
+            assert_eq!(toggle_action(&ui(s, true, false)), None, "{s:?}");
+            assert_eq!(toggle_action(&ui(s, true, true)), None, "{s:?}");
+        }
+    }
+
+    #[test]
+    fn toggle_retries_after_failure() {
+        for s in [None, Some(Recording), Some(Paused), Some(Unavailable)] {
+            let a = toggle_action(&ui(s, false, true));
+            assert_eq!(a, Some(Toggle::Start), "{s:?}");
+        }
+    }
+
+    #[test]
+    fn toggle_none_for_unavailable_and_unknown() {
+        assert_eq!(toggle_action(&ui(Some(Unavailable), false, false)), None);
+        assert_eq!(toggle_action(&ui(None, false, false)), None);
+    }
 
     #[test]
     fn entry_kind_parses() {
@@ -465,6 +580,17 @@ mod tests {
             true
         }
 
+        async fn count(&self) -> u64 {
+            self.entries.lock().unwrap().len() as u64
+        }
+
+        async fn clear(&self, keep_pinned: bool) -> u64 {
+            let mut entries = self.entries.lock().unwrap();
+            let before = entries.len();
+            entries.retain(|row| keep_pinned && row.2);
+            (before - entries.len()) as u64
+        }
+
         #[zbus(property(emits_changed_signal = "false"))]
         async fn recording(&self) -> bool {
             self.recording.load(Ordering::SeqCst)
@@ -623,6 +749,27 @@ mod tests {
                 *fake.calls.lock().unwrap(),
                 ["list \"q\" \"\" 1000", "copy 3", "pin 3 true", "delete 3"]
             );
+        }));
+    }
+
+    #[test]
+    fn count_and_clear_round_trip() {
+        let Some(bus) = PrivateBus::start() else {
+            return;
+        };
+        smol::block_on(within(async {
+            let fake = Fake::new(true, true);
+            let row = |id| (id, id, id == 2, "text".to_owned(), String::new(), 1);
+            *fake.entries.lock().unwrap() = vec![row(1), row(2), row(3)];
+            let _service = serve(&bus, fake.clone()).await;
+            let clip = Clipboard::with_connection(bus.connect().await.unwrap())
+                .await
+                .unwrap();
+            assert_eq!(clip.count().await.unwrap(), 3);
+            assert_eq!(clip.clear(true).await.unwrap(), 2);
+            assert_eq!(clip.count().await.unwrap(), 1);
+            assert_eq!(clip.clear(false).await.unwrap(), 1);
+            assert_eq!(clip.count().await.unwrap(), 0);
         }));
     }
 

@@ -7,14 +7,13 @@ use std::path::Path;
 
 use marka_system::backlight::SYS_ROOT;
 use marka_system::{
-    Backlight, BacklightWatch, Battery, BatteryInfo, ClipState, Clipboard, Logind, PowerProfiles,
-    ProfilesInfo, bounded,
+    Backlight, BacklightWatch, Battery, BatteryInfo, ClipState, ClipUi, Clipboard, Logind,
+    PowerProfiles, ProfilesInfo, apply_read, bounded,
 };
 use smol::channel::Receiver;
 use smol::stream::{Stream, StreamExt};
 
 use crate::caffeine::CaffeineState;
-use crate::clip::{ClipUi, apply_read};
 use crate::services::Services;
 use crate::wall::WallUi;
 

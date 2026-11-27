@@ -78,6 +78,10 @@ impl State {
         }
     }
 
+    pub fn set_mode(&mut self, mode: Mode) {
+        self.mode = mode;
+    }
+
     pub fn pin(&mut self, output: &str, path: PathBuf, mode: Option<Mode>) {
         let mode = mode
             .or_else(|| self.pins.get(output).map(|c| c.mode))
@@ -249,6 +253,22 @@ mod tests {
         assert_eq!(s.mode, Mode::Fit);
         s.set_playlist(vec!["/a".into()], Some(Mode::Tile));
         assert_eq!(s.mode, Mode::Tile);
+    }
+
+    #[test]
+    fn set_mode_keeps_playlist_index_and_pins() {
+        let mut s = st(3, 2);
+        s.pin("DP-1", "/p".into(), Some(Mode::Fit));
+        let before = s.clone();
+        s.set_mode(Mode::Tile);
+        assert_eq!(s.mode, Mode::Tile);
+        assert_eq!(
+            State {
+                mode: before.mode,
+                ..s
+            },
+            before
+        );
     }
 
     #[test]

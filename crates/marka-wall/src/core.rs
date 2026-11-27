@@ -38,6 +38,10 @@ pub enum Request {
         mode: Option<Mode>,
         reply: Sender<Result<(), String>>,
     },
+    SetMode {
+        mode: Mode,
+        reply: Sender<()>,
+    },
     Step(Dir, Sender<()>),
     /// An empty output name asks for the playlist's current entry with the state mode.
     Get(String, Sender<Option<Choice>>),
@@ -205,6 +209,11 @@ where
             } => {
                 let result = self.pin(&output, path, mode).await;
                 let _ = reply.send(result).await;
+            }
+            Request::SetMode { mode, reply } => {
+                self.state.set_mode(mode);
+                self.commit().await;
+                let _ = reply.send(()).await;
             }
             Request::Step(dir, reply) => {
                 if self.state.step(dir) {
@@ -471,6 +480,10 @@ mod tests {
             .await
         }
 
+        async fn set_mode(&self, mode: Mode) {
+            self.ask(|reply| Request::SetMode { mode, reply }).await;
+        }
+
         async fn step(&self, dir: Dir) {
             self.ask(|r| Request::Step(dir, r)).await;
         }
@@ -562,6 +575,30 @@ mod tests {
             assert_eq!(sizes, [("DP-1", 100, 50), ("DP-2", 150, 75)]);
             assert_eq!(h.changed(), 3);
             assert_eq!(h.saved().playlist, [a]);
+        });
+    }
+
+    #[test]
+    fn set_mode_repaints_unpinned_outputs() {
+        let dir = tempfile::tempdir().unwrap();
+        let [a, b] = ["a", "b"].map(|n| png(dir.path(), &format!("{n}.png"), 40, 20));
+        with_core(State::default(), |h| async move {
+            let _dir = dir;
+            h.output("DP-1", (100, 50), ONE).await;
+            h.output("DP-2", (100, 50), ONE).await;
+            h.set(&[&a]).await.unwrap();
+            h.pin("DP-1", &b, Some(Mode::Fit)).await.unwrap();
+            h.painted();
+            let changed = h.changed();
+            h.set_mode(Mode::Tile).await;
+            let got = h.painted();
+            assert_eq!(got.len(), 1);
+            assert_eq!(paint(&got[0]).0, "DP-2");
+            assert_eq!(paint(&got[0]).1.key.mode, Mode::Tile);
+            assert_eq!(h.get("DP-1").await.unwrap().mode, Mode::Fit);
+            assert_eq!(h.get("").await.unwrap().mode, Mode::Tile);
+            assert_eq!(h.saved().mode, Mode::Tile);
+            assert_eq!(h.changed(), changed + 1);
         });
     }
 

@@ -1,4 +1,4 @@
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use smol::stream::{Stream, StreamExt};
 use zbus::Connection;
@@ -6,6 +6,9 @@ use zbus::Connection;
 pub const NAME: &str = "org.marka.Wallpaper";
 pub const PATH: &str = "/org/marka/Wallpaper";
 pub const UNIT: &str = "marka-wall.service";
+
+/// Name, description, drawn path or "", width, height, scale. Mirrors the daemon's tuple.
+pub type Output = (String, String, String, u32, u32, f64);
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum WallState {
@@ -36,6 +39,10 @@ pub fn state_from(paths: Vec<String>, index: u32) -> WallState {
 )]
 trait Daemon {
     fn set_playlist(&self, paths: &[&str], mode: &str) -> zbus::Result<()>;
+    fn set_mode(&self, mode: &str) -> zbus::Result<()>;
+    fn set(&self, path: &str, output: &str, mode: &str) -> zbus::Result<()>;
+    fn get(&self, output: &str) -> zbus::Result<(String, String)>;
+    fn outputs(&self) -> zbus::Result<Vec<Output>>;
     fn next(&self) -> zbus::Result<()>;
     fn prev(&self) -> zbus::Result<()>;
     fn playlist(&self) -> zbus::Result<(Vec<String>, u32)>;
@@ -80,6 +87,29 @@ impl Wallpaper {
             .collect();
         log::info!("wallpaper: set playlist ({} files)", strs.len());
         self.proxy.set_playlist(&strs, "").await
+    }
+
+    pub async fn set_mode(&self, mode: &str) -> zbus::Result<()> {
+        log::info!("wallpaper: mode {mode}");
+        self.proxy.set_mode(mode).await
+    }
+
+    /// Pins `path` to `output`; an empty `output` replaces the playlist. Empty `mode` keeps the current one.
+    pub async fn set(&self, path: &Path, output: &str, mode: &str) -> zbus::Result<()> {
+        let path = path
+            .to_str()
+            .ok_or_else(|| zbus::Error::Failure("wallpaper path is not UTF-8".into()))?;
+        log::info!("wallpaper: set {path} on {output:?}");
+        self.proxy.set(path, output, mode).await
+    }
+
+    /// Path and mode drawn on `output`; an empty `output` is the playlist's current entry.
+    pub async fn get(&self, output: &str) -> zbus::Result<(String, String)> {
+        self.proxy.get(output).await
+    }
+
+    pub async fn outputs(&self) -> zbus::Result<Vec<Output>> {
+        self.proxy.outputs().await
     }
 
     pub async fn next(&self) -> zbus::Result<()> {
@@ -217,6 +247,7 @@ mod tests {
         }
     }
 
+    type PinCall = (String, String, String);
     type SetCall = (Vec<String>, String);
     type Playlist = Arc<Mutex<(Vec<String>, u32)>>;
 
@@ -224,6 +255,8 @@ mod tests {
     struct Fake {
         list: Playlist,
         set: Arc<Mutex<Option<SetCall>>>,
+        mode: Arc<Mutex<String>>,
+        pin: Arc<Mutex<Option<PinCall>>>,
     }
 
     impl Fake {
@@ -231,6 +264,8 @@ mod tests {
             Fake {
                 list: Arc::new(Mutex::new((paths, index))),
                 set: Arc::default(),
+                mode: Arc::default(),
+                pin: Arc::default(),
             }
         }
     }
@@ -239,6 +274,22 @@ mod tests {
     impl Fake {
         async fn set_playlist(&self, paths: Vec<String>, mode: String) {
             *self.set.lock().unwrap() = Some((paths, mode));
+        }
+
+        async fn set_mode(&self, mode: String) {
+            *self.mode.lock().unwrap() = mode;
+        }
+
+        async fn set(&self, path: String, output: String, mode: String) {
+            *self.pin.lock().unwrap() = Some((path, output, mode));
+        }
+
+        async fn get(&self, output: String) -> (String, String) {
+            (output, self.mode.lock().unwrap().clone())
+        }
+
+        async fn outputs(&self) -> Vec<Output> {
+            vec![("DP-1".into(), "Dell".into(), "/a".into(), 100, 50, 1.5)]
         }
 
         async fn next(&self) {
@@ -323,6 +374,33 @@ mod tests {
                 fake.set.lock().unwrap().take(),
                 Some((s(&["/x/a.png", "/x/b.jpg"]), String::new()))
             );
+        }));
+    }
+
+    #[test]
+    fn mode_pin_get_outputs_round_trip() {
+        let Some(bus) = PrivateBus::start() else {
+            return;
+        };
+        smol::block_on(within(async {
+            let fake = Fake::new(vec![], 0);
+            let _service = serve(&bus, fake.clone()).await;
+            let wall = Wallpaper::with_connection(bus.connect().await.unwrap())
+                .await
+                .unwrap();
+            wall.set_mode("tile").await.unwrap();
+            assert_eq!(wall.get("").await.unwrap(), (String::new(), "tile".into()));
+            wall.set(Path::new("/x/a.png"), "DP-1", "fit")
+                .await
+                .unwrap();
+            assert_eq!(
+                fake.pin.lock().unwrap().take(),
+                Some(("/x/a.png".into(), "DP-1".into(), "fit".into()))
+            );
+            let outputs = wall.outputs().await.unwrap();
+            assert_eq!(outputs.len(), 1);
+            assert_eq!(outputs[0].0, "DP-1");
+            assert_eq!(outputs[0].5, 1.5);
         }));
     }
 
