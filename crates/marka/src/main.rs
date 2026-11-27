@@ -73,6 +73,7 @@ fn run_shell() -> ExitCode {
             open_bar(cx).expect("open bar");
             marka_runner::init(cx);
             marka_dock::init(cx);
+            marka_overview::init(cx);
             marka_powermenu::init(cx);
             marka_quickmenu::init(cx);
             marka_prefs::init(cx);

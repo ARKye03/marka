@@ -88,6 +88,18 @@ pub(crate) fn step(cols: &[Column; WORKSPACE_COUNT], sel: Sel, dir: Dir) -> Sel 
     }
 }
 
+pub(crate) fn clamp(cols: &[Column; WORKSPACE_COUNT], sel: Sel) -> Sel {
+    match sel {
+        Sel::Card(c, i) if i >= cols[c].windows.len() => match cols[c].windows.len() {
+            0 => Sel::Header(c),
+            n => Sel::Card(c, n - 1),
+        },
+        _ => sel,
+    }
+}
+
+// Used by the drag handlers (Task 5).
+#[allow(dead_code)]
 pub(crate) fn drop_target(addr_ws: i32, target_col: usize) -> Option<i32> {
     let target = i32::try_from(target_col).ok()? + 1;
     (target != addr_ws).then_some(target)
@@ -179,6 +191,15 @@ mod tests {
         let d = cols_of(&[rect("a", 1, 0), rect("b", 1, 1), rect("c", 2, 2)]);
         assert_eq!(step(&d, Sel::Card(0, 1), Dir::Right), Sel::Card(1, 0));
         assert_eq!(step(&d, Sel::Card(0, 0), Dir::Left), Sel::Card(0, 0));
+    }
+
+    #[test]
+    fn clamp_follows_refetch() {
+        let c = cols_of(&[rect("a", 1, 0), rect("b", 1, 1)]);
+        assert_eq!(clamp(&c, Sel::Card(0, 1)), Sel::Card(0, 1));
+        assert_eq!(clamp(&c, Sel::Card(0, 5)), Sel::Card(0, 1));
+        assert_eq!(clamp(&c, Sel::Card(4, 0)), Sel::Header(4));
+        assert_eq!(clamp(&c, Sel::Header(2)), Sel::Header(2));
     }
 
     #[test]

@@ -16,6 +16,7 @@ clap = { version = "4", features = ["derive"] }
 log.workspace = true
 marka-bar = { path = "../marka-bar" }
 marka-dock = { path = "../marka-dock" }
+marka-overview = { path = "../marka-overview" }
 marka-ui = { path = "../marka-ui" }
 marka-ipc = { path = "../marka-ipc" }
 marka-settings = { path = "../marka-settings" }
