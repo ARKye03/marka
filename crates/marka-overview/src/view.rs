@@ -349,6 +349,22 @@ fn app_icon_el(path: Option<PathBuf>, size_px: f32, color: gpui::Hsla) -> AnyEle
     }
 }
 
+trait DebugSelector: Sized {
+    fn debug_selector_for_tests(self, selector: String) -> Self;
+}
+
+impl<T: InteractiveElement> DebugSelector for T {
+    #[cfg(test)]
+    fn debug_selector_for_tests(self, selector: String) -> Self {
+        self.debug_selector(|| selector)
+    }
+
+    #[cfg(not(test))]
+    fn debug_selector_for_tests(self, _: String) -> Self {
+        self
+    }
+}
+
 fn card_title(w: &ClientRect) -> &str {
     [&w.title, &w.class]
         .into_iter()
@@ -378,6 +394,7 @@ impl Render for Overview {
             } else {
                 p.vacant
             };
+            let over = p.surface;
             let header_sel = self.sel == Sel::Header(c);
             let mut header = div()
                 .flex()
@@ -460,7 +477,10 @@ impl Render for Overview {
                             ),
                     )
                     .id(("card", c * WORKSPACE_COUNT * 10 + i))
+                    .debug_selector_for_tests(format!("card-{c}-{i}"))
                     .occlude()
+                    .drag_over::<DraggedCard>(move |style, _, _, _| style.bg(over))
+                    .on_drop(cx.listener(move |this, d: &DraggedCard, _, _| this.drop_card(d, c)))
                     .on_click(cx.listener(move |this, ev: &ClickEvent, window, _| {
                         if ev.standard_click() {
                             this.activate(Sel::Card(c, i), window);
@@ -474,8 +494,8 @@ impl Render for Overview {
                     })
             });
 
-            let over = p.surface;
             let mut column = div()
+                .debug_selector_for_tests(format!("column-{c}"))
                 .flex_1()
                 .min_w_0()
                 .flex()
@@ -484,7 +504,6 @@ impl Render for Overview {
                 .overflow_hidden()
                 .child(header)
                 .children(cards)
-                .occlude()
                 .drag_over::<DraggedCard>(move |style, _, _, _| style.bg(over))
                 .on_drop(cx.listener(move |this, d: &DraggedCard, _, _| this.drop_card(d, c)));
             if col.more > 0 {
@@ -652,6 +671,54 @@ mod tests {
         };
         view.update(cx, |v, cx| v.set_snapshot(only_a, cx));
         assert!(has(cx, "a") && !has(cx, "b"));
+    }
+
+    fn center(
+        cx: &mut gpui::VisualTestContext,
+        selector: &'static str,
+    ) -> gpui::Point<gpui::Pixels> {
+        cx.run_until_parked();
+        cx.debug_bounds(selector)
+            .unwrap_or_else(|| panic!("no element {selector}"))
+            .center()
+    }
+
+    #[gpui::test]
+    fn dragging_onto_another_workspaces_card_moves_the_window(cx: &mut TestAppContext) {
+        let dir = tempfile::tempdir().unwrap();
+        let (view, cx, sent) = open_view(cx, dir.path());
+        let snap = Snapshot {
+            clients: vec![rect("a", 1, 0), rect("b", 3, 1), rect("c", 3, 2)],
+            ..snapshot(None)
+        };
+        view.update(cx, |v, cx| v.set_snapshot(snap, cx));
+        let (from, to) = (center(cx, "card-0-0"), center(cx, "card-2-1"));
+        cx.simulate_mouse_down(from, MouseButton::Left, Default::default());
+        cx.simulate_mouse_move(
+            from + gpui::point(px(20.), px(0.)),
+            MouseButton::Left,
+            Default::default(),
+        );
+        cx.simulate_mouse_move(to, MouseButton::Left, Default::default());
+        cx.simulate_mouse_up(to, MouseButton::Left, Default::default());
+        assert_eq!(*sent.borrow(), [dsp::move_window_to("a", 3)]);
+        assert_eq!(cx.update(|_, cx| cx.windows().len()), 1);
+    }
+
+    #[gpui::test]
+    fn clicking_empty_column_space_closes_the_overview(cx: &mut TestAppContext) {
+        let dir = tempfile::tempdir().unwrap();
+        let (view, cx, sent) = open_view(cx, dir.path());
+        view.update(cx, |v, cx| v.set_snapshot(snapshot(None), cx));
+        cx.run_until_parked();
+        let col = cx.debug_bounds("column-8").expect("empty column");
+        let at = col.bottom_right() - gpui::point(px(10.), px(10.));
+        let weak = view.downgrade();
+        drop(view);
+        // Mouse-up would target the window this mouse-down already closed.
+        cx.simulate_mouse_down(at, MouseButton::Left, Default::default());
+        assert!(sent.borrow().is_empty());
+        assert!(weak.upgrade().is_none(), "overview still open");
     }
 
     #[gpui::test]
