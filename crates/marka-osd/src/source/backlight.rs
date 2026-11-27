@@ -32,8 +32,8 @@ pub(crate) fn spawn(cx: &mut App) {
         let _watch = watch;
         while rx.recv().await.is_ok() {
             let Ok(raw) = bl.read(root) else { continue };
-            let from_ui = take_origin(raw) == Origin::Ui;
-            if tracker.observe(raw, from_ui) {
+            let quiet = take_origin(raw) != Origin::Command;
+            if tracker.observe(raw, quiet) {
                 let osd = Osd::Brightness(bl.to_fraction(raw));
                 cx.update(|cx| show(osd, cx));
             }

@@ -3,13 +3,13 @@ use marka_audio::{Change, Origin, Target};
 use marka_volume::changes;
 
 use crate::show;
-use crate::state::{Osd, should_show};
+use crate::state::Osd;
 
 pub(crate) fn to_osd(c: &Change, mic_muted: &mut Option<bool>) -> Option<Osd> {
     let prev_mic = (c.target == Target::Mic)
         .then(|| mic_muted.replace(c.muted))
         .flatten();
-    if !should_show(c.origin == Origin::Ui, c.baseline) {
+    if c.origin != Origin::Command || c.baseline {
         return None;
     }
     match c.target {
@@ -58,24 +58,24 @@ mod tests {
 
     #[test]
     fn speaker_shows_volume() {
-        for origin in [Origin::Command, Origin::External] {
-            for level in [0.62, 1.3] {
-                assert_eq!(
-                    to_osd(&speaker(level, origin, false), &mut None),
-                    Some(Osd::Volume {
-                        level,
-                        muted: false
-                    })
-                );
-            }
+        for level in [0.62, 1.3] {
+            assert_eq!(
+                to_osd(&speaker(level, Origin::Command, false), &mut None),
+                Some(Osd::Volume {
+                    level,
+                    muted: false
+                })
+            );
         }
     }
 
     #[test]
-    fn ui_and_baseline_hidden() {
-        assert_eq!(to_osd(&speaker(0.5, Origin::Ui, false), &mut None), None);
+    fn only_key_commands_show() {
+        for origin in [Origin::Ui, Origin::External] {
+            assert_eq!(to_osd(&speaker(0.5, origin, false), &mut None), None);
+        }
         assert_eq!(
-            to_osd(&speaker(0.5, Origin::External, true), &mut None),
+            to_osd(&speaker(0.5, Origin::Command, true), &mut None),
             None
         );
     }
@@ -100,8 +100,12 @@ mod tests {
         let mut known = None;
         assert_eq!(to_osd(&mic(false, Origin::Ui, false), &mut known), None);
         assert_eq!(
+            to_osd(&mic(false, Origin::Command, false), &mut known),
+            None
+        );
+        assert_eq!(
             to_osd(&mic(true, Origin::External, false), &mut known),
-            Some(Osd::MicMute(true))
+            None
         );
     }
 }
