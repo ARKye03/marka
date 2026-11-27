@@ -16,7 +16,7 @@ use marka_system::{format_uptime, uptime, uptime::PROC_UPTIME};
 use marka_ui::{
     session::Action,
     slider::{Slider, SliderEvent},
-    theme::{ActiveTheme, Shape, Theme, ThemeDef, discover},
+    theme::{ActiveTheme, Shape, Theme},
 };
 
 use crate::layout::{LINE, Visible, main_height};
@@ -78,7 +78,6 @@ pub(crate) struct QuickMenu {
     pub(crate) user: SharedString,
     pub(crate) avatar: Option<PathBuf>,
     pub(crate) uptime: SharedString,
-    pub(crate) themes: Vec<ThemeDef>,
     pub(crate) visible: Visible,
     size: gpui::Size<gpui::Pixels>,
     focus: FocusHandle,
@@ -173,7 +172,6 @@ impl QuickMenu {
                 .map(|h| PathBuf::from(h).join(".face.icon"))
                 .filter(|p| p.exists()),
             uptime: up.map(format_uptime).unwrap_or_default().into(),
-            themes: Vec::new(),
             visible,
             size: panel_size(visible, &cx.theme().shape),
             focus,
@@ -205,9 +203,6 @@ impl QuickMenu {
                 BluetoothPage::new(back, focus, cx)
             })
         });
-        if page == Page::Theme {
-            self.themes = discover();
-        }
         self.confirming = None;
         cx.notify();
     }

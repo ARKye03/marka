@@ -29,4 +29,5 @@ marka-network = { path = "../marka-network" }
 marka-bluetooth = { path = "../marka-bluetooth" }
 marka-tray = { path = "../marka-tray" }
 marka-caffeine = { path = "../marka-caffeine" }
+marka-prefs = { path = "../marka-prefs" }
 marka-capture-ui = { path = "../marka-capture-ui" }

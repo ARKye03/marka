@@ -4068,6 +4068,7 @@ dependencies = [
  "marka-notifications",
  "marka-osd",
  "marka-powermenu",
+ "marka-prefs",
  "marka-quickmenu",
  "marka-runner",
  "marka-settings",
@@ -4352,6 +4353,17 @@ dependencies = [
  "log",
  "marka-system",
  "marka-ui",
+]
+
+[[package]]
+name = "marka-prefs"
+version = "0.1.0"
+dependencies = [
+ "gpui",
+ "log",
+ "marka-settings",
+ "marka-ui",
+ "tempfile",
 ]
 
 [[package]]
