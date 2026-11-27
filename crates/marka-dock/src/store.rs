@@ -105,7 +105,7 @@ impl DockStore {
     }
 
     fn maybe_seed(&mut self, index_len: usize, cx: &mut Context<Self>) {
-        if self.seeding || !should_seed(&settings_store::settings(cx).dock.pinned, index_len) {
+        if self.seeding || !should_seed(settings_store::pins(cx), index_len) {
             return;
         }
         self.seeding = true;
@@ -114,23 +114,19 @@ impl DockStore {
                 cx.background_executor().spawn(system_defaults()).await;
             let _ = this.update(cx, |store, cx| {
                 // The user may have pinned something while defaults were resolving.
-                if settings_store::settings(cx).dock.pinned.is_some() {
+                if settings_store::pins(cx).is_some() {
                     return;
                 }
                 let pins = pick_defaults(terminal, browser, files, |id| {
                     store.matcher.by_id(id).is_some()
                 });
-                settings_store::update(cx, |s| s.dock.pinned = Some(pins));
+                settings_store::update_pins(cx, |p| *p = pins);
             });
         }));
     }
 
     fn rebuild(&mut self, cx: &mut Context<Self>) {
-        let pinned = settings_store::settings(cx)
-            .dock
-            .pinned
-            .clone()
-            .unwrap_or_default();
+        let pinned = settings_store::pins(cx).unwrap_or_default().to_vec();
         let items = build_items(
             &pinned,
             &self.clients,
@@ -231,12 +227,11 @@ impl DockStore {
 
     /// Pinning appends; no-op when the state already matches.
     pub(crate) fn set_pinned(&self, id: &str, pinned: bool, cx: &mut Context<Self>) {
-        let current = settings_store::settings(cx).dock.pinned.as_deref();
-        if current.unwrap_or_default().iter().any(|p| p == id) == pinned {
+        let current = settings_store::pins(cx).unwrap_or_default();
+        if current.iter().any(|p| p == id) == pinned {
             return;
         }
-        settings_store::update(cx, |s| {
-            let list = s.dock.pinned.get_or_insert_with(Vec::new);
+        settings_store::update_pins(cx, |list| {
             if pinned {
                 list.push(id.to_string());
             } else {
@@ -255,11 +250,7 @@ impl DockStore {
             return;
         }
         let (id, target) = (id.to_string(), target.to_string());
-        settings_store::update(cx, |s| {
-            if let Some(list) = &mut s.dock.pinned {
-                move_id(list, &id, &target);
-            }
-        });
+        settings_store::update_pins(cx, |list| move_id(list, &id, &target));
     }
 
     fn pinned_id(&self, ix: usize) -> Option<&str> {
@@ -285,11 +276,14 @@ impl DockStore {
         pins: Vec<String>,
         cx: &mut Context<Self>,
     ) -> Self {
-        let mut settings = marka_settings::Settings::default();
-        settings.dock.pinned = Some(pins);
-        // Unwritable path: saves fail with a warning instead of touching disk.
-        let path = std::path::PathBuf::from("/dev/null/settings.json");
-        cx.set_global(SettingsStore::in_memory(settings, path));
+        // Unwritable paths: saves fail with a warning instead of touching disk.
+        let dead = |name: &str| std::path::PathBuf::from("/dev/null").join(name);
+        cx.set_global(SettingsStore::in_memory(
+            marka_settings::Settings::default(),
+            dead("settings.toml"),
+            Some(pins),
+            dead("dock.json"),
+        ));
         cx.set_global(AppIndex { apps });
         Self::build(None, |_, _| {}, cx)
     }
@@ -408,7 +402,7 @@ mod tests {
     }
 
     fn pins(cx: &mut TestAppContext) -> Option<Vec<String>> {
-        cx.update(|cx| settings_store::settings(cx).dock.pinned.clone())
+        cx.update(|cx| settings_store::pins(cx).map(<[String]>::to_vec))
     }
 
     #[gpui::test]

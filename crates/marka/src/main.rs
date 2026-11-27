@@ -56,7 +56,13 @@ fn run_shell() -> ExitCode {
     gpui_platform::application()
         .with_assets(Assets)
         .run(move |cx| {
-            settings_store::init(cx, marka_settings::default_path());
+            let (config, pins) = (marka_settings::default_path(), marka_settings::pins_path());
+            match marka_settings::migrate(&marka_settings::legacy_path(), &config, &pins) {
+                Ok(true) => log::info!("settings: migrated settings.json to {}", config.display()),
+                Ok(false) => {}
+                Err(e) => log::error!("settings: migration failed: {e}"),
+            }
+            settings_store::init(cx, config, pins);
             let settings = settings_store::settings(cx).clone();
             apply(cx, &find_in(&discover(), &settings.theme), settings.mode);
             marka_volume::init(cx);

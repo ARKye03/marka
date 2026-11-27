@@ -434,7 +434,7 @@ pub(crate) mod tests {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().to_path_buf();
         let store = cx.update(|cx| {
-            settings_store::init(cx, path.join("settings.toml"));
+            settings_store::init(cx, path.join("settings.toml"), path.join("dock.json"));
             cx.new(|_| Store::for_test(path.join("state")))
         });
         (store, dir)

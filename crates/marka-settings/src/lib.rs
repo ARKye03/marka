@@ -53,7 +53,6 @@ pub struct DockSettings {
     pub position: Position,
     #[serde(deserialize_with = "lenient")]
     pub visibility: Visibility,
-    pub pinned: Option<Vec<String>>,
     #[serde(deserialize_with = "lenient_true")]
     pub animate: bool,
 }
@@ -63,7 +62,6 @@ impl Default for DockSettings {
         Self {
             position: Position::default(),
             visibility: Visibility::default(),
-            pinned: None,
             animate: true,
         }
     }
@@ -136,6 +134,10 @@ pub fn legacy_path() -> PathBuf {
     state_dir().join("settings.json")
 }
 
+pub fn pins_path() -> PathBuf {
+    state_dir().join("dock.json")
+}
+
 fn sibling(path: &Path, suffix: &str) -> PathBuf {
     let mut p = OsString::from(path);
     p.push(suffix);
@@ -179,6 +181,84 @@ fn bare(v: &toml_edit::Value) -> String {
     let mut v = v.clone();
     v.decor_mut().clear();
     v.to_string()
+}
+
+#[derive(Serialize, Deserialize)]
+struct Pins {
+    pinned: Vec<String>,
+}
+
+/// `None` when missing or unparsable (the latter is copied to `<path>.bak` first, since the
+/// next save overwrites it), which callers treat as "never pinned".
+pub fn load_pins(path: &Path) -> Option<Vec<String>> {
+    let bytes = match std::fs::read(path) {
+        Ok(bytes) => bytes,
+        Err(e) => {
+            if e.kind() != io::ErrorKind::NotFound {
+                log::warn!("pins: ignoring {}: {e}", path.display());
+            }
+            return None;
+        }
+    };
+    match serde_json::from_slice::<Pins>(&bytes) {
+        Ok(p) => Some(p.pinned),
+        Err(e) => {
+            let bak = sibling(path, ".bak");
+            log::warn!(
+                "pins: ignoring {}: {e}; backing up to {}",
+                path.display(),
+                bak.display()
+            );
+            if let Err(e) = std::fs::write(&bak, &bytes) {
+                log::warn!("pins: backup to {} failed: {e}", bak.display());
+            }
+            None
+        }
+    }
+}
+
+pub fn save_pins(path: &Path, pins: &[String]) -> io::Result<()> {
+    if let Some(parent) = path.parent() {
+        std::fs::create_dir_all(parent)?;
+    }
+    let body = serde_json::to_vec(&serde_json::json!({ "pinned": pins })).map_err(invalid)?;
+    let tmp = sibling(path, ".tmp");
+    std::fs::write(&tmp, body)?;
+    std::fs::rename(&tmp, path)
+}
+
+#[derive(Default, Deserialize)]
+#[serde(default)]
+struct LegacyDock {
+    pinned: Option<Vec<String>>,
+}
+
+#[derive(Default, Deserialize)]
+#[serde(default)]
+struct Legacy {
+    dock: LegacyDock,
+}
+
+/// Converts the pre-TOML `json` into `toml` and `pins`, leaving `json` in place. Returns
+/// whether it migrated; no-op when `toml` exists or `json` does not. Pins are written first so
+/// a failure between the two writes is retried instead of losing them.
+pub fn migrate(json: &Path, toml: &Path, pins: &Path) -> io::Result<bool> {
+    if toml.exists() {
+        return Ok(false);
+    }
+    let bytes = match std::fs::read(json) {
+        Ok(bytes) => bytes,
+        Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(false),
+        Err(e) => return Err(e),
+    };
+    let value: serde_json::Value = serde_json::from_slice(&bytes).map_err(invalid)?;
+    let legacy = Legacy::deserialize(&value).map_err(invalid)?;
+    let settings = Settings::deserialize(&value).map_err(invalid)?.clamped();
+    if let Some(p) = legacy.dock.pinned {
+        save_pins(pins, &p)?;
+    }
+    settings.save(toml)?;
+    Ok(true)
 }
 
 impl Settings {
@@ -391,7 +471,7 @@ mod tests {
         let p = d.path().join("s.toml");
         std::fs::write(
             &p,
-            "dnd = true\ntheme = \"nord\"\nmode = 1\n[dock]\nposition = 5\npinned = [\"a.desktop\"]\n",
+            "dnd = true\ntheme = \"nord\"\nmode = 1\n[dock]\nposition = 5\n",
         )
         .unwrap();
         let s = Settings::load(&p);
@@ -400,7 +480,6 @@ mod tests {
         assert_eq!(s.mode, Mode::Dark);
         assert_eq!(s.dock.position, Position::Bottom);
         assert_eq!(s.dock.visibility, Visibility::Always);
-        assert_eq!(s.dock.pinned, Some(vec!["a.desktop".to_string()]));
         assert!(!d.path().join("s.toml.bak").exists());
     }
 
@@ -438,7 +517,6 @@ mod tests {
         let s = Settings::load(&d.path().join("s.toml"));
         assert_eq!(s.dock.position, Position::Bottom);
         assert_eq!(s.dock.visibility, Visibility::Always);
-        assert_eq!(s.dock.pinned, None);
     }
 
     #[test]
@@ -446,7 +524,7 @@ mod tests {
         let d = tempfile::tempdir().unwrap();
         let p = d.path().join("s.toml");
         assert!(Settings::load(&p).dock.animate);
-        std::fs::write(&p, "[dock]\npinned = []").unwrap();
+        std::fs::write(&p, "[dock]").unwrap();
         assert!(Settings::load(&p).dock.animate);
         std::fs::write(&p, "[dock]\nanimate = false").unwrap();
         assert!(!Settings::load(&p).dock.animate);
@@ -460,15 +538,10 @@ mod tests {
     fn dock_parses() {
         let d = tempfile::tempdir().unwrap();
         let p = d.path().join("s.toml");
-        std::fs::write(
-            &p,
-            "[dock]\nposition = \"left\"\nvisibility = \"autohide\"\npinned = [\"firefox.desktop\"]",
-        )
-        .unwrap();
+        std::fs::write(&p, "[dock]\nposition = \"left\"\nvisibility = \"autohide\"").unwrap();
         let s = Settings::load(&p);
         assert_eq!(s.dock.position, Position::Left);
         assert_eq!(s.dock.visibility, Visibility::Autohide);
-        assert_eq!(s.dock.pinned, Some(vec!["firefox.desktop".to_string()]));
     }
 
     #[test]
@@ -484,18 +557,6 @@ mod tests {
         assert_eq!(s.dock.position, Position::Bottom);
         assert_eq!(s.dock.visibility, Visibility::Always);
         assert!(s.dnd);
-    }
-
-    #[test]
-    fn dock_empty_pins_kept() {
-        let d = tempfile::tempdir().unwrap();
-        let p = d.path().join("s.toml");
-        std::fs::write(&p, "[dock]\npinned = []").unwrap();
-        let s = Settings::load(&p);
-        assert_eq!(s.dock.pinned, Some(vec![]));
-        let out = d.path().join("out.toml");
-        s.save(&out).unwrap();
-        assert_eq!(Settings::load(&out).dock.pinned, Some(vec![]));
     }
 
     #[test]
@@ -567,5 +628,98 @@ mod tests {
             PathBuf::from("/h/.config/marka/settings.toml")
         );
         assert!(default_path().ends_with("marka/settings.toml"));
+    }
+
+    const LEGACY: &str = r#"{"theme":"nord","dnd":true,"night_temp":3200,"dock":{"position":"left","pinned":["a.desktop","b.desktop"]}}"#;
+
+    fn legacy_dir(json: Option<&str>) -> (tempfile::TempDir, PathBuf, PathBuf, PathBuf) {
+        let d = tempfile::tempdir().unwrap();
+        let (json_p, toml_p, pins_p) = (
+            d.path().join("settings.json"),
+            d.path().join("cfg/settings.toml"),
+            d.path().join("dock.json"),
+        );
+        if let Some(j) = json {
+            std::fs::write(&json_p, j).unwrap();
+        }
+        (d, json_p, toml_p, pins_p)
+    }
+
+    #[test]
+    fn migrate_converts_json_and_moves_pins() {
+        let (_d, json, toml, pins) = legacy_dir(Some(LEGACY));
+        assert!(migrate(&json, &toml, &pins).unwrap());
+        let s = Settings::load(&toml);
+        assert_eq!(s.theme, "nord");
+        assert!(s.dnd);
+        assert_eq!(s.night_temp, 3200);
+        assert_eq!(s.dock.position, Position::Left);
+        assert!(!std::fs::read_to_string(&toml).unwrap().contains("pinned"));
+        assert_eq!(
+            load_pins(&pins),
+            Some(vec!["a.desktop".to_string(), "b.desktop".to_string()])
+        );
+        assert_eq!(std::fs::read_to_string(&json).unwrap(), LEGACY);
+    }
+
+    #[test]
+    fn migrate_without_pins_leaves_pins_unset() {
+        let (_d, json, toml, pins) = legacy_dir(Some(r#"{"dnd":true}"#));
+        assert!(migrate(&json, &toml, &pins).unwrap());
+        assert!(Settings::load(&toml).dnd);
+        assert_eq!(load_pins(&pins), None);
+    }
+
+    #[test]
+    fn migrate_noop_when_toml_exists() {
+        let (_d, json, toml, pins) = legacy_dir(Some(LEGACY));
+        std::fs::create_dir_all(toml.parent().unwrap()).unwrap();
+        std::fs::write(&toml, "dnd = false").unwrap();
+        assert!(!migrate(&json, &toml, &pins).unwrap());
+        assert_eq!(std::fs::read_to_string(&toml).unwrap(), "dnd = false");
+        assert!(!pins.exists());
+    }
+
+    #[test]
+    fn migrate_noop_without_json() {
+        let (_d, json, toml, pins) = legacy_dir(None);
+        assert!(!migrate(&json, &toml, &pins).unwrap());
+        assert!(!toml.exists() && !pins.exists());
+    }
+
+    #[test]
+    fn migrate_rejects_garbage_json() {
+        let (_d, json, toml, pins) = legacy_dir(Some("{oops"));
+        let e = migrate(&json, &toml, &pins).unwrap_err();
+        assert_eq!(e.kind(), io::ErrorKind::InvalidData);
+        assert!(!toml.exists() && !pins.exists());
+    }
+
+    #[test]
+    fn pins_missing_is_none() {
+        let d = tempfile::tempdir().unwrap();
+        assert_eq!(load_pins(&d.path().join("dock.json")), None);
+    }
+
+    #[test]
+    fn pins_round_trip_empty() {
+        let d = tempfile::tempdir().unwrap();
+        let p = d.path().join("sub/dock.json");
+        save_pins(&p, &[]).unwrap();
+        assert_eq!(load_pins(&p), Some(vec![]));
+        save_pins(&p, &["a.desktop".to_string()]).unwrap();
+        assert_eq!(load_pins(&p), Some(vec!["a.desktop".to_string()]));
+    }
+
+    #[test]
+    fn unparsable_pins_are_backed_up() {
+        let d = tempfile::tempdir().unwrap();
+        let p = d.path().join("dock.json");
+        std::fs::write(&p, "{oops").unwrap();
+        assert_eq!(load_pins(&p), None);
+        assert_eq!(
+            std::fs::read_to_string(d.path().join("dock.json.bak")).unwrap(),
+            "{oops"
+        );
     }
 }

@@ -1,18 +1,30 @@
 use std::path::PathBuf;
 
 use gpui::{App, BorrowAppContext as _, Global};
-use marka_settings::Settings;
+use marka_settings::{Settings, load_pins, save_pins};
 
 pub struct SettingsStore {
     settings: Settings,
     path: PathBuf,
+    pins: Option<Vec<String>>,
+    pins_path: PathBuf,
 }
 
 impl Global for SettingsStore {}
 
 impl SettingsStore {
-    pub fn in_memory(settings: Settings, path: PathBuf) -> Self {
-        Self { settings, path }
+    pub fn in_memory(
+        settings: Settings,
+        path: PathBuf,
+        pins: Option<Vec<String>>,
+        pins_path: PathBuf,
+    ) -> Self {
+        Self {
+            settings,
+            path,
+            pins,
+            pins_path,
+        }
     }
 
     fn save(&self) {
@@ -22,12 +34,34 @@ impl SettingsStore {
     }
 }
 
-pub fn init(cx: &mut App, path: PathBuf) {
-    cx.set_global(SettingsStore::in_memory(Settings::load(&path), path));
+pub fn init(cx: &mut App, path: PathBuf, pins_path: PathBuf) {
+    cx.set_global(SettingsStore::in_memory(
+        Settings::load(&path),
+        path,
+        load_pins(&pins_path),
+        pins_path,
+    ));
 }
 
 pub fn settings(cx: &App) -> &Settings {
     &cx.global::<SettingsStore>().settings
+}
+
+/// Dock pins; `None` until first set, meaning defaults have not been seeded.
+pub fn pins(cx: &App) -> Option<&[String]> {
+    cx.global::<SettingsStore>().pins.as_deref()
+}
+
+/// Applies `f` to the pins (starting empty if unset), writes them and notifies observers.
+pub fn update_pins(cx: &mut App, f: impl FnOnce(&mut Vec<String>)) {
+    cx.update_global::<SettingsStore, _>(|store, _| {
+        f(store.pins.get_or_insert_with(Vec::new));
+        if let Some(pins) = &store.pins
+            && let Err(e) = save_pins(&store.pins_path, pins)
+        {
+            log::warn!("pins: save {}: {e}", store.pins_path.display());
+        }
+    });
 }
 
 /// Applies `f` and writes to disk. Observers of the global are notified.
@@ -64,13 +98,35 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("settings.toml");
         cx.update(|cx| {
-            init(cx, path.clone());
+            init(cx, path.clone(), dir.path().join("dock.json"));
             update(cx, |s| s.theme = "nord".into());
-            update(cx, |s| s.dock.pinned = Some(vec!["a.desktop".into()]));
+            update(cx, |s| s.dnd = true);
         });
         let saved = Settings::load(&path);
         assert_eq!(saved.theme, "nord");
-        assert_eq!(saved.dock.pinned, Some(vec!["a.desktop".to_string()]));
+        assert!(saved.dnd);
+    }
+
+    #[gpui::test]
+    fn update_pins_saves_and_notifies(cx: &mut gpui::TestAppContext) {
+        let dir = tempfile::tempdir().unwrap();
+        let pins_path = dir.path().join("dock.json");
+        let fired = std::rc::Rc::new(std::cell::Cell::new(0));
+        cx.update(|cx| {
+            init(cx, dir.path().join("settings.toml"), pins_path.clone());
+            assert_eq!(pins(cx), None);
+            let f = fired.clone();
+            cx.observe_global::<SettingsStore>(move |_| f.set(f.get() + 1))
+                .detach();
+        });
+        cx.update(|cx| {
+            update_pins(cx, |p| p.push("a.desktop".into()));
+            assert_eq!(pins(cx), Some(&["a.desktop".to_string()][..]));
+        });
+        assert_eq!(fired.get(), 1);
+        assert_eq!(load_pins(&pins_path), Some(vec!["a.desktop".to_string()]));
+        cx.update(|cx| update_pins(cx, |p| p.clear()));
+        assert_eq!(load_pins(&pins_path), Some(vec![]));
     }
 
     #[gpui::test]
@@ -79,7 +135,7 @@ mod tests {
         let path = dir.path().join("settings.toml");
         let fired = std::rc::Rc::new(std::cell::Cell::new(0));
         cx.update(|cx| {
-            init(cx, path.clone());
+            init(cx, path.clone(), dir.path().join("dock.json"));
             let f = fired.clone();
             cx.observe_global::<SettingsStore>(move |_| f.set(f.get() + 1))
                 .detach();
@@ -102,7 +158,7 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("settings.toml");
         cx.update(|cx| {
-            init(cx, path.clone());
+            init(cx, path.clone(), dir.path().join("dock.json"));
             update(cx, |s| s.theme = "nord".into());
         });
         std::fs::write(&path, b"{").unwrap();
@@ -119,7 +175,11 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let fired = std::rc::Rc::new(std::cell::Cell::new(0));
         cx.update(|cx| {
-            init(cx, dir.path().join("settings.toml"));
+            init(
+                cx,
+                dir.path().join("settings.toml"),
+                dir.path().join("dock.json"),
+            );
             let f = fired.clone();
             cx.observe_global::<SettingsStore>(move |_| f.set(f.get() + 1))
                 .detach();

@@ -125,7 +125,7 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("settings.toml");
         cx.update(|cx| {
-            settings_store::init(cx, path);
+            settings_store::init(cx, path, dir.path().join("dock.json"));
             marka_ui::theme::apply(cx, builtin(), Mode::Dark);
             cx.set_global(Service::new(None));
         });

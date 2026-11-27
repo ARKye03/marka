@@ -139,7 +139,11 @@ mod tests {
     fn renders_and_navigates(cx: &mut TestAppContext) {
         let dir = tempfile::tempdir().unwrap();
         cx.update(|cx| {
-            settings_store::init(cx, dir.path().join("settings.toml"));
+            settings_store::init(
+                cx,
+                dir.path().join("settings.toml"),
+                dir.path().join("dock.json"),
+            );
             marka_ui::theme::apply(cx, builtin(), Mode::Dark);
         });
         let (view, vcx) = cx.add_window_view(|_, _| Calendar::new());

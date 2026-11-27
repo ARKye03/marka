@@ -15,7 +15,7 @@ pub(crate) fn pick_defaults(
     out
 }
 
-pub(crate) fn should_seed(pinned: &Option<Vec<String>>, index_len: usize) -> bool {
+pub(crate) fn should_seed(pinned: Option<&[String]>, index_len: usize) -> bool {
     pinned.is_none() && index_len > 0
 }
 
@@ -87,9 +87,9 @@ mod tests {
 
     #[test]
     fn no_seed_without_index() {
-        assert!(!should_seed(&None, 0));
-        assert!(should_seed(&None, 5));
-        assert!(!should_seed(&Some(vec![]), 5));
+        assert!(!should_seed(None, 0));
+        assert!(should_seed(None, 5));
+        assert!(!should_seed(Some(&[]), 5));
     }
 
     #[test]
