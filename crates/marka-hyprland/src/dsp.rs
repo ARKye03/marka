@@ -15,6 +15,10 @@ pub fn focus_window(addr: &str) -> String {
     format!(r#"hl.dsp.focus({{window="address:0x{addr}"}})"#)
 }
 
+pub fn move_window_to(addr: &str, n: i32) -> String {
+    format!(r#"hl.dsp.window.move({{workspace={n}, follow=false, window="address:0x{addr}"}})"#)
+}
+
 pub fn close_window(addr: &str) -> String {
     format!(r#"hl.dsp.window.close({{window="address:0x{addr}"}})"#)
 }
@@ -43,6 +47,10 @@ mod tests {
         assert_eq!(
             close_window("5654eb146620"),
             r#"hl.dsp.window.close({window="address:0x5654eb146620"})"#
+        );
+        assert_eq!(
+            move_window_to("5654eb146620", 4),
+            r#"hl.dsp.window.move({workspace=4, follow=false, window="address:0x5654eb146620"})"#
         );
     }
 }

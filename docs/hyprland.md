@@ -18,8 +18,20 @@ hl.layer_rule({ name = "marka-powermenu", match = { namespace = "marka.powermenu
 The dock writes `dispatch <lua>` to the Hyprland request socket; each replies `ok` and acts. Addresses keep the `0x` prefix.
 
 - Focus: `hl.dsp.focus({window="address:0xADDR"})`
+- Move without following: `hl.dsp.window.move({workspace=N, follow=false, window="address:0xADDR"})` moves that window, not the active one
 - Close: `hl.dsp.window.close({window="address:0xADDR"})`
 - Unknown address: focus prints a `window not found` warning; close still prints `ok` and does nothing (the active window is untouched).
+
+## Overview
+
+`marka -t overview` toggles the overview; a 3-finger swipe up opens it. Hyprland only reports the swipe as a trigger, so there is no swipe-down bind (a toggle would open it again). Add to your Hyprland config:
+
+```lua
+hl.gesture({ fingers = 3, direction = "up", action = function() hl.exec_cmd("marka -t overview") end })
+hl.layer_rule({ name = "marka-overview", match = { namespace = "marka.overview" }, animation = "fade" })
+```
+
+- Checked on Hyprland 0.57.2: `direction` takes `up|down|left|right` and `action` takes a Lua function; a string action only names a built-in (`workspace`, `move`, ...), not a command.
 
 ## Dock settings
 
@@ -56,4 +68,4 @@ hl.bind("SUPER + CTRL + Print", hl.dsp.exec_cmd("marka capture stop"))
 - First time: `systemctl --user enable --now marka-clip.service marka-wall.service`.
 - `just reload` reinstalls, restarts running daemons and restarts the shell.
 
-Layer namespaces: `marka.osd`, `marka.capture`, `marka.capture.thumbnail`, `marka.tray`, `marka.bar`, `marka.dock`, `marka.dock.menu`, `marka.notifications`, `marka.notification-center`.
+Layer namespaces: `marka.osd`, `marka.capture`, `marka.capture.thumbnail`, `marka.tray`, `marka.bar`, `marka.dock`, `marka.dock.menu`, `marka.overview`, `marka.notifications`, `marka.notification-center`.
