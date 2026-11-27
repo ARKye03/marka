@@ -19,6 +19,9 @@ use marka_audio::Audio;
 fn apply_boost(cx: &mut App) {
     let max = format::max_for(marka_ui::settings_store::settings(cx).audio_boost);
     store::store(cx).update(cx, |s, cx| {
+        if s.max == max {
+            return;
+        }
         s.max = max;
         s.audio.set_max(max);
         cx.notify();
