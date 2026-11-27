@@ -126,8 +126,8 @@ impl SettingsView {
         col
     }
 
-    fn content(&self, t: &Theme) -> AnyElement {
-        pages::render(self.section, &self.themes, t)
+    fn content(&self, t: &Theme, cx: &App) -> AnyElement {
+        pages::render(self.section, &self.themes, t, cx)
     }
 }
 
@@ -184,7 +184,7 @@ impl Render for SettingsView {
                             .flex_1()
                             .min_h_0()
                             .overflow_y_scroll()
-                            .child(self.content(&t)),
+                            .child(self.content(&t, cx)),
                     ),
             )
     }
