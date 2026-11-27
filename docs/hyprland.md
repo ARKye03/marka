@@ -24,14 +24,19 @@ The dock writes `dispatch <lua>` to the Hyprland request socket; each replies `o
 
 ## Overview
 
-`marka -t overview` toggles the overview; a 3-finger swipe up opens it. Hyprland only reports the swipe as a trigger, so there is no swipe-down bind (a toggle would open it again). Add to your Hyprland config:
+`marka -t overview` toggles the overview. Swipe up opens it and swipe down closes it; both gestures check whether the overview is showing, because a bare toggle on swipe down would open it when it is closed. Add to your Hyprland config:
 
 ```lua
-hl.gesture({ fingers = 3, direction = "up", action = function() hl.exec_cmd("marka -t overview") end })
+local function overview(open)
+  local shown = #hl.get_layers({ namespace = "marka.overview" }) > 0
+  if shown ~= open then hl.exec_cmd("marka -t overview") end
+end
+hl.gesture({ fingers = 3, direction = "up", action = function() overview(true) end })
+hl.gesture({ fingers = 3, direction = "down", action = function() overview(false) end })
 hl.layer_rule({ name = "marka-overview", match = { namespace = "marka.overview" }, animation = "fade" })
 ```
 
-- Checked on Hyprland 0.57.2: `direction` takes `up|down|left|right` and `action` takes a Lua function; a string action only names a built-in (`workspace`, `move`, ...), not a command.
+- Checked on Hyprland 0.57.2: `direction` takes `up|down|left|right` and `action` takes a Lua function (a string action only names a built-in such as `workspace`); `hl.get_layers({ namespace = ... })` sees the open overview.
 
 ## Dock settings
 
