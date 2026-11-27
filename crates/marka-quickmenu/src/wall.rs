@@ -22,6 +22,7 @@ pub(crate) struct WallUi {
     pub state: Option<WallState>,
     pub busy: bool,
     pub picker_failed: bool,
+    pub set_error: Option<String>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -36,6 +37,8 @@ pub(crate) fn row_view(ui: &WallUi) -> RowView {
     let ready = matches!(ui.state, Some(WallState::Ready { .. }));
     let label = if ui.picker_failed {
         "File picker unavailable".to_owned()
+    } else if let Some(e) = &ui.set_error {
+        e.clone()
     } else {
         match &ui.state {
             None => "…".to_owned(),
@@ -165,6 +168,7 @@ pub(crate) fn choose(cx: &mut App) {
     });
     cx.spawn(async move |cx| {
         let mut failed = None;
+        let mut set_error = None;
         match picked.await {
             Ok(Ok(Some(paths))) => {
                 failed = Some(false);
@@ -173,6 +177,7 @@ pub(crate) fn choose(cx: &mut App) {
                     && let Err(e) = bounded(SET_TIMEOUT, wall.set_playlist(&images)).await
                 {
                     log::warn!("wallpaper: set playlist: {e}");
+                    set_error = Some(e.to_string());
                 }
             }
             Ok(Ok(None)) => {}
@@ -189,6 +194,7 @@ pub(crate) fn choose(cx: &mut App) {
             l.wall.busy = false;
             if let Some(f) = failed {
                 l.wall.picker_failed = f;
+                l.wall.set_error = set_error;
             }
             cx.notify();
         });
@@ -265,6 +271,7 @@ mod tests {
             state,
             busy,
             picker_failed,
+            set_error: None,
         }
     }
 
@@ -310,6 +317,13 @@ mod tests {
         for (ui, want) in table {
             assert_eq!(row_view(&ui), want, "{ui:?}");
         }
+    }
+
+    #[test]
+    fn set_error_shown_in_label() {
+        let mut u = ui(ready(Some("/p/forest.jpg"), 0, 1), false, false);
+        u.set_error = Some("not an image".into());
+        assert_eq!(row_view(&u).label, "not an image");
     }
 
     #[test]
