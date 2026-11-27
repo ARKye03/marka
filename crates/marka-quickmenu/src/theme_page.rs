@@ -11,10 +11,13 @@ use crate::wall;
 pub(crate) fn page(menu: &QuickMenu, cx: &mut Context<QuickMenu>) -> Vec<AnyElement> {
     let t = cx.theme().clone();
     let p = t.palette;
-    let modes = vec![
+    let modes = [
         (Mode::Light, "icons/sun.svg", SharedString::from("Light")),
         (Mode::Dark, "icons/moon.svg", SharedString::from("Dark")),
-    ];
+    ]
+    .into_iter()
+    .filter(|(m, ..)| t.only.is_none_or(|only| only == *m))
+    .collect();
     let rows = menu.themes.iter().map(|def| {
         let active = def.id == t.id;
         let selected = def.clone();

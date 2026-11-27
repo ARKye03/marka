@@ -369,8 +369,12 @@ impl Overlay {
         }
     }
 
-    fn mouse_up(&mut self, _: &MouseUpEvent, _: &mut Window, cx: &mut Context<Self>) {
+    fn mouse_up(&mut self, _: &MouseUpEvent, window: &mut Window, cx: &mut Context<Self>) {
+        let drawn = matches!(self.drag, Some(Drag::New { .. }));
         self.end_drag(cx);
+        if takes_on_release(self.mode, drawn, self.region) {
+            self.commit(window, cx);
+        }
     }
 
     fn end_drag(&mut self, cx: &mut Context<Self>) {
@@ -444,6 +448,12 @@ fn at(r: Rect) -> gpui::Div {
         .top(px(r.y))
         .w(px(r.w))
         .h(px(r.h))
+}
+
+/// A freshly drawn screenshot region is taken on release; adjusting one, or a
+/// recording region, still waits for Enter.
+fn takes_on_release(mode: Mode, drawn: bool, region: Option<Rect>) -> bool {
+    mode == Mode::ShotRegion && drawn && region.is_some_and(|r| !r.is_empty())
 }
 
 fn handle_center(h: Handle, r: Rect) -> (f32, f32) {
@@ -693,7 +703,7 @@ mod tests {
     #[gpui::test]
     fn region_drag_updates_readout(cx: &mut TestAppContext) {
         let (scene, _) = scene(None);
-        let (handle, vcx) = open(cx, scene, Mode::ShotRegion);
+        let (handle, vcx) = open(cx, scene, Mode::RecordRegion);
         let none = Modifiers::none();
         vcx.simulate_mouse_down(at(100., 100.), MouseButton::Left, none);
         vcx.simulate_mouse_move(at(300., 250.), MouseButton::Left, none);
@@ -815,6 +825,20 @@ mod tests {
             })
             .unwrap();
         draw(vcx);
+    }
+
+    #[test]
+    fn only_a_drawn_shot_region_is_taken_on_release() {
+        let r = Some(Rect {
+            x: 0.,
+            y: 0.,
+            w: 10.,
+            h: 10.,
+        });
+        assert!(takes_on_release(Mode::ShotRegion, true, r));
+        assert!(!takes_on_release(Mode::ShotRegion, false, r));
+        assert!(!takes_on_release(Mode::ShotRegion, true, None));
+        assert!(!takes_on_release(Mode::RecordRegion, true, r));
     }
 
     #[test]

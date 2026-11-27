@@ -14,12 +14,14 @@ use crate::panel::TrayPanel;
 /// Where the bar button sits, so the panel opens under it.
 #[derive(Clone, Copy, Default)]
 pub(crate) struct Anchor {
-    pub button_right: f32,
+    pub button_center: f32,
     pub viewport_w: f32,
 }
 
-pub(crate) fn right_margin(a: Anchor, gap: f32) -> f32 {
-    gap.max(a.viewport_w - a.button_right)
+/// Right margin that centers a panel of `panel_w` under the button, kept on screen.
+pub(crate) fn right_margin(a: Anchor, gap: f32, panel_w: f32) -> f32 {
+    let max = (a.viewport_w - panel_w - gap).max(gap);
+    (a.viewport_w - a.button_center - panel_w / 2.).clamp(gap, max)
 }
 
 pub(crate) struct Services {
@@ -81,15 +83,20 @@ mod tests {
     #[test]
     fn right_margin_under_button() {
         let a = Anchor {
-            button_right: 1800.,
+            button_center: 1800.,
             viewport_w: 1920.,
         };
-        assert_eq!(right_margin(a, 8.), 120.);
-        assert_eq!(right_margin(Anchor::default(), 8.), 8.);
+        assert_eq!(right_margin(a, 8., 40.), 100.);
+        assert_eq!(right_margin(Anchor::default(), 8., 40.), 8.);
         let past = Anchor {
-            button_right: 2000.,
+            button_center: 2000.,
             viewport_w: 1920.,
         };
-        assert_eq!(right_margin(past, 8.), 8.);
+        assert_eq!(right_margin(past, 8., 40.), 8.);
+        let left = Anchor {
+            button_center: 10.,
+            viewport_w: 1920.,
+        };
+        assert_eq!(right_margin(left, 8., 40.), 1920. - 48.);
     }
 }

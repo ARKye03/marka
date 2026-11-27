@@ -10,7 +10,7 @@ border-width = 1
 background = "#faf9f5"
 surface = "#e9e6dc"
 foreground = "#3d3929"
-muted-foreground = "#83827d"
+muted-foreground = "#666662"
 primary = "#c96442"
 primary-foreground = "#ffffff"
 border = "#dad9d4"
@@ -18,7 +18,7 @@ destructive = "#141413"
 
 [dark]
 background = "#262624"
-surface = "#faf9f5"
+surface = "#2f2f2d"
 foreground = "#c3c0b6"
 muted-foreground = "#b7b5a9"
 primary = "#d97757"

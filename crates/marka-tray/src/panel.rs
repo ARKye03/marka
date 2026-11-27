@@ -25,7 +25,7 @@ use crate::menu::{
     Load, MenuView, ROW_H, item_gone, missing_icons, resolve_menu_icon, row, separator,
 };
 use crate::model::{Entry, Tray};
-use crate::{Anchor, Services, right_margin};
+use crate::{Services, right_margin};
 
 actions!(tray, [Close]);
 
@@ -165,11 +165,8 @@ fn scroll_units(delta: ScrollDelta) -> (f32, f32) {
 }
 
 /// Screen position of the panel's top-left corner, as laid out by its margins.
-pub(crate) fn panel_origin(a: Anchor, gap: f32, panel_w: f32) -> (f32, f32) {
-    (
-        (a.viewport_w - right_margin(a, gap) - panel_w).max(0.),
-        BAR_HEIGHT + gap,
-    )
+pub(crate) fn panel_origin(viewport_w: f32, margin: f32, gap: f32, panel_w: f32) -> (f32, f32) {
+    ((viewport_w - margin - panel_w).max(0.), BAR_HEIGHT + gap)
 }
 
 pub(crate) fn open(cx: &mut App) -> gpui::Result<WindowHandle<TrayPanel>> {
@@ -180,6 +177,8 @@ pub(crate) fn open(cx: &mut App) -> gpui::Result<WindowHandle<TrayPanel>> {
     let shape = cx.theme().shape;
     let gap = px(shape.gap);
     let entries = tray.read(cx).entries.len();
+    // shortcut: margin is fixed at open (layer-shell margins can't change later), so the wider menu page grows left from it.
+    let margin = right_margin(anchor, shape.gap, grid_width(entries, &shape));
     cx.open_window(
         WindowOptions {
             titlebar: None,
@@ -196,14 +195,14 @@ pub(crate) fn open(cx: &mut App) -> gpui::Result<WindowHandle<TrayPanel>> {
                 namespace: "marka.tray".into(),
                 layer: Layer::Top,
                 anchor: Edge::TOP | Edge::RIGHT,
-                margin: Some((gap, px(right_margin(anchor, shape.gap)), px(0.), px(0.))),
+                margin: Some((gap, px(margin), px(0.), px(0.))),
                 exclusive_zone: None,
                 keyboard_interactivity: KeyboardInteractivity::OnDemand,
                 ..Default::default()
             }),
             ..Default::default()
         },
-        |window, cx| cx.new(|cx| TrayPanel::new(tray, window, cx)),
+        |window, cx| cx.new(|cx| TrayPanel::new(tray, margin, window, cx)),
     )
 }
 
@@ -239,11 +238,18 @@ pub(crate) struct TrayPanel {
     was_active: bool,
     window_hovered: bool,
     dismiss_task: Option<Task<()>>,
+    /// Layer-shell right margin the panel was opened with.
+    margin: f32,
     _subscriptions: [Subscription; 2],
 }
 
 impl TrayPanel {
-    fn new(tray: gpui::Entity<Tray>, window: &mut Window, cx: &mut Context<Self>) -> Self {
+    fn new(
+        tray: gpui::Entity<Tray>,
+        margin: f32,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Self {
         let focus = cx.focus_handle();
         window.focus(&focus, cx);
         clear_stale_pointer(window, cx);
@@ -277,6 +283,7 @@ impl TrayPanel {
             was_active: false,
             window_hovered: false,
             dismiss_task: None,
+            margin,
             _subscriptions: subscriptions,
         }
     }
@@ -400,9 +407,9 @@ impl TrayPanel {
 
     /// Click position in panel coordinates to screen coordinates.
     fn screen_pos(&self, pos: Point<Pixels>, window: &Window, cx: &App) -> (i32, i32) {
-        let anchor = cx.global::<Services>().anchor;
         let (ox, oy) = panel_origin(
-            anchor,
+            cx.global::<Services>().anchor.viewport_w,
+            self.margin,
             cx.theme().shape.gap,
             f32::from(window.bounds().size.width),
         );
@@ -784,11 +791,11 @@ mod tests {
                 tray: tray.clone(),
                 button,
                 panel: None,
-                anchor: Anchor::default(),
+                anchor: crate::Anchor::default(),
             });
             let handle = cx
                 .open_window(WindowOptions::default(), |window, cx| {
-                    cx.new(|cx| TrayPanel::new(tray, window, cx))
+                    cx.new(|cx| TrayPanel::new(tray, 8., window, cx))
                 })
                 .unwrap();
             cx.global_mut::<Services>().panel = Some(handle);
@@ -881,14 +888,10 @@ mod tests {
 
     #[test]
     fn origin_follows_margin() {
-        let a = Anchor {
-            button_right: 1800.,
-            viewport_w: 1920.,
-        };
         assert_eq!(
-            panel_origin(a, 8., 200.),
+            panel_origin(1920., 120., 8., 200.),
             (1920. - 120. - 200., BAR_HEIGHT + 8.)
         );
-        assert_eq!(panel_origin(Anchor::default(), 8., 200.).0, 0.);
+        assert_eq!(panel_origin(0., 8., 8., 200.).0, 0.);
     }
 }

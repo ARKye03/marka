@@ -3,9 +3,8 @@ use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::Duration;
 
-use gpui::{
-    AnyElement, App, AsyncApp, Context, Entity, IntoElement, PathPromptOptions, div, prelude::*, px,
-};
+use ashpd::desktop::file_chooser::OpenFileRequest;
+use gpui::{AnyElement, App, AsyncApp, Context, Entity, IntoElement, div, prelude::*, px};
 use marka_system::{WallState, Wallpaper, bounded};
 use marka_ui::{theme::ActiveTheme, widgets::icon_button_state};
 
@@ -154,23 +153,40 @@ pub(crate) fn prev(cx: &mut App) {
     step(false, cx);
 }
 
+/// Asks the portal directly, with no parent window: gpui's picker exports the
+/// focused surface through xdg-foreign, and exporting a layer surface is a protocol
+/// error that drops marka's whole Wayland connection.
+async fn pick() -> ashpd::Result<Option<Vec<PathBuf>>> {
+    let request = OpenFileRequest::default()
+        .title("Set wallpaper")
+        .accept_label("Set wallpaper")
+        .multiple(true)
+        .send()
+        .await?;
+    match request.response() {
+        Ok(files) => Ok(Some(
+            files
+                .uris()
+                .iter()
+                .filter_map(|u| url::Url::parse(u.as_str()).ok()?.to_file_path().ok())
+                .collect(),
+        )),
+        Err(ashpd::Error::Response(_)) => Ok(None),
+        Err(e) => Err(e),
+    }
+}
+
 pub(crate) fn choose(cx: &mut App) {
     let s = cx.global::<Services>();
     let (Some(wall), live) = (s.wall.clone(), s.live.clone()) else {
         return;
     };
     set_busy(&live, true, cx);
-    let picked = cx.prompt_for_paths(PathPromptOptions {
-        files: true,
-        directories: false,
-        multiple: true,
-        prompt: Some("Set wallpaper".into()),
-    });
     cx.spawn(async move |cx| {
         let mut failed = None;
         let mut set_error = None;
-        match picked.await {
-            Ok(Ok(Some(paths))) => {
+        match pick().await {
+            Ok(Some(paths)) => {
                 failed = Some(false);
                 let images = image_paths(paths);
                 if !images.is_empty()
@@ -180,11 +196,7 @@ pub(crate) fn choose(cx: &mut App) {
                     set_error = Some(e.to_string());
                 }
             }
-            Ok(Ok(None)) => {}
-            Ok(Err(e)) => {
-                log::warn!("wallpaper: file picker: {e}");
-                failed = Some(true);
-            }
+            Ok(None) => {}
             Err(e) => {
                 log::warn!("wallpaper: file picker: {e}");
                 failed = Some(true);
@@ -206,23 +218,13 @@ pub(crate) fn row(cx: &mut Context<QuickMenu>) -> AnyElement {
     let t = cx.theme().clone();
     let p = t.palette;
     let v = row_view(&cx.global::<Services>().live.read(cx).wall);
-    let choose_button = div()
-        .id("wall-choose")
+    let choose_button = icon_button_state(&t, "wall-choose", "icons/image.svg", false, !v.choose)
         .flex_none()
-        .px(px(t.shape.padding))
-        .py(px(t.shape.padding / 2.))
-        .rounded(px(t.shape.inner_radius()))
+        .gap(px(t.shape.padding))
+        .pr(px(t.shape.padding * 2.))
         .text_sm()
         .child("Choose…")
-        .map(|d| {
-            if v.choose {
-                d.cursor_pointer()
-                    .hover(|s| s.bg(p.foreground.opacity(0.12)))
-                    .on_click(|_, _, cx| choose(cx))
-            } else {
-                d.opacity(0.5)
-            }
-        });
+        .when(v.choose, |d| d.on_click(|_, _, cx| choose(cx)));
     let step_button = |id: &'static str, icon: &'static str, f: fn(&mut App)| {
         icon_button_state(&t, id, icon, false, false).on_click(move |_, _, cx| f(cx))
     };

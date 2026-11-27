@@ -4344,6 +4344,7 @@ dependencies = [
 name = "marka-quickmenu"
 version = "0.1.0"
 dependencies = [
+ "ashpd",
  "gpui",
  "log",
  "marka-bluetooth",
@@ -4355,6 +4356,7 @@ dependencies = [
  "marka-ui",
  "marka-volume",
  "smol",
+ "url",
 ]
 
 [[package]]

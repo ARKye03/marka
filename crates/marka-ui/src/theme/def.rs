@@ -13,7 +13,10 @@ pub struct Palette {
     pub primary_foreground: Hsla,
     pub border: Hsla,
     pub destructive: Hsla,
+    /// Workspace with windows: dimmer than `primary`, brighter than `vacant`.
     pub occupied: Hsla,
+    /// Empty workspace: foreground faded to a low, but visible, contrast.
+    pub vacant: Hsla,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -38,6 +41,8 @@ pub struct ThemeDef {
     pub shape: Shape,
     pub light: Palette,
     pub dark: Palette,
+    /// Set when the theme defines only this mode.
+    pub only: Option<Mode>,
 }
 
 impl ThemeDef {
@@ -47,6 +52,64 @@ impl ThemeDef {
             Mode::Dark => self.dark,
         }
     }
+}
+
+/// Contrast tiers for workspace icons against the background.
+const VACANT_CONTRAST: f32 = 1.7;
+const MIN_OCCUPIED_CONTRAST: f32 = 2.;
+
+fn rgb(c: Hsla) -> [f32; 3] {
+    let c = Rgba::from(c);
+    [c.r, c.g, c.b]
+}
+
+fn luminance(c: Hsla) -> f32 {
+    let lin = |v: f32| {
+        if v <= 0.03928 {
+            v / 12.92
+        } else {
+            ((v + 0.055) / 1.055).powf(2.4)
+        }
+    };
+    let [r, g, b] = rgb(c).map(lin);
+    0.2126 * r + 0.7152 * g + 0.0722 * b
+}
+
+/// WCAG contrast ratio of two opaque colors.
+pub fn contrast(a: Hsla, b: Hsla) -> f32 {
+    let (la, lb) = (luminance(a), luminance(b));
+    (la.max(lb) + 0.05) / (la.min(lb) + 0.05)
+}
+
+/// `c` at `alpha` composited onto `bg`, as an opaque color.
+fn over(c: Hsla, bg: Hsla, alpha: f32) -> Hsla {
+    let a = c.a * alpha;
+    let (c, bg) = (rgb(c), rgb(bg));
+    let mix = |i: usize| c[i] * a + bg[i] * (1. - a);
+    Rgba {
+        r: mix(0),
+        g: mix(1),
+        b: mix(2),
+        a: 1.,
+    }
+    .into()
+}
+
+/// The faintest `c` over `bg` that still reaches `target` contrast.
+fn fade_to(c: Hsla, bg: Hsla, target: f32) -> Hsla {
+    (1..=20)
+        .map(|i| over(c, bg, i as f32 / 20.))
+        .find(|m| contrast(*m, bg) >= target)
+        .unwrap_or_else(|| over(c, bg, 1.))
+}
+
+/// Halfway (geometrically) between vacant and the accent, so the three
+/// workspace states always read in order.
+fn occupied_from(primary: Hsla, bg: Hsla) -> Hsla {
+    let target = (VACANT_CONTRAST * contrast(over(primary, bg, 1.), bg))
+        .sqrt()
+        .max(MIN_OCCUPIED_CONTRAST);
+    fade_to(primary, bg, target)
 }
 
 #[derive(Default, Deserialize)]
@@ -167,6 +230,11 @@ fn resolve(id: &str, file: ThemeFile, base: Option<&ThemeDef>) -> ThemeDef {
         .dark
         .as_ref()
         .map(|f| palette(id, "dark", f, base.map(|b| &b.dark)));
+    let only = match (&light, &dark) {
+        (Some(_), None) => Some(Mode::Light),
+        (None, Some(_)) => Some(Mode::Dark),
+        _ => None,
+    };
     let (light, dark) = match (light, dark) {
         (Some(l), Some(d)) => (l, d),
         (Some(l), None) => (l, l),
@@ -189,6 +257,7 @@ fn resolve(id: &str, file: ThemeFile, base: Option<&ThemeDef>) -> ThemeDef {
         shape: shape(file.shape.unwrap_or_default(), base.map(|b| b.shape)),
         light,
         dark,
+        only,
     }
 }
 
@@ -221,19 +290,21 @@ fn palette(id: &str, mode: &str, f: &PaletteFile, base: Option<&Palette>) -> Pal
     };
 
     let primary = tok("primary", &f.primary, base.map(|b| b.primary));
+    let background = tok("background", &f.background, base.map(|b| b.background));
+    let foreground = tok("foreground", &f.foreground, base.map(|b| b.foreground));
     let occupied = match f.occupied.as_deref().map(Rgba::try_from) {
         Some(Ok(c)) => c.into(),
         Some(Err(_)) => {
             log::warn!("theme {id}: invalid color for {mode}.occupied");
-            primary.opacity(0.5)
+            occupied_from(primary, background)
         }
-        None => primary.opacity(0.5),
+        None => occupied_from(primary, background),
     };
 
     Palette {
-        background: tok("background", &f.background, base.map(|b| b.background)),
+        background,
         surface: tok("surface", &f.surface, base.map(|b| b.surface)),
-        foreground: tok("foreground", &f.foreground, base.map(|b| b.foreground)),
+        foreground,
         muted_foreground: tok(
             "muted-foreground",
             &f.muted_foreground,
@@ -248,6 +319,7 @@ fn palette(id: &str, mode: &str, f: &PaletteFile, base: Option<&Palette>) -> Pal
         border: tok("border", &f.border, base.map(|b| b.border)),
         destructive: tok("destructive", &f.destructive, base.map(|b| b.destructive)),
         occupied,
+        vacant: fade_to(foreground, background, VACANT_CONTRAST),
     }
 }
 
@@ -343,7 +415,10 @@ mod tests {
         );
         assert_eq!(t.dark.background, hsla(0x2d2521));
         assert_eq!(t.light.surface, hsla(0xebd6cb));
-        assert_eq!(t.dark.occupied, t.dark.primary.opacity(0.5));
+        assert_eq!(
+            t.dark.occupied,
+            occupied_from(t.dark.primary, t.dark.background)
+        );
         assert_eq!(t.palette(Mode::Light), t.light);
         assert_eq!(t.palette(Mode::Dark), t.dark);
     }
@@ -362,8 +437,10 @@ mod tests {
     #[test]
     fn single_mode_used_for_both() {
         let t = parse("x", "[dark]\nprimary = \"#ff0000\"").unwrap();
+        assert_eq!(t.only, Some(Mode::Dark));
         assert_eq!(t.light, t.dark);
         let t = parse("x", "[light]\nprimary = \"#ff0000\"").unwrap();
+        assert_eq!(t.only, Some(Mode::Light));
         assert_eq!(t.light, t.dark);
         assert_eq!(t.light.primary, red());
     }
@@ -374,6 +451,37 @@ mod tests {
         assert_eq!(t.light, builtin().light);
         assert_eq!(t.dark, builtin().dark);
         assert_eq!(t.shape, builtin().shape);
+        assert_eq!(t.only, None);
+    }
+
+    /// Accessibility floor every built-in palette must meet.
+    #[test]
+    fn builtins_are_legible() {
+        for t in builtins() {
+            assert_eq!(t.only, None, "{}", t.id);
+            for (mode, p) in [("light", t.light), ("dark", t.dark)] {
+                let at = format!("{}/{mode}", t.id);
+                let (bg, sf) = (p.background, p.surface);
+                assert!(contrast(sf, bg) < 1.7, "{at}: surface far from background");
+                for (name, c) in [("foreground", p.foreground), ("muted", p.muted_foreground)] {
+                    assert!(contrast(c, bg) >= 4.5, "{at}: {name} on background");
+                    assert!(contrast(c, sf) >= 4.5, "{at}: {name} on surface");
+                }
+                assert!(contrast(p.primary, bg) >= 3., "{at}: primary on background");
+                assert!(
+                    contrast(p.primary_foreground, p.primary) >= 3.,
+                    "{at}: primary-foreground on primary"
+                );
+                let (pri, occ, vac) = (
+                    contrast(p.primary, bg),
+                    contrast(p.occupied, bg),
+                    contrast(p.vacant, bg),
+                );
+                assert!(vac >= 1.5, "{at}: vacant invisible");
+                assert!(occ >= vac * 1.15, "{at}: occupied not above vacant");
+                assert!(pri >= occ, "{at}: occupied above primary");
+            }
+        }
     }
 
     #[test]
@@ -396,7 +504,7 @@ mod tests {
             Hsla::from(Rgba::try_from("#00ff00").unwrap())
         );
         let t = parse("x", "[dark]\nprimary = \"#ff0000\"").unwrap();
-        assert_eq!(t.dark.occupied, red().opacity(0.5));
+        assert_eq!(t.dark.occupied, occupied_from(red(), t.dark.background));
     }
 
     #[test]
@@ -451,7 +559,7 @@ mod tests {
     #[test]
     fn invalid_occupied_derives_from_primary() {
         let t = parse("x", "[dark]\nprimary = \"#ff0000\"\noccupied = \"nope\"").unwrap();
-        assert_eq!(t.dark.occupied, red().opacity(0.5));
+        assert_eq!(t.dark.occupied, occupied_from(red(), t.dark.background));
     }
 
     #[test]

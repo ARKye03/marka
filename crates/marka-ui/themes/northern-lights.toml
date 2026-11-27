@@ -8,10 +8,10 @@ border-width = 1
 
 [light]
 background = "#f9f9fa"
-surface = "#6495ed"
+surface = "#ededee"
 foreground = "#333333"
-muted-foreground = "#6e6e6e"
-primary = "#34a85a"
+muted-foreground = "#696969"
+primary = "#32a056"
 primary-foreground = "#ffffff"
 border = "#d4d4d4"
 destructive = "#ef4444"

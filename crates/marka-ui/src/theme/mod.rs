@@ -32,6 +32,8 @@ pub struct Theme {
     pub palette: Palette,
     pub shape: Shape,
     pub font: Option<SharedString>,
+    /// Set when the theme defines only this mode; the other can't be picked.
+    pub only: Option<Mode>,
     light: Palette,
     dark: Palette,
 }
@@ -40,18 +42,21 @@ impl Global for Theme {}
 
 impl Theme {
     pub fn new(def: &ThemeDef, mode: Mode) -> Self {
+        let mode = def.only.unwrap_or(mode);
         Self {
             id: def.id.clone(),
             mode,
             palette: def.palette(mode),
             shape: def.shape,
             font: def.font.clone(),
+            only: def.only,
             light: def.light,
             dark: def.dark,
         }
     }
 
     pub fn with_mode(&self, mode: Mode) -> Self {
+        let mode = self.only.unwrap_or(mode);
         Self {
             mode,
             palette: match mode {
@@ -106,5 +111,13 @@ mod tests {
         assert_eq!(t.id, "mocha");
         assert_eq!(t.shape, def.shape);
         assert_eq!(t.with_mode(Mode::Light), Theme::new(def, Mode::Light));
+    }
+
+    #[test]
+    fn single_mode_theme_ignores_other_mode() {
+        let def = parse("x", "[light]\nprimary = \"#ff0000\"").unwrap();
+        let t = Theme::new(&def, Mode::Dark);
+        assert_eq!(t.mode, Mode::Light);
+        assert_eq!(t.with_mode(Mode::Dark).mode, Mode::Light);
     }
 }

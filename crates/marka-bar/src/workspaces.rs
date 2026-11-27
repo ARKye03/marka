@@ -108,7 +108,7 @@ impl Render for Workspaces {
             } else if occupied[i] {
                 palette.occupied
             } else {
-                palette.muted_foreground
+                palette.vacant
             };
             let (left, middle, right) =
                 (self.store.clone(), self.store.clone(), self.store.clone());

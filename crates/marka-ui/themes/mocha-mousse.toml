@@ -8,9 +8,9 @@ border-width = 1
 
 [light]
 background = "#f1f0e5"
-surface = "#baab92"
+surface = "#e8e6db"
 foreground = "#56453f"
-muted-foreground = "#8a655a"
+muted-foreground = "#815e54"
 primary = "#a37764"
 primary-foreground = "#ffffff"
 border = "#baab92"

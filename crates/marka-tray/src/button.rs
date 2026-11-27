@@ -31,7 +31,7 @@ impl Render for TrayButton {
         let anchor = canvas(
             |bounds, window, cx| {
                 cx.global_mut::<Services>().anchor = Anchor {
-                    button_right: f32::from(bounds.right()),
+                    button_center: f32::from(bounds.center().x),
                     viewport_w: f32::from(window.viewport_size().width),
                 };
             },

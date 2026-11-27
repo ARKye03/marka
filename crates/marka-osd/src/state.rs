@@ -52,8 +52,8 @@ impl OsdState {
             Osd::Volume { muted: true, .. } => None,
             // Unmuting is a toggle, not a level change: stay silent.
             Osd::Volume { muted: false, .. } if self.volume_muted == Some(true) => None,
-            Osd::Volume { .. } => named("audio-volume-change"),
-            Osd::Brightness(_) => named("bell"),
+            // One level-change sound for both, distinct from the notification chime.
+            Osd::Volume { .. } | Osd::Brightness(_) => named("audio-volume-change"),
             Osd::Battery { event, .. } => match event {
                 BatteryEvent::Plugged => named("power-plug"),
                 BatteryEvent::Unplugged => named("power-unplug"),
@@ -190,7 +190,7 @@ mod tests {
                 },
                 None,
             ),
-            (Osd::Brightness(0.5), named("bell")),
+            (Osd::Brightness(0.5), named("audio-volume-change")),
             (battery(BatteryEvent::Plugged), named("power-plug")),
             (battery(BatteryEvent::Unplugged), named("power-unplug")),
             (battery(BatteryEvent::Low), named("dialog-warning")),
