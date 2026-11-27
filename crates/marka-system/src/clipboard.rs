@@ -389,6 +389,7 @@ mod tests {
 
     type Put = Option<(String, Vec<u8>)>;
     type Row = (i64, i64, bool, String, String, u64);
+    type Items = Arc<Mutex<HashMap<i64, Vec<(String, Vec<u8>)>>>>;
 
     #[derive(Clone)]
     struct Fake {
@@ -396,7 +397,7 @@ mod tests {
         available: Arc<AtomicBool>,
         put: Arc<Mutex<Put>>,
         entries: Arc<Mutex<Vec<Row>>>,
-        items: Arc<Mutex<HashMap<i64, Vec<(String, Vec<u8>)>>>>,
+        items: Items,
         calls: Arc<Mutex<Vec<String>>>,
     }
 
