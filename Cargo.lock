@@ -4320,7 +4320,6 @@ dependencies = [
  "log",
  "marka-audio",
  "marka-hyprland",
- "marka-ipc",
  "marka-notifd",
  "marka-settings",
  "marka-sound",
@@ -4461,11 +4460,9 @@ name = "marka-volume"
 version = "0.1.0"
 dependencies = [
  "gpui",
- "log",
  "marka-apps",
  "marka-audio",
  "marka-ipc",
- "marka-settings",
  "marka-system",
  "marka-ui",
  "smol",

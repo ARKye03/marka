@@ -6,10 +6,8 @@ edition.workspace = true
 [dependencies]
 gpui.workspace = true
 smol.workspace = true
-log.workspace = true
 marka-audio = { path = "../marka-audio" }
 marka-ui = { path = "../marka-ui" }
-marka-settings = { path = "../marka-settings" }
 marka-system = { path = "../marka-system" }
 marka-ipc = { path = "../marka-ipc" }
 marka-apps = { path = "../marka-apps" }
