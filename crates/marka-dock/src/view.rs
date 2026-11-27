@@ -91,6 +91,7 @@ impl Dock {
             cx.observe_global_in::<SettingsStore>(window, |this, window, cx| {
                 let dock = &settings_store::settings(cx).dock;
                 if needs_reopen((this.position, this.visibility, this.animate), dock) {
+                    this.close_menu(window, cx);
                     window.remove_window();
                     cx.defer(open);
                 }
