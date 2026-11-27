@@ -354,7 +354,7 @@ impl Client {
 
         let added = match (&net.saved, &psk) {
             (Some(saved), psk) => {
-                if let Some(psk) = psk {
+                if let (true, Some(psk)) = (secured, psk) {
                     self.rekey(saved, psk, net.security).await?;
                 }
                 call(nm.activate_connection(&object_path(saved)?, &dev, &ap)).await?;
@@ -646,6 +646,25 @@ mod tests {
             assert!(!updated[0].contains_key("ipv4.addresses"));
             assert!(!updated[0].contains_key("ipv4.routes"));
             assert!(fake::state(&nm).await.added.is_empty());
+        }));
+    }
+
+    #[test]
+    fn saved_open_network_ignores_password() {
+        let Some(bus) = TestBus::start() else {
+            return;
+        };
+        smol::block_on(within(async {
+            let mut state = FakeState::with_wifi(30);
+            state.aps = vec![ap(1, "Cafe", 60)];
+            state.saved = vec![saved(1, "Cafe")];
+            let nm = fake::serve(&bus, state).await;
+            let client = client(&bus).await;
+            assert_eq!(
+                client.connect(b"Cafe", Some(secret("hunter22"))).await,
+                Ok(())
+            );
+            assert!(fake::state(&nm).await.updated.is_empty());
         }));
     }
 
