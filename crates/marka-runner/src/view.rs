@@ -28,7 +28,10 @@ use smol::stream::StreamExt;
 
 use crate::clip::mode::{ClipOrigin, EscAction, on_escape, strip_prefix};
 use crate::clip::model::{CLIP_WIDTH, Filter, clip_height};
-use crate::clip::page::{BUS_TIMEOUT, ClipPage, PageState, start_and_wait};
+use crate::clip::page::{
+    BUS_TIMEOUT, ClipPage, PANE_W, PageState, Source, fetch, pane_height, start_and_wait,
+};
+use crate::clip::preview::{self, Body};
 use crate::clip::view as clip_view;
 use crate::model::{ENTRY_H, HEADER_H, LIST_PAD, MAX_FILES, ROW_H, Row, RunnerModel, Section};
 use crate::services::{AppIndex, ClipClient, Services, launch_app};
@@ -76,7 +79,7 @@ pub(crate) enum Start {
 
 enum Mode {
     Search,
-    Clipboard(ClipPage),
+    Clipboard(Box<ClipPage>),
 }
 
 fn clip_dims(cx: &App) -> (f32, f32) {
@@ -238,11 +241,12 @@ impl Runner {
             .update(cx, |input, cx| input.set_placeholder(CLIP_PLACEHOLDER, cx));
         let mut page = ClipPage::new(origin);
         page.changes = Some(self.watch_clip(window, cx));
-        self.mode = Mode::Clipboard(page);
+        self.mode = Mode::Clipboard(Box::new(page));
         self.after_change(window, cx);
     }
 
     fn leave_clipboard(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.release_clip(window);
         self.mode = Mode::Search;
         self.input
             .update(cx, |input, cx| input.set_placeholder(PLACEHOLDER, cx));
@@ -310,6 +314,87 @@ impl Runner {
                 Err(e) => log::warn!("clipboard: watch changes: {e}"),
             }
         })
+    }
+
+    fn release_clip(&mut self, window: &mut Window) {
+        let Some(page) = self.clip_mut() else { return };
+        let mut bodies = page.cache.drain();
+        if let Some((_, shown)) = page.preview.take()
+            && !bodies.iter().any(|b| same_image(b, &shown))
+        {
+            bodies.push(shown);
+        }
+        page.preview_task = None;
+        for body in bodies {
+            drop_body(window, body);
+        }
+    }
+
+    fn close_runner(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.release_clip(window);
+        close_window(window, cx);
+    }
+
+    fn preview_source(&self, cx: &App) -> Option<Source> {
+        #[cfg(test)]
+        if let Some(fake) = self.clip().and_then(|p| p.fake.clone()) {
+            return Some(Source::Fake(fake));
+        }
+        Self::client(cx).map(Source::Bus)
+    }
+
+    fn load_preview(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let source = self.preview_source(cx);
+        let scale = window.scale_factor();
+        let Some(page) = self.clip_mut() else { return };
+        let Some(entry) = page.model.selected().cloned() else {
+            page.preview = None;
+            page.preview_task = None;
+            return;
+        };
+        if page.preview.as_ref().is_some_and(|(id, _)| *id == entry.id) {
+            page.preview_task = None;
+            return;
+        }
+        if let Some(body) = page.cache.get(entry.id) {
+            page.preview = Some((entry.id, body));
+            page.preview_task = None;
+            cx.notify();
+            return;
+        }
+        let Some(source) = source else { return };
+        let (max_w, max_h) = ((PANE_W * scale) as u32, (pane_height() * scale) as u32);
+        let (id, kind) = (entry.id, entry.kind);
+        page.preview_task = Some(cx.spawn_in(window, async move |this, cx| {
+            cx.background_executor().timer(preview::DEBOUNCE).await;
+            let (body, cacheable) = cx
+                .background_executor()
+                .spawn(fetch(source, id, kind, max_w, max_h))
+                .await;
+            let _ = this.update_in(cx, |this, window, cx| {
+                this.set_preview(id, body, cacheable, window, cx)
+            });
+        }));
+    }
+
+    fn set_preview(
+        &mut self,
+        id: i64,
+        body: Body,
+        cacheable: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(page) = self.clip_mut() else { return };
+        if page.model.selected().map(|e| e.id) != Some(id) {
+            drop_body(window, body);
+            return;
+        }
+        if cacheable && let Some(evicted) = page.cache.insert(id, body.clone()) {
+            drop_body(window, evicted);
+        }
+        page.preview = Some((id, body));
+        cx.notify();
     }
 
     fn set_clip_state(&mut self, state: PageState, window: &mut Window, cx: &mut Context<Self>) {
@@ -421,7 +506,7 @@ impl Runner {
             return;
         };
         let Some(clip) = Self::client(cx) else { return };
-        close_window(window, cx);
+        self.close_runner(window, cx);
         cx.background_spawn(async move {
             if let Err(e) = bounded(BUS_TIMEOUT, clip.copy(id)).await {
                 log::warn!("clipboard: copy {id}: {e}");
@@ -496,6 +581,7 @@ impl Runner {
     }
 
     pub(crate) fn close_from_toggle(&mut self, window: &mut Window, _: &mut Context<Self>) {
+        self.release_clip(window);
         window.remove_window();
     }
 
@@ -573,6 +659,7 @@ impl Runner {
             self.dims = dims;
             window.resize(size(px(dims.0), px(dims.1)));
         }
+        self.load_preview(window, cx);
         self.scroll_to_selected();
         cx.notify();
     }
@@ -592,20 +679,22 @@ impl Runner {
         }
     }
 
-    fn select_prev(&mut self, _: &SelectPrev, _: &mut Window, cx: &mut Context<Self>) {
+    fn select_prev(&mut self, _: &SelectPrev, window: &mut Window, cx: &mut Context<Self>) {
         match self.clip_mut() {
             Some(page) => page.model.select_prev(),
             None => self.model.select_prev(),
         }
+        self.load_preview(window, cx);
         self.scroll_to_selected();
         cx.notify();
     }
 
-    fn select_next(&mut self, _: &SelectNext, _: &mut Window, cx: &mut Context<Self>) {
+    fn select_next(&mut self, _: &SelectNext, window: &mut Window, cx: &mut Context<Self>) {
         match self.clip_mut() {
             Some(page) => page.model.select_next(),
             None => self.model.select_next(),
         }
+        self.load_preview(window, cx);
         self.scroll_to_selected();
         cx.notify();
     }
@@ -625,7 +714,7 @@ impl Runner {
     fn close(&mut self, _: &Close, window: &mut Window, cx: &mut Context<Self>) {
         match self.clip().map(|p| on_escape(p.origin)) {
             Some(EscAction::BackToSearch) => self.leave_clipboard(window, cx),
-            _ => close_window(window, cx),
+            _ => self.close_runner(window, cx),
         }
     }
 
@@ -659,7 +748,7 @@ impl Runner {
             }
             Row::Math { value } => cx.write_to_clipboard(ClipboardItem::new_string(value)),
         }
-        close_window(window, cx);
+        self.close_runner(window, cx);
     }
 
     fn render_row(
@@ -878,6 +967,23 @@ fn row_icon(icon: RowIcon, fallback: &'static str, color: Hsla) -> AnyElement {
     }
 }
 
+fn same_image(a: &Body, b: &Body) -> bool {
+    matches!((a, b), (Body::Image(a), Body::Image(b)) if Arc::ptr_eq(a, b))
+}
+
+#[cfg(test)]
+thread_local! {
+    static DROPPED_IMAGES: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
+fn drop_body(window: &mut Window, body: Body) {
+    if let Body::Image(image) = body {
+        let _ = window.drop_image(image);
+        #[cfg(test)]
+        DROPPED_IMAGES.with(|n| n.set(n.get() + 1));
+    }
+}
+
 fn close_window(window: &mut Window, cx: &mut App) {
     window.remove_window();
     cx.global_mut::<Services>().window = None;
@@ -1043,5 +1149,122 @@ mod tests {
         assert_eq!(child_index(&sections, 4), 7);
         assert_eq!(child_index(&sections, 5), 8);
         assert_eq!(child_index(&[(Section::Apps, 0..2)], 1), 2);
+    }
+
+    use marka_system::clipboard::EntryKind;
+    use std::sync::atomic::{AtomicUsize, Ordering};
+
+    fn entry(id: i64, kind: EntryKind) -> Entry {
+        Entry {
+            id,
+            created_at_ms: 0,
+            pinned: false,
+            kind,
+            preview: format!("e{id}"),
+            size: 3,
+        }
+    }
+
+    fn png() -> Vec<u8> {
+        let mut out = std::io::Cursor::new(Vec::new());
+        RgbaImage::from_pixel(4, 4, image::Rgba([1, 2, 3, 255]))
+            .write_to(&mut out, image::ImageFormat::Png)
+            .unwrap();
+        out.into_inner()
+    }
+
+    fn preview_runner<'a>(
+        cx: &'a mut TestAppContext,
+        kind: EntryKind,
+        ids: &[i64],
+    ) -> (Entity<Runner>, &'a mut VisualTestContext, Arc<AtomicUsize>) {
+        let (runner, cx) = runner(cx, Start::Clipboard);
+        let calls = Arc::new(AtomicUsize::new(0));
+        let counter = calls.clone();
+        let image = kind == EntryKind::Image;
+        let bytes = png();
+        let ids: Vec<i64> = ids.to_vec();
+        runner.update_in(cx, |r, window, cx| {
+            let page = r.clip_mut().unwrap();
+            page.fake = Some(Arc::new(move |id| {
+                counter.fetch_add(1, Ordering::SeqCst);
+                if image {
+                    (vec!["image/png".into()], bytes.clone())
+                } else {
+                    let word = ["zero", "one", "two", "three"][id as usize];
+                    (vec!["text/plain".into()], word.as_bytes().to_vec())
+                }
+            }));
+            let generation = page.model.begin();
+            let entries = ids.iter().map(|id| entry(*id, kind)).collect();
+            r.apply_clip(
+                generation,
+                Ok(ClipState::Recording),
+                Ok(entries),
+                window,
+                cx,
+            );
+        });
+        (runner, cx, calls)
+    }
+
+    fn settle(cx: &mut VisualTestContext) {
+        cx.executor().advance_clock(preview::DEBOUNCE);
+        cx.run_until_parked();
+    }
+
+    fn shown(runner: &Entity<Runner>, cx: &mut VisualTestContext) -> Option<(i64, String)> {
+        runner.read_with(cx, |r, _| {
+            r.clip().and_then(|p| match &p.preview {
+                Some((id, Body::Text(t))) => Some((*id, t.to_string())),
+                Some((id, _)) => Some((*id, String::new())),
+                None => None,
+            })
+        })
+    }
+
+    #[gpui::test]
+    fn preview_follows_selection_after_debounce(cx: &mut TestAppContext) {
+        let (runner, cx, _) = preview_runner(cx, EntryKind::Text, &[1, 2]);
+        cx.run_until_parked();
+        assert_eq!(shown(&runner, cx), None);
+        settle(cx);
+        assert_eq!(shown(&runner, cx), Some((1, "one".into())));
+    }
+
+    #[gpui::test]
+    fn stale_preview_dropped(cx: &mut TestAppContext) {
+        let (runner, cx, calls) = preview_runner(cx, EntryKind::Text, &[1, 2]);
+        cx.dispatch_action(SelectNext);
+        settle(cx);
+        assert_eq!(shown(&runner, cx), Some((2, "two".into())));
+        assert_eq!(calls.load(Ordering::SeqCst), 1);
+    }
+
+    #[gpui::test]
+    fn cached_preview_skips_fetch(cx: &mut TestAppContext) {
+        let (runner, cx, calls) = preview_runner(cx, EntryKind::Text, &[1, 2]);
+        settle(cx);
+        cx.dispatch_action(SelectNext);
+        settle(cx);
+        cx.dispatch_action(SelectPrev);
+        assert_eq!(shown(&runner, cx), Some((1, "one".into())));
+        settle(cx);
+        assert_eq!(calls.load(Ordering::SeqCst), 2);
+    }
+
+    #[gpui::test]
+    fn leaving_releases_images(cx: &mut TestAppContext) {
+        let (runner, cx, _) = preview_runner(cx, EntryKind::Image, &[1, 2, 3]);
+        for _ in 0..2 {
+            settle(cx);
+            cx.dispatch_action(SelectNext);
+        }
+        settle(cx);
+        assert_eq!(shown(&runner, cx).map(|s| s.0), Some(3));
+        let before = DROPPED_IMAGES.with(|n| n.get());
+        runner.update_in(cx, |r, window, cx| r.leave_clipboard(window, cx));
+        assert_eq!(DROPPED_IMAGES.with(|n| n.get()) - before, 3);
+        assert_eq!(origin(&runner, cx), None);
     }
 }

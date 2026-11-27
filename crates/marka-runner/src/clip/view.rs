@@ -1,7 +1,7 @@
 use std::ops::Range;
 use std::time::{SystemTime, UNIX_EPOCH};
 
-use gpui::{AnyElement, Context, ScrollHandle, SharedString, div, prelude::*, px};
+use gpui::{AnyElement, Context, ObjectFit, ScrollHandle, SharedString, div, img, prelude::*, px};
 use marka_system::clipboard::{ClipState, Entry, EntryKind};
 use marka_ui::{
     segmented::segmented,
@@ -9,8 +9,9 @@ use marka_ui::{
     widgets::{icon, pill},
 };
 
-use super::model::{FILTER_H, Filter, Group, LIST_W, age};
-use super::page::{ClipPage, PageState};
+use super::model::{FILTER_H, Filter, Group, LIST_W, age, footer};
+use super::page::{ClipPage, FOOTER_H, PageState};
+use super::preview::Body;
 use crate::model::{HEADER_H, LIST_PAD, ROW_H};
 use crate::view::Runner;
 
@@ -259,7 +260,7 @@ pub(crate) fn render(
                             .children(list),
                     ),
             )
-            .child(preview_column(&t))
+            .child(preview_column(page, now, &t))
             .into_any_element()
     };
     div()
@@ -272,12 +273,62 @@ pub(crate) fn render(
         .into_any_element()
 }
 
-fn preview_column(t: &Theme) -> AnyElement {
+fn preview_column(page: &ClipPage, now: i64, t: &Theme) -> AnyElement {
+    let p = t.palette;
+    let footer = page.preview.as_ref().and_then(|(id, _)| {
+        page.model
+            .rows()
+            .iter()
+            .find(|e| e.id == *id)
+            .map(|e| footer(e, now))
+    });
+    let content = match page.preview.as_ref().map(|(_, body)| body) {
+        None => div().into_any_element(),
+        Some(Body::Text(text)) => div()
+            .id("clip-preview")
+            .size_full()
+            .overflow_y_scroll()
+            .p(px(t.shape.gap))
+            .text_sm()
+            .child(text.clone())
+            .into_any_element(),
+        Some(Body::Image(image)) => div()
+            .size_full()
+            .p(px(t.shape.gap))
+            .child(
+                img(image.clone())
+                    .size_full()
+                    .object_fit(ObjectFit::Contain),
+            )
+            .into_any_element(),
+        Some(Body::Message(text)) => div()
+            .size_full()
+            .flex()
+            .items_center()
+            .justify_center()
+            .text_color(p.muted_foreground)
+            .child(*text)
+            .into_any_element(),
+    };
     div()
         .flex_1()
         .min_w_0()
         .h_full()
+        .flex()
+        .flex_col()
         .border_l(px(t.shape.border_width))
-        .border_color(t.palette.border)
+        .border_color(p.border)
+        .child(div().flex_1().min_h_0().child(content))
+        .child(
+            div()
+                .h(px(FOOTER_H))
+                .flex_none()
+                .flex()
+                .items_center()
+                .px(px(t.shape.gap))
+                .text_xs()
+                .text_color(p.muted_foreground)
+                .children(footer),
+        )
         .into_any_element()
 }
