@@ -91,6 +91,11 @@ impl Service {
             .ok_or_else(|| fdo::Error::InvalidArgs("no such entry or MIME type".into()))
     }
 
+    /// Empty when the id is unknown.
+    async fn mimes(&self, id: i64) -> fdo::Result<Vec<String>> {
+        self.ask(|reply| Request::Mimes(id, reply)).await
+    }
+
     /// `InvalidArgs` when the entry does not exist.
     async fn copy(&self, id: i64) -> fdo::Result<()> {
         match self.ask(|r| Request::Copy(id, r)).await? {
@@ -155,6 +160,7 @@ impl Service {
 pub trait Clipboard {
     fn list(&self, query: &str, kind: &str, limit: u32) -> zbus::Result<Vec<Entry>>;
     fn data(&self, id: i64, mime: &str) -> zbus::Result<Vec<u8>>;
+    fn mimes(&self, id: i64) -> zbus::Result<Vec<String>>;
     fn copy(&self, id: i64) -> zbus::Result<()>;
     fn put(&self, mime: &str, data: &[u8]) -> zbus::Result<i64>;
     fn pin(&self, id: i64, pinned: bool) -> zbus::Result<bool>;
@@ -269,6 +275,9 @@ mod tests {
             assert_eq!(p.data(id, "text/plain").await.unwrap(), b"alpha");
             let err = p.data(id, "image/png").await.unwrap_err();
             assert_eq!(error_name(&err), "org.freedesktop.DBus.Error.InvalidArgs");
+
+            assert_eq!(p.mimes(id).await.unwrap(), ["text/plain"]);
+            assert!(p.mimes(9999).await.unwrap().is_empty());
 
             assert!(p.pin(id, true).await.unwrap());
             assert!(!p.pin(9999, true).await.unwrap());

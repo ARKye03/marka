@@ -38,6 +38,8 @@ pub trait Store {
     fn list(&self, q: &Query) -> impl Future<Output = Result<Vec<Summary>>> + Send;
     fn snapshot(&self, id: i64) -> impl Future<Output = Result<Option<Snapshot>>> + Send;
     fn data(&self, id: i64, mime: &str) -> impl Future<Output = Result<Option<Vec<u8>>>> + Send;
+    /// Empty when the id is unknown.
+    fn mimes(&self, id: i64) -> impl Future<Output = Result<Vec<String>>> + Send;
     fn touch(&self, id: i64, now_ms: i64) -> impl Future<Output = Result<()>> + Send;
     fn set_pinned(&self, id: i64, pinned: bool) -> impl Future<Output = Result<bool>> + Send;
     fn delete(&self, id: i64) -> impl Future<Output = Result<bool>> + Send;
@@ -262,6 +264,18 @@ impl Store for TursoStore {
             )
             .await?;
         rows.first().map(|r| blob(r, 0)).transpose()
+    }
+
+    async fn mimes(&self, id: i64) -> Result<Vec<String>> {
+        self.db
+            .query(
+                "SELECT mime FROM items WHERE entry_id = ?1 ORDER BY rowid",
+                [id],
+            )
+            .await?
+            .iter()
+            .map(|r| text_col(r, 0))
+            .collect()
     }
 
     async fn touch(&self, id: i64, now_ms: i64) -> Result<()> {
@@ -757,6 +771,21 @@ mod tests {
             assert_eq!(s.data(id, "text/plain").await.unwrap().unwrap(), b"plain");
             assert!(s.data(id, "image/png").await.unwrap().is_none());
             assert!(s.data(id + 1, "text/plain").await.unwrap().is_none());
+        });
+    }
+
+    #[test]
+    fn mimes_in_stored_order() {
+        smol::block_on(async {
+            let s = store().await;
+            let snap = Snapshot::new(vec![
+                item("text/html", b"<i>rich</i>"),
+                item("text/plain", b"plain"),
+            ])
+            .unwrap();
+            let id = s.insert(&snap, 1).await.unwrap().id;
+            assert_eq!(s.mimes(id).await.unwrap(), ["text/html", "text/plain"]);
+            assert!(s.mimes(id + 1).await.unwrap().is_empty());
         });
     }
 

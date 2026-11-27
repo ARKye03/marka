@@ -32,6 +32,8 @@ pub enum Request {
         pinned: bool,
         reply: Sender<Result<bool>>,
     },
+    /// Empty when the entry is missing.
+    Mimes(i64, Sender<Result<Vec<String>>>),
     /// `false` when the entry is missing.
     Delete(i64, Sender<Result<bool>>),
     /// Replies with the number of entries removed.
@@ -211,6 +213,7 @@ where
             Request::Data { id, mime, reply } => {
                 respond(reply, "data", self.store.data(id, &mime).await)
             }
+            Request::Mimes(id, reply) => respond(reply, "mimes", self.store.mimes(id).await),
             Request::Copy(id, reply) => respond(reply, "copy", self.copy(id).await),
             Request::Pin { id, pinned, reply } => {
                 let r = self.store.set_pinned(id, pinned).await;
@@ -542,6 +545,9 @@ mod tests {
         }
         async fn data(&self, id: i64, mime: &str) -> Result<Option<Vec<u8>>> {
             self.0.data(id, mime).await
+        }
+        async fn mimes(&self, id: i64) -> Result<Vec<String>> {
+            self.0.mimes(id).await
         }
         async fn touch(&self, id: i64, now_ms: i64) -> Result<()> {
             self.0.touch(id, now_ms).await

@@ -190,14 +190,14 @@ impl Snapshot {
 }
 
 fn human_size(n: usize) -> String {
-    const KB: f64 = 1024.0;
+    const KIB: f64 = 1024.0;
     let f = n as f64;
-    if f < KB {
+    if f < KIB {
         format!("{n} B")
-    } else if f < KB * KB {
-        format!("{:.1} KB", f / KB)
+    } else if f < KIB * KIB {
+        format!("{:.1} KiB", f / KIB)
     } else {
-        format!("{:.1} MB", f / (KB * KB))
+        format!("{:.1} MiB", f / (KIB * KIB))
     }
 }
 
@@ -460,13 +460,26 @@ mod tests {
     }
 
     #[test]
+    fn human_size_iec() {
+        for (n, want) in [
+            (0, "0 B"),
+            (1023, "1023 B"),
+            (1024, "1.0 KiB"),
+            (1536, "1.5 KiB"),
+            (1_048_576, "1.0 MiB"),
+        ] {
+            assert_eq!(human_size(n), want);
+        }
+    }
+
+    #[test]
     fn preview_image_describes_type_and_size() {
         let s = snap(vec![item("image/png", &vec![0; 1_258_291])]);
-        assert_eq!(s.preview(), "Image · image/png · 1.2 MB");
+        assert_eq!(s.preview(), "Image · image/png · 1.2 MiB");
         let s = snap(vec![item("image/png", &[0; 10])]);
         assert_eq!(s.preview(), "Image · image/png · 10 B");
         let s = snap(vec![item("image/webp", &[0; 2048])]);
-        assert_eq!(s.preview(), "Image · image/webp · 2.0 KB");
+        assert_eq!(s.preview(), "Image · image/webp · 2.0 KiB");
     }
 
     #[test]
