@@ -4,10 +4,14 @@ pub(crate) enum ClipOrigin {
     Prefix,
 }
 
-pub(crate) const PREFIX: &str = ":c ";
+pub(crate) const PREFIX: &str = ":c";
 
 pub(crate) fn strip_prefix(content: &str) -> Option<&str> {
-    content.strip_prefix(PREFIX)
+    let rest = content.strip_prefix(PREFIX)?;
+    match rest.strip_prefix(' ') {
+        Some(rest) => Some(rest),
+        None => rest.is_empty().then_some(rest),
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -48,7 +52,8 @@ mod tests {
         assert_eq!(strip_prefix(":c "), Some(""));
         assert_eq!(strip_prefix(":c foo"), Some("foo"));
         assert_eq!(strip_prefix(":c  foo"), Some(" foo"));
-        for s in [":c", ":cx", " :c ", ":C "] {
+        assert_eq!(strip_prefix(":c"), Some(""));
+        for s in [":cx", " :c ", ":C "] {
             assert_eq!(strip_prefix(s), None, "{s:?}");
         }
     }

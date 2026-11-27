@@ -35,7 +35,7 @@ use crate::clip::preview::{self, Body};
 use crate::clip::view as clip_view;
 use crate::model::{ENTRY_H, HEADER_H, LIST_PAD, MAX_FILES, ROW_H, Row, RunnerModel, Section};
 use crate::services::{AppIndex, ClipClient, Services, launch_app};
-use marka_ui::input::{Backspace, Changed, Delete, TextInput};
+use marka_ui::input::{Backspace, Changed, Delete, Left, Right, TextInput};
 
 actions!(
     runner,
@@ -194,6 +194,14 @@ impl Runner {
 
     fn on_input_changed(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if self.is_clipboard() {
+            let content = self.input.read(cx).content().to_owned();
+            if let Some(rest) = content.strip_prefix(' ') {
+                self.input.update(cx, |input, cx| {
+                    input.reset(window, cx);
+                    input.replace_text_in_range(None, rest, window, cx);
+                });
+                return;
+            }
             self.refresh_clip(window, cx);
             return;
         }
@@ -725,6 +733,16 @@ impl Runner {
         }
     }
 
+    fn filter_left(&mut self, _: &Left, window: &mut Window, cx: &mut Context<Self>) {
+        self.cycle_filter(false, window, cx);
+        cx.stop_propagation();
+    }
+
+    fn filter_right(&mut self, _: &Right, window: &mut Window, cx: &mut Context<Self>) {
+        self.cycle_filter(true, window, cx);
+        cx.stop_propagation();
+    }
+
     fn clear(&mut self, _: &Clear, window: &mut Window, cx: &mut Context<Self>) {
         self.input.update(cx, |input, cx| input.reset(window, cx));
     }
@@ -884,6 +902,8 @@ impl Render for Runner {
             .when(clip, |d| {
                 d.on_action(cx.listener(Self::delete_selected))
                     .capture_action(cx.listener(Self::backspace_on_empty))
+                    .capture_action(cx.listener(Self::filter_left))
+                    .capture_action(cx.listener(Self::filter_right))
                     .on_action(cx.listener(Self::toggle_pin))
                     .on_action(cx.listener(Self::next_filter))
                     .on_action(cx.listener(Self::prev_filter))
