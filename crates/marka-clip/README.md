@@ -6,8 +6,7 @@ History lives in `~/.local/share/marka/clipboard.db` (`$XDG_DATA_HOME/marka/`).
 ## Install
 
 ```sh
-cargo install --path crates/marka-clip
-cp contrib/systemd/marka-clip.service ~/.config/systemd/user/
+just install    # from the repo root: all binaries plus units
 systemctl --user enable --now marka-clip
 ```
 

@@ -6,8 +6,7 @@ State (playlist, index, mode, per-output pins) lives in `~/.local/state/marka/wa
 ## Install
 
 ```sh
-cargo install --path crates/marka-wall
-cp contrib/systemd/marka-wall.service ~/.config/systemd/user/
+just install    # from the repo root: all binaries plus units
 systemctl --user enable --now marka-wall
 ```
 

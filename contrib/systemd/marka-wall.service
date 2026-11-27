@@ -5,7 +5,7 @@ After=graphical-session.target
 StartLimitIntervalSec=0
 
 [Service]
-ExecStart=%h/.cargo/bin/marka-wall daemon
+ExecStart=%h/.local/bin/marka-wall daemon
 Restart=on-failure
 RestartSec=2
 RestartPreventExitStatus=78

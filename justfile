@@ -3,13 +3,17 @@ set shell := ["bash", "-euo", "pipefail", "-c"]
 prefix := env("PREFIX", env("HOME") / ".local")
 bindir := prefix / "bin"
 bin := bindir / "marka"
+unitdir := env("XDG_CONFIG_HOME", env("HOME") / ".config") / "systemd/user"
+packages := "marka marka-clip marka-wall marka-net marka-bluez"
+bins := "marka marka-clip marka-wall marka-net marka-bt"
+daemons := "marka-clip marka-wall"
 
 default:
     @just --list
 
-# Release build
+# Release build of every binary
 build:
-    cargo build --release --locked -p marka
+    cargo build --release --locked {{ prepend("-p ", packages) }}
 
 # Debug run with logs
 run *args:
@@ -24,17 +28,22 @@ check:
 fmt:
     cargo fmt --all
 
-# Install to $PREFIX/bin (default ~/.local/bin)
+# Install binaries to $PREFIX/bin (default ~/.local/bin) and daemon units
 install: build
-    install -Dm755 target/release/marka {{bin}}
-    @echo "installed {{bin}}"
+    for b in {{bins}}; do install -Dm755 target/release/$b {{bindir}}/$b; done
+    for d in {{daemons}}; do sed 's|%h/.local/bin|{{bindir}}|' contrib/systemd/$d.service | install -Dm644 /dev/stdin {{unitdir}}/$d.service; done
+    systemctl --user daemon-reload
+    @echo "installed {{bins}} to {{bindir}}"
+    @echo "first time: systemctl --user enable --now {{ append(".service", daemons) }}"
     @case ":$PATH:" in *":{{bindir}}:"*) ;; *) echo "note: {{bindir}} is not in PATH" ;; esac
 
 uninstall:
-    rm -f {{bin}}
+    for b in {{bins}}; do rm -f {{bindir}}/$b; done
+    for d in {{daemons}}; do rm -f {{unitdir}}/$d.service; done
 
-# Rebuild, install, and restart the running shell
+# Rebuild, install, and restart the shell and running daemons
 reload: install
+    systemctl --user try-restart {{ append(".service", daemons) }}
     pkill -x marka && while pgrep -x marka >/dev/null; do sleep 0.1; done || true
     setsid -f {{bin}} >/dev/null 2>&1
 

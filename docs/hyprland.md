@@ -51,7 +51,8 @@ hl.bind("SUPER + CTRL + Print", hl.dsp.exec_cmd("marka capture stop"))
 
 - `volume up|down` and `brightness up|down` take an optional percent (default 5).
 - `marka capture [screen|window|region|stop] [--record] [--delay N]`; bare `capture` opens the toolbar.
-- `marka-wall`: copy `contrib/systemd/marka-wall.service` to `~/.config/systemd/user/`, then `systemctl --user enable --now marka-wall.service`. It expects `~/.cargo/bin/marka-wall`.
-- `marka-clip` (clipboard history) works the same with `contrib/systemd/marka-clip.service`.
+- `just install` puts `marka`, `marka-clip`, `marka-wall`, `marka-net` and `marka-bt` in `$PREFIX/bin` (default `~/.local/bin`) and the `marka-clip`/`marka-wall` units in `~/.config/systemd/user/`.
+- First time: `systemctl --user enable --now marka-clip.service marka-wall.service`.
+- `just reload` reinstalls, restarts running daemons and restarts the shell.
 
 Layer namespaces: `marka.osd`, `marka.capture`, `marka.capture.thumbnail`, `marka.tray`, `marka.bar`, `marka.dock`, `marka.dock.menu`, `marka.notifications`, `marka.notification-center`.
