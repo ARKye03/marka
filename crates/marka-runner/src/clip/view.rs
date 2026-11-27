@@ -218,6 +218,7 @@ pub(crate) fn render(
         let needs_start = page.needs_start();
         div()
             .flex_1()
+            .min_h_0()
             .flex()
             .flex_col()
             .items_center()
@@ -244,6 +245,7 @@ pub(crate) fn render(
         }
         div()
             .flex_1()
+            .min_h_0()
             .flex()
             .child(
                 div()
