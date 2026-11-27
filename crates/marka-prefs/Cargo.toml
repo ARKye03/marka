@@ -6,6 +6,7 @@ edition.workspace = true
 [dependencies]
 gpui.workspace = true
 log.workspace = true
+marka-quickmenu = { path = "../marka-quickmenu" }
 marka-ui = { path = "../marka-ui" }
 marka-settings = { path = "../marka-settings" }
 

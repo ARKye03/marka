@@ -1,14 +1,15 @@
 use gpui::{
-    AnyElement, App, AppContext as _, Bounds, Context, FocusHandle, IntoElement, KeyBinding,
-    Render, Subscription, Window, WindowBackgroundAppearance, WindowBounds, WindowHandle,
-    WindowKind, WindowOptions, actions, div,
+    AnyElement, App, AppContext as _, Bounds, Context, Entity, FocusHandle, IntoElement,
+    KeyBinding, Render, Subscription, Window, WindowBackgroundAppearance, WindowBounds,
+    WindowHandle, WindowKind, WindowOptions, actions, div,
     layer_shell::{Anchor, KeyboardInteractivity, Layer, LayerShellOptions},
     point,
     prelude::*,
     px, size,
 };
 use marka_ui::pointer::{OUTSIDE, clear_stale_pointer};
-use marka_ui::settings_store::SettingsStore;
+use marka_ui::settings_store::{self, SettingsStore};
+use marka_ui::slider::{Slider, SliderEvent};
 use marka_ui::theme::{ActiveTheme, Theme, ThemeDef, discover};
 use marka_ui::widgets::{icon, icon_button};
 
@@ -57,7 +58,8 @@ pub(crate) struct SettingsView {
     section: Section,
     themes: Vec<ThemeDef>,
     focus: FocusHandle,
-    _settings: Subscription,
+    night: Entity<Slider>,
+    _subscriptions: [Subscription; 2],
 }
 
 impl SettingsView {
@@ -65,11 +67,29 @@ impl SettingsView {
         let focus = cx.focus_handle();
         window.focus(&focus, cx);
         clear_stale_pointer(window, cx);
+        let frac = marka_quickmenu::night_frac(settings_store::settings(cx));
+        let night = cx.new(|cx| Slider::new(frac, cx));
+        let on_slider = cx.subscribe(&night, |_, night, e: &SliderEvent, cx| match *e {
+            SliderEvent::Changed(f) => settings_store::preview(cx, |s| {
+                marka_quickmenu::set_night_temp(s, f);
+            }),
+            SliderEvent::Released(_) => {
+                settings_store::save(cx);
+                let f = marka_quickmenu::night_frac(settings_store::settings(cx));
+                night.update(cx, |s, cx| s.set_value(f, cx));
+            }
+        });
+        let on_settings = cx.observe_global::<SettingsStore>(|this, cx| {
+            let f = marka_quickmenu::night_frac(settings_store::settings(cx));
+            this.night.update(cx, |s, cx| s.set_value(f, cx));
+            cx.notify();
+        });
         Self {
             section: Section::Appearance,
             themes: discover(),
             focus,
-            _settings: cx.observe_global::<SettingsStore>(|_, cx| cx.notify()),
+            night,
+            _subscriptions: [on_slider, on_settings],
         }
     }
 
@@ -130,7 +150,7 @@ impl SettingsView {
     }
 
     fn content(&self, t: &Theme, cx: &App) -> AnyElement {
-        pages::render(self.section, &self.themes, t, cx)
+        pages::render(self.section, &self.themes, &self.night, t, cx)
     }
 }
 

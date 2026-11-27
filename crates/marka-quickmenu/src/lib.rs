@@ -12,6 +12,9 @@ mod wall;
 use gpui::App;
 use marka_ui::{commands, panel};
 
+pub use sections::night_disabled;
+pub use services::{gamma_status, night_frac, set_night_temp};
+
 use crate::services::Services;
 use crate::view::open_menu;
 

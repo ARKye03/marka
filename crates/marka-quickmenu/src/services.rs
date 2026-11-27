@@ -10,7 +10,7 @@ use marka_system::{
     Backlight, BacklightWatch, ClipState, Clipboard, Coalescer, Logind, Origin, PowerProfiles,
     Profile, Toggle, Wallpaper, bounded, toggle_action,
 };
-use marka_ui::settings_store;
+use marka_ui::settings_store::{self, SettingsStore};
 use marka_ui::slider::snap;
 
 use crate::layout::Visible;
@@ -23,7 +23,6 @@ const START_TIMEOUT: Duration = Duration::from_secs(5);
 
 pub(crate) struct Services {
     pub window: Option<WindowHandle<QuickMenu>>,
-    pub gamma: Arc<Gamma>,
     pub clip: Option<Arc<Clipboard>>,
     pub wall: Option<Arc<Wallpaper>>,
     pub logind: Option<Arc<Logind>>,
@@ -43,6 +42,16 @@ pub(crate) fn init(cx: &mut App) {
         let _ = tx.try_send(s);
     }));
     gamma.set(settings.night_light, settings.night_temp);
+    let mut applied = (settings.night_light, settings.night_temp);
+    let observed = gamma.clone();
+    cx.observe_global::<SettingsStore>(move |cx| {
+        let s = settings_store::settings(cx);
+        if let Some((on, temp)) = gamma_target(applied, s) {
+            observed.set(on, temp);
+            applied = (on, temp);
+        }
+    })
+    .detach();
     let live = cx.new(|_| Live::new(gamma.status()));
     let backlight = Backlight::find(Path::new(SYS_ROOT));
     if backlight.is_none() {
@@ -53,7 +62,6 @@ pub(crate) fn init(cx: &mut App) {
         .and_then(|bl| live::watch_brightness(live.clone(), bl, cx));
     cx.set_global(Services {
         window: None,
-        gamma,
         clip: None,
         wall: None,
         logind: None,
@@ -83,7 +91,7 @@ pub(crate) fn visible(cx: &App) -> Visible {
     }
 }
 
-pub(crate) fn gamma_status(cx: &App) -> Status {
+pub fn gamma_status(cx: &App) -> Status {
     cx.global::<Services>().live.read(cx).gamma
 }
 
@@ -92,9 +100,13 @@ pub(crate) fn settings(cx: &App) -> Settings {
 }
 
 /// Applies `f` to the settings and writes them to disk.
-pub(crate) fn update_settings(cx: &mut App, f: impl FnOnce(&mut Settings, &Gamma)) {
-    let gamma = cx.global::<Services>().gamma.clone();
-    settings_store::update(cx, |s| f(s, &gamma));
+pub(crate) fn update_settings(cx: &mut App, f: impl FnOnce(&mut Settings)) {
+    settings_store::update(cx, f);
+}
+
+fn gamma_target(applied: (bool, u16), s: &Settings) -> Option<(bool, u16)> {
+    let target = (s.night_light, s.night_temp);
+    (target != applied).then_some(target)
 }
 
 pub(crate) fn save_settings(cx: &App) {
@@ -226,31 +238,38 @@ pub(crate) fn set_profile(p: Profile, cx: &mut App) {
 pub(crate) fn preview_night_temp(f: f32, cx: &mut App) -> bool {
     let old = settings_store::settings(cx).night_temp;
     settings_store::preview(cx, |s| set_night_temp(s, f));
-    let s = settings_store::settings(cx);
-    let changed = s.night_temp != old;
-    if changed && s.night_light {
-        cx.global::<Services>().gamma.set(true, s.night_temp);
-    }
-    changed
+    settings_store::settings(cx).night_temp != old
 }
 
 pub(crate) fn toggle_dnd(s: &mut Settings) {
     s.dnd = !s.dnd;
 }
 
-pub(crate) fn set_night_temp(s: &mut Settings, f: f32) {
+pub fn set_night_temp(s: &mut Settings, f: f32) {
     let (min, max) = (NIGHT_TEMP_MIN as f32, NIGHT_TEMP_MAX as f32);
     let snapped = snap(f, min, max, NIGHT_TEMP_STEP as f32);
     s.night_temp = (min + snapped * (max - min)).round() as u16;
 }
 
-pub(crate) fn night_frac(s: &Settings) -> f32 {
+pub fn night_frac(s: &Settings) -> f32 {
     s.night_temp.saturating_sub(NIGHT_TEMP_MIN) as f32 / (NIGHT_TEMP_MAX - NIGHT_TEMP_MIN) as f32
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn gamma_target_only_on_change() {
+        let s = Settings {
+            night_light: true,
+            night_temp: 3000,
+            ..Settings::default()
+        };
+        assert_eq!(gamma_target((false, 3000), &s), Some((true, 3000)));
+        assert_eq!(gamma_target((true, 4000), &s), Some((true, 3000)));
+        assert_eq!(gamma_target((true, 3000), &s), None);
+    }
 
     #[test]
     fn dnd_flips() {

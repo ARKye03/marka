@@ -109,7 +109,7 @@ fn tiles(cx: &mut Context<QuickMenu>) -> impl IntoElement {
         settings.dnd,
     )
     .on_toggle(cx.listener(|_, _, _, cx| {
-        services::update_settings(cx, |s, _| services::toggle_dnd(s));
+        services::update_settings(cx, services::toggle_dnd);
         cx.notify();
     }));
     let night = tile(
@@ -121,10 +121,7 @@ fn tiles(cx: &mut Context<QuickMenu>) -> impl IntoElement {
     )
     .disabled(night_disabled(settings.night_light, gamma))
     .on_toggle(cx.listener(|_, _, _, cx| {
-        services::update_settings(cx, |s, gamma| {
-            s.night_light = !s.night_light;
-            gamma.set(s.night_light, s.night_temp);
-        });
+        services::update_settings(cx, |s| s.night_light = !s.night_light);
         cx.notify();
     }))
     .on_extras(cx.listener(|this, _, _, cx| this.set_page(Page::NightLight, cx)));
@@ -183,7 +180,7 @@ fn night_active(on: bool, gamma: Status) -> bool {
 }
 
 /// Off stays reachable while unavailable; on is blocked so nothing is persisted that can't apply.
-fn night_disabled(on: bool, gamma: Status) -> bool {
+pub fn night_disabled(on: bool, gamma: Status) -> bool {
     !on && gamma == Status::Unavailable
 }
 
