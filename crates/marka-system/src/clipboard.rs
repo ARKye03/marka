@@ -5,6 +5,60 @@ pub const NAME: &str = "org.marka.Clipboard";
 pub const PATH: &str = "/org/marka/Clipboard";
 pub const UNIT: &str = "marka-clip.service";
 
+// Mirrors the daemon's MAX_LIMIT.
+pub const LIST_LIMIT: u32 = 1000;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum EntryKind {
+    Text,
+    Rich,
+    Image,
+    Files,
+    Other,
+}
+
+impl EntryKind {
+    pub fn parse(s: &str) -> EntryKind {
+        match s {
+            "text" => EntryKind::Text,
+            "rich" => EntryKind::Rich,
+            "image" => EntryKind::Image,
+            "files" => EntryKind::Files,
+            _ => EntryKind::Other,
+        }
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Entry {
+    pub id: i64,
+    pub created_at_ms: i64,
+    pub pinned: bool,
+    pub kind: EntryKind,
+    pub preview: String,
+    pub size: u64,
+}
+
+pub fn best_mime(kind: EntryKind, mimes: &[String]) -> Option<&str> {
+    const IMAGE: [&str; 4] = ["image/png", "image/jpeg", "image/webp", "image/bmp"];
+    const TEXT: [&str; 4] = [
+        "text/plain;charset=utf-8",
+        "text/plain",
+        "UTF8_STRING",
+        "text/html",
+    ];
+    const FILES: [&str; 2] = ["text/uri-list", "x-special/gnome-copied-files"];
+    let prefs: &[&str] = match kind {
+        EntryKind::Image => &IMAGE,
+        EntryKind::Files => &FILES,
+        EntryKind::Text | EntryKind::Rich | EntryKind::Other => &TEXT,
+    };
+    prefs
+        .iter()
+        .find_map(|p| mimes.iter().find(|m| m.as_str() == *p))
+        .map(String::as_str)
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ClipState {
     Recording,
@@ -45,6 +99,17 @@ pub fn is_down(e: &zbus::Error) -> bool {
 trait Daemon {
     fn set_recording(&self, on: bool) -> zbus::Result<()>;
     fn put(&self, mime: &str, data: &[u8]) -> zbus::Result<i64>;
+    fn list(
+        &self,
+        query: &str,
+        kind: &str,
+        limit: u32,
+    ) -> zbus::Result<Vec<(i64, i64, bool, String, String, u64)>>;
+    fn mimes(&self, id: i64) -> zbus::Result<Vec<String>>;
+    fn data(&self, id: i64, mime: &str) -> zbus::Result<Vec<u8>>;
+    fn copy(&self, id: i64) -> zbus::Result<()>;
+    fn pin(&self, id: i64, pinned: bool) -> zbus::Result<bool>;
+    fn delete(&self, id: i64) -> zbus::Result<bool>;
 
     #[zbus(property(emits_changed_signal = "false"))]
     fn recording(&self) -> zbus::Result<bool>;
@@ -102,6 +167,44 @@ impl Clipboard {
         self.proxy.put(mime, data).await
     }
 
+    pub async fn list(&self, query: &str, limit: u32) -> zbus::Result<Vec<Entry>> {
+        let rows = self.proxy.list(query, "", limit).await?;
+        Ok(rows
+            .into_iter()
+            .map(|(id, created_at_ms, pinned, kind, preview, size)| Entry {
+                id,
+                created_at_ms,
+                pinned,
+                kind: EntryKind::parse(&kind),
+                preview,
+                size,
+            })
+            .collect())
+    }
+
+    pub async fn mimes(&self, id: i64) -> zbus::Result<Vec<String>> {
+        self.proxy.mimes(id).await
+    }
+
+    pub async fn data(&self, id: i64, mime: &str) -> zbus::Result<Vec<u8>> {
+        self.proxy.data(id, mime).await
+    }
+
+    pub async fn copy(&self, id: i64) -> zbus::Result<()> {
+        log::info!("clipboard: copy {id}");
+        self.proxy.copy(id).await
+    }
+
+    pub async fn pin(&self, id: i64, pinned: bool) -> zbus::Result<bool> {
+        log::info!("clipboard: pin {id} {pinned}");
+        self.proxy.pin(id, pinned).await
+    }
+
+    pub async fn delete(&self, id: i64) -> zbus::Result<bool> {
+        log::info!("clipboard: delete {id}");
+        self.proxy.delete(id).await
+    }
+
     pub async fn start_daemon(&self) -> zbus::Result<()> {
         log::info!("clipboard: start {UNIT}");
         SystemdProxy::new(&self.conn)
@@ -127,6 +230,7 @@ impl Clipboard {
 
 #[cfg(test)]
 mod tests {
+    use std::collections::HashMap;
     use std::future::Future;
     use std::io::{BufRead, BufReader, ErrorKind};
     use std::process::{Child, Command, Stdio};
@@ -136,9 +240,42 @@ mod tests {
 
     use smol::stream::StreamExt;
     use zbus::connection::Builder;
+    use zbus::fdo;
     use zbus::object_server::SignalEmitter;
 
     use super::*;
+
+    #[test]
+    fn entry_kind_parses() {
+        assert_eq!(EntryKind::parse("text"), EntryKind::Text);
+        assert_eq!(EntryKind::parse("rich"), EntryKind::Rich);
+        assert_eq!(EntryKind::parse("image"), EntryKind::Image);
+        assert_eq!(EntryKind::parse("files"), EntryKind::Files);
+        assert_eq!(EntryKind::parse("bogus"), EntryKind::Other);
+    }
+
+    #[test]
+    fn best_mime_per_kind() {
+        let m = |v: &[&str]| v.iter().map(|s| s.to_string()).collect::<Vec<_>>();
+        assert_eq!(
+            best_mime(EntryKind::Image, &m(&["image/bmp", "image/png"])),
+            Some("image/png")
+        );
+        assert_eq!(
+            best_mime(EntryKind::Text, &m(&["text/html", "UTF8_STRING"])),
+            Some("UTF8_STRING")
+        );
+        assert_eq!(
+            best_mime(EntryKind::Rich, &m(&["text/html"])),
+            Some("text/html")
+        );
+        assert_eq!(
+            best_mime(EntryKind::Files, &m(&["x-special/gnome-copied-files"])),
+            Some("x-special/gnome-copied-files")
+        );
+        assert_eq!(best_mime(EntryKind::Image, &m(&["text/plain"])), None);
+        assert_eq!(best_mime(EntryKind::Text, &[]), None);
+    }
 
     #[test]
     fn state_from_maps_properties() {
@@ -251,12 +388,16 @@ mod tests {
     }
 
     type Put = Option<(String, Vec<u8>)>;
+    type Row = (i64, i64, bool, String, String, u64);
 
     #[derive(Clone)]
     struct Fake {
         recording: Arc<AtomicBool>,
         available: Arc<AtomicBool>,
         put: Arc<Mutex<Put>>,
+        entries: Arc<Mutex<Vec<Row>>>,
+        items: Arc<Mutex<HashMap<i64, Vec<(String, Vec<u8>)>>>>,
+        calls: Arc<Mutex<Vec<String>>>,
     }
 
     impl Fake {
@@ -265,6 +406,9 @@ mod tests {
                 recording: Arc::new(AtomicBool::new(recording)),
                 available: Arc::new(AtomicBool::new(available)),
                 put: Arc::default(),
+                entries: Arc::default(),
+                items: Arc::default(),
+                calls: Arc::default(),
             }
         }
     }
@@ -278,6 +422,46 @@ mod tests {
         async fn put(&self, mime: String, data: Vec<u8>) -> i64 {
             *self.put.lock().unwrap() = Some((mime, data));
             9
+        }
+
+        async fn list(&self, query: String, kind: String, limit: u32) -> Vec<Row> {
+            self.calls
+                .lock()
+                .unwrap()
+                .push(format!("list {query:?} {kind:?} {limit}"));
+            self.entries.lock().unwrap().clone()
+        }
+
+        async fn mimes(&self, id: i64) -> Vec<String> {
+            let items = self.items.lock().unwrap();
+            let entry = items.get(&id).cloned().unwrap_or_default();
+            entry.into_iter().map(|(m, _)| m).collect()
+        }
+
+        async fn data(&self, id: i64, mime: String) -> fdo::Result<Vec<u8>> {
+            let items = self.items.lock().unwrap();
+            items
+                .get(&id)
+                .and_then(|v| v.iter().find(|(m, _)| *m == mime))
+                .map(|(_, d)| d.clone())
+                .ok_or_else(|| fdo::Error::InvalidArgs("no such entry or MIME type".into()))
+        }
+
+        async fn copy(&self, id: i64) {
+            self.calls.lock().unwrap().push(format!("copy {id}"));
+        }
+
+        async fn pin(&self, id: i64, pinned: bool) -> bool {
+            self.calls
+                .lock()
+                .unwrap()
+                .push(format!("pin {id} {pinned}"));
+            true
+        }
+
+        async fn delete(&self, id: i64) -> bool {
+            self.calls.lock().unwrap().push(format!("delete {id}"));
+            true
         }
 
         #[zbus(property(emits_changed_signal = "false"))]
@@ -393,6 +577,50 @@ mod tests {
             assert_eq!(
                 fake.put.lock().unwrap().take(),
                 Some(("image/png".to_owned(), vec![1, 2, 3]))
+            );
+        }));
+    }
+
+    #[test]
+    fn history_calls_round_trip() {
+        let Some(bus) = PrivateBus::start() else {
+            return;
+        };
+        smol::block_on(within(async {
+            let fake = Fake::new(true, true);
+            let row = |id, kind: &str| (id, id * 10, id == 2, kind.to_owned(), format!("p{id}"), 5);
+            *fake.entries.lock().unwrap() = vec![row(3, "weird"), row(2, "text")];
+            fake.items.lock().unwrap().insert(
+                3,
+                vec![
+                    ("text/html".to_owned(), b"<b>x</b>".to_vec()),
+                    ("text/plain".to_owned(), b"x".to_vec()),
+                ],
+            );
+            let _service = serve(&bus, fake.clone()).await;
+            let clip = Clipboard::with_connection(bus.connect().await.unwrap())
+                .await
+                .unwrap();
+
+            let list = clip.list("q", LIST_LIMIT).await.unwrap();
+            assert_eq!(
+                list.iter().map(|e| (e.id, e.kind)).collect::<Vec<_>>(),
+                [(3, EntryKind::Other), (2, EntryKind::Text)]
+            );
+            assert_eq!(list[1].created_at_ms, 20);
+            assert!(list[1].pinned);
+            assert_eq!(list[0].preview, "p3");
+
+            assert_eq!(clip.mimes(3).await.unwrap(), ["text/html", "text/plain"]);
+            assert_eq!(clip.data(3, "text/plain").await.unwrap(), b"x");
+            assert!(clip.data(3, "image/png").await.is_err());
+
+            assert!(clip.copy(3).await.is_ok());
+            assert!(clip.pin(3, true).await.unwrap());
+            assert!(clip.delete(3).await.unwrap());
+            assert_eq!(
+                *fake.calls.lock().unwrap(),
+                ["list \"q\" \"\" 1000", "copy 3", "pin 3 true", "delete 3"]
             );
         }));
     }
