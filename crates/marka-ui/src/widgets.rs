@@ -127,6 +127,7 @@ pub fn checkbox_row(
         .flex()
         .items_center()
         .justify_between()
+        .gap(px(t.shape.gap))
         .px(px(t.shape.padding))
         .py(px(t.shape.gap))
         .rounded(px(t.shape.radius))
