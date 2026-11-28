@@ -23,17 +23,19 @@ pub(crate) enum Section {
     Display,
     Sound,
     Notifications,
+    Binds,
     Clipboard,
 }
 
 impl Section {
-    pub(crate) const ALL: [Section; 7] = [
+    pub(crate) const ALL: [Section; 8] = [
         Section::Appearance,
         Section::Wallpaper,
         Section::Dock,
         Section::Display,
         Section::Sound,
         Section::Notifications,
+        Section::Binds,
         Section::Clipboard,
     ];
 
@@ -45,6 +47,7 @@ impl Section {
             Section::Display => "Display",
             Section::Sound => "Sound",
             Section::Notifications => "Notifications",
+            Section::Binds => "Keybinds",
             Section::Clipboard => "Clipboard",
         }
     }
@@ -57,6 +60,7 @@ impl Section {
             Section::Display => "icons/brightness.svg",
             Section::Sound => "icons/volume.svg",
             Section::Notifications => "icons/bell.svg",
+            Section::Binds => "icons/keyboard.svg",
             Section::Clipboard => "icons/clipboard.svg",
         }
     }
@@ -64,7 +68,9 @@ impl Section {
     pub(crate) fn group(self) -> Group {
         match self {
             Section::Appearance | Section::Wallpaper | Section::Dock => Group::Personalize,
-            Section::Display | Section::Sound | Section::Notifications => Group::System,
+            Section::Display | Section::Sound | Section::Notifications | Section::Binds => {
+                Group::System
+            }
             Section::Clipboard => Group::Services,
         }
     }
@@ -93,7 +99,7 @@ mod tests {
             grouped(),
             vec![
                 (Group::Personalize, vec![Appearance, Wallpaper, Dock]),
-                (Group::System, vec![Display, Sound, Notifications]),
+                (Group::System, vec![Display, Sound, Notifications, Binds]),
                 (Group::Services, vec![Clipboard]),
             ]
         );

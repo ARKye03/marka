@@ -5,6 +5,8 @@ use std::io;
 use std::path::{Path, PathBuf};
 use toml_edit::{DocumentMut, Item};
 
+pub mod hypr;
+
 pub const NIGHT_TEMP_MIN: u16 = 2500;
 pub const NIGHT_TEMP_MAX: u16 = 6500;
 pub const NIGHT_TEMP_STEP: u16 = 100;
@@ -86,6 +88,7 @@ pub struct Settings {
     pub mode: Mode,
     pub dock: DockSettings,
     pub audio_boost: bool,
+    pub hyprland: hypr::Hyprland,
 }
 
 impl Default for Settings {
@@ -98,6 +101,7 @@ impl Default for Settings {
             mode: Mode::default(),
             dock: DockSettings::default(),
             audio_boost: false,
+            hyprland: hypr::Hyprland::default(),
         }
     }
 }
@@ -661,6 +665,7 @@ mod tests {
                 visibility: Visibility::Autohide,
                 animate: false,
             },
+            ..Settings::default()
         };
         assert_eq!(Settings::load(&toml), expected);
         assert!(!std::fs::read_to_string(&toml).unwrap().contains("pinned"));
@@ -702,6 +707,28 @@ mod tests {
         let e = migrate(&json, &toml, &pins).unwrap_err();
         assert_eq!(e.kind(), io::ErrorKind::InvalidData);
         assert!(!toml.exists() && !pins.exists());
+    }
+
+    #[test]
+    fn hyprland_binds_round_trip() {
+        let d = tempfile::tempdir().unwrap();
+        let p = d.path().join("s.toml");
+        assert_eq!(Settings::load(&p).hyprland.binds, None);
+        assert!(Settings::load(&p).hyprland.overview_gesture);
+        let mut s = Settings::default();
+        s.save(&p).unwrap();
+        assert!(!std::fs::read_to_string(&p).unwrap().contains("binds"));
+        s.hyprland.binds = Some(vec![hypr::Bind {
+            keys: "SUPER + V".into(),
+            command: "marka toggle clipboard".into(),
+            release: true,
+            ..Default::default()
+        }]);
+        s.save(&p).unwrap();
+        assert_eq!(Settings::load(&p), s);
+        s.hyprland.binds = Some(vec![]);
+        s.save(&p).unwrap();
+        assert_eq!(Settings::load(&p), s);
     }
 
     #[test]

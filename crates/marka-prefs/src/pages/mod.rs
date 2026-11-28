@@ -1,4 +1,5 @@
 pub(crate) mod appearance;
+pub(crate) mod binds;
 pub(crate) mod clipboard;
 pub(crate) mod display;
 pub(crate) mod dock;
@@ -11,17 +12,20 @@ use marka_ui::slider::Slider;
 use marka_ui::theme::{Theme, ThemeDef};
 use marka_ui::widgets::icon_button_state;
 
+use self::binds::BindsPage;
 use self::clipboard::ClipPage;
 use self::wallpaper::WallPage;
 
 use crate::nav::Section;
 
+#[allow(clippy::too_many_arguments)]
 pub(crate) fn render(
     section: Section,
     themes: &[ThemeDef],
     night: &Entity<Slider>,
     wall: &Entity<WallPage>,
     clip: &Entity<ClipPage>,
+    binds: &Entity<BindsPage>,
     t: &Theme,
     cx: &App,
 ) -> AnyElement {
@@ -33,6 +37,7 @@ pub(crate) fn render(
         Section::Notifications => notifications::render(t, cx).into_any_element(),
         Section::Wallpaper => wall.clone().into_any_element(),
         Section::Clipboard => clip.clone().into_any_element(),
+        Section::Binds => binds.clone().into_any_element(),
     }
 }
 

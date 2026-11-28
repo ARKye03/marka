@@ -15,7 +15,7 @@ use marka_ui::widgets::{icon, icon_button};
 
 use crate::State;
 use crate::nav::{Section, grouped};
-use crate::pages::{self, clipboard::ClipPage, wallpaper::WallPage};
+use crate::pages::{self, binds::BindsPage, clipboard::ClipPage, wallpaper::WallPage};
 
 actions!(settings, [Close]);
 
@@ -61,6 +61,7 @@ pub(crate) struct SettingsView {
     night: Entity<Slider>,
     wall: Entity<WallPage>,
     clip: Entity<ClipPage>,
+    binds: Entity<BindsPage>,
     _subscriptions: [Subscription; 2],
     _live: Option<Subscription>,
 }
@@ -94,6 +95,7 @@ impl SettingsView {
             night,
             wall: cx.new(|_| WallPage::default()),
             clip: cx.new(|_| ClipPage::default()),
+            binds: cx.new(|_| BindsPage::default()),
             _subscriptions: [on_slider, on_settings],
             _live: marka_quickmenu::observe_live(cx, |_, cx| cx.notify()),
         }
@@ -157,6 +159,7 @@ impl SettingsView {
         match section {
             Section::Wallpaper => self.wall.update(cx, |page, cx| page.start(cx)),
             Section::Clipboard => self.clip.update(cx, |page, cx| page.start(cx)),
+            Section::Binds => self.binds.update(cx, |page, cx| page.start(cx)),
             _ => {}
         }
         cx.notify();
@@ -169,6 +172,7 @@ impl SettingsView {
             &self.night,
             &self.wall,
             &self.clip,
+            &self.binds,
             t,
             cx,
         )
