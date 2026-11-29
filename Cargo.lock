@@ -4277,7 +4277,11 @@ dependencies = [
 name = "marka-lock"
 version = "0.1.0"
 dependencies = [
+ "cosmic-text",
+ "marka-settings",
  "pam-client",
+ "resvg",
+ "tiny-skia",
  "zeroize",
 ]
 
