@@ -21,6 +21,7 @@ pub(crate) enum Section {
     Wallpaper,
     Dock,
     Display,
+    Lock,
     Sound,
     Notifications,
     Binds,
@@ -28,11 +29,12 @@ pub(crate) enum Section {
 }
 
 impl Section {
-    pub(crate) const ALL: [Section; 8] = [
+    pub(crate) const ALL: [Section; 9] = [
         Section::Appearance,
         Section::Wallpaper,
         Section::Dock,
         Section::Display,
+        Section::Lock,
         Section::Sound,
         Section::Notifications,
         Section::Binds,
@@ -45,6 +47,7 @@ impl Section {
             Section::Wallpaper => "Wallpaper",
             Section::Dock => "Dock",
             Section::Display => "Display",
+            Section::Lock => "Lock",
             Section::Sound => "Sound",
             Section::Notifications => "Notifications",
             Section::Binds => "Keybinds",
@@ -58,6 +61,7 @@ impl Section {
             Section::Wallpaper => "icons/image.svg",
             Section::Dock => "icons/apps.svg",
             Section::Display => "icons/brightness.svg",
+            Section::Lock => "icons/lock.svg",
             Section::Sound => "icons/volume.svg",
             Section::Notifications => "icons/bell.svg",
             Section::Binds => "icons/keyboard.svg",
@@ -68,9 +72,11 @@ impl Section {
     pub(crate) fn group(self) -> Group {
         match self {
             Section::Appearance | Section::Wallpaper | Section::Dock => Group::Personalize,
-            Section::Display | Section::Sound | Section::Notifications | Section::Binds => {
-                Group::System
-            }
+            Section::Display
+            | Section::Lock
+            | Section::Sound
+            | Section::Notifications
+            | Section::Binds => Group::System,
             Section::Clipboard => Group::Services,
         }
     }
@@ -99,7 +105,10 @@ mod tests {
             grouped(),
             vec![
                 (Group::Personalize, vec![Appearance, Wallpaper, Dock]),
-                (Group::System, vec![Display, Sound, Notifications, Binds]),
+                (
+                    Group::System,
+                    vec![Display, Lock, Sound, Notifications, Binds]
+                ),
                 (Group::Services, vec![Clipboard]),
             ]
         );
