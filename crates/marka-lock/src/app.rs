@@ -64,6 +64,7 @@ struct App {
     lock_state: SessionLockState,
     lock: Option<SessionLock>,
     locked: bool,
+    finished: bool,
     surfaces: Vec<Surf>,
     backdrops: HashMap<String, Pixmap>,
     keyboard: Option<WlKeyboard>,
@@ -124,6 +125,7 @@ pub fn run(look: Look, settings: LockSettings, user: String) -> ExitCode {
         lock_state: SessionLockState::new(&globals, &qh),
         lock: None,
         locked: false,
+        finished: false,
         surfaces: Vec::new(),
         backdrops: HashMap::new(),
         keyboard: None,
@@ -169,6 +171,11 @@ pub fn run(look: Look, settings: LockSettings, user: String) -> ExitCode {
         Ok(l) => Some(l),
         Err(e) => return fail("compositor lacks ext-session-lock-v1", e),
     };
+    // The compositor sends `locked` only once every output shows a lock surface.
+    for output in app.outputs.outputs().collect::<Vec<_>>() {
+        app.add_surface(output, &qh, true);
+    }
+    app.backdrops.clear();
 
     if let Err(e) = WaylandSource::new(conn, queue).insert(app.handle.clone()) {
         return fail("cannot watch the wayland socket", e);
@@ -198,6 +205,11 @@ fn until_now_next_minute() -> Duration {
     use chrono::Timelike;
     let now = chrono::Local::now();
     until_next_minute(now.second(), now.nanosecond())
+}
+
+/// Lock surfaces go on every output from the lock request until `finished`, not just once `locked`.
+pub fn takes_new_outputs(lock_held: bool, finished: bool) -> bool {
+    lock_held && !finished
 }
 
 pub fn until_next_minute(sec: u32, nanos: u32) -> Duration {
@@ -330,6 +342,10 @@ impl App {
     }
 
     fn key(&mut self, mut ev: KeyEvent) {
+        // Surfaces (and keyboard focus) exist before `locked`; no typing or PAM until then.
+        if !self.locked {
+            return;
+        }
         let Some(key) = keys::key_for(ev.keysym, self.ctrl, ev.utf8.as_deref()) else {
             return;
         };
@@ -356,12 +372,13 @@ impl App {
             match event {
                 channel::Event::Msg(Ok(())) => {
                     app.ring.finish(true, Instant::now());
-                    let Some(lock) = app.lock.as_ref() else {
-                        log::error!("lock: authenticated without a lock");
-                        return;
-                    };
-                    lock.unlock();
-                    app.after_unlock();
+                    match app.lock.as_ref().filter(|l| l.is_locked()) {
+                        Some(lock) => {
+                            lock.unlock();
+                            app.after_unlock();
+                        }
+                        None => log::error!("lock: authenticated before the session was locked"),
+                    }
                 }
                 channel::Event::Msg(Err(e)) => {
                     log::warn!("lock: authentication failed: {e}");
@@ -419,13 +436,9 @@ impl App {
 }
 
 impl SessionLockHandler for App {
-    fn locked(&mut self, _: &Connection, qh: &QueueHandle<Self>, _: SessionLock) {
+    fn locked(&mut self, _: &Connection, _: &QueueHandle<Self>, _: SessionLock) {
         log::info!("lock: session locked");
         self.locked = true;
-        for output in self.outputs.outputs().collect::<Vec<_>>() {
-            self.add_surface(output, qh, true);
-        }
-        self.backdrops.clear();
         self.hint = Some(thread::spawn(|| set_hint(true)));
     }
 
@@ -435,6 +448,7 @@ impl SessionLockHandler for App {
         } else {
             log::error!("lock: session already locked");
         }
+        self.finished = true;
         self.exit = Some(1);
     }
 
@@ -584,7 +598,7 @@ impl OutputHandler for App {
     }
 
     fn new_output(&mut self, _: &Connection, qh: &QueueHandle<Self>, output: WlOutput) {
-        if self.locked {
+        if takes_new_outputs(self.lock.is_some(), self.finished) {
             self.add_surface(output, qh, false);
         }
     }
@@ -657,6 +671,13 @@ delegate_dispatch2!(App);
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn new_outputs_get_surfaces_while_a_lock_is_pending_or_held() {
+        assert!(takes_new_outputs(true, false));
+        assert!(!takes_new_outputs(true, true));
+        assert!(!takes_new_outputs(false, false));
+    }
 
     #[test]
     fn next_minute_boundary() {
