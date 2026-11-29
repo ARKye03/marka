@@ -40,6 +40,7 @@ impl Ring {
         if self.checking.is_some() {
             return false;
         }
+        self.wrong_from = None;
         self.checking = Some(Instant::now());
         true
     }
@@ -136,6 +137,17 @@ mod tests {
         r.submit();
         r.finish(false, t);
         assert!(r.key(t));
+    }
+
+    #[test]
+    fn submit_ends_wrong_phase() {
+        let t = Instant::now();
+        let mut r = Ring::new();
+        r.submit();
+        r.finish(false, t);
+        assert!(r.submit());
+        assert_eq!(r.tone(t), Tone::Primary);
+        assert_eq!(r.shake(t + Duration::from_millis(50)), 0.);
     }
 
     #[test]
