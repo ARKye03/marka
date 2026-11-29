@@ -1,5 +1,6 @@
 use crate::password::Password;
 use crate::ring::Ring;
+use smithay_client_toolkit::seat::keyboard::Keysym;
 use std::time::Instant;
 use zeroize::Zeroizing;
 
@@ -14,6 +15,17 @@ pub enum Key<'a> {
     Escape,
     ClearLine,
     Text(&'a str),
+}
+
+pub fn key_for(sym: Keysym, ctrl: bool, utf8: Option<&str>) -> Option<Key<'_>> {
+    match sym {
+        Keysym::Return | Keysym::KP_Enter => Some(Key::Enter),
+        Keysym::BackSpace => Some(Key::Backspace),
+        Keysym::Escape => Some(Key::Escape),
+        Keysym::u | Keysym::U if ctrl => Some(Key::ClearLine),
+        _ if ctrl => None,
+        _ => utf8.filter(|s| !s.is_empty()).map(Key::Text),
+    }
 }
 
 pub fn handle(key: Key, pw: &mut Password, ring: &mut Ring, now: Instant) -> Action {
@@ -115,6 +127,38 @@ mod tests {
         let (mut pw, mut ring) = (Password::default(), Ring::new());
         typed(&mut pw, &mut ring, "a\x07b");
         assert_eq!(pw.take().as_str(), "ab");
+    }
+
+    fn mapped(sym: Keysym, ctrl: bool, utf8: Option<&str>) -> &'static str {
+        match key_for(sym, ctrl, utf8) {
+            None => "none",
+            Some(Key::Enter) => "enter",
+            Some(Key::Backspace) => "backspace",
+            Some(Key::Escape) => "escape",
+            Some(Key::ClearLine) => "clear",
+            Some(Key::Text(_)) => "text",
+        }
+    }
+
+    #[test]
+    fn keysyms_map_to_keys() {
+        assert_eq!(mapped(Keysym::Return, false, Some("\r")), "enter");
+        assert_eq!(mapped(Keysym::KP_Enter, false, Some("\r")), "enter");
+        assert_eq!(mapped(Keysym::BackSpace, false, Some("\x08")), "backspace");
+        assert_eq!(mapped(Keysym::Escape, false, Some("\x1b")), "escape");
+        assert_eq!(mapped(Keysym::u, true, Some("\x15")), "clear");
+        assert_eq!(mapped(Keysym::U, true, None), "clear");
+        assert!(matches!(
+            key_for(Keysym::a, false, Some("a")),
+            Some(Key::Text("a"))
+        ));
+    }
+
+    #[test]
+    fn ctrl_chords_and_bare_modifiers_type_nothing() {
+        assert_eq!(mapped(Keysym::c, true, Some("\x03")), "none");
+        assert_eq!(mapped(Keysym::Shift_L, false, None), "none");
+        assert_eq!(mapped(Keysym::a, false, Some("")), "none");
     }
 
     #[test]

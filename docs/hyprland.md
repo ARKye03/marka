@@ -85,4 +85,19 @@ hl.bind("SUPER + CTRL + Print", hl.dsp.exec_cmd("marka capture stop"))
 - First time: `systemctl --user enable --now marka-clip.service marka-wall.service`.
 - `just reload` reinstalls, restarts running daemons and restarts the shell.
 
+## Lock screen
+
+```lua
+hl.config({
+    misc = {
+        allow_session_lock_restore = true,
+    },
+})
+hl.bind("SUPER + L", hl.dsp.exec_cmd("marka-lock"), { release = true })
+```
+
+- `allow_session_lock_restore` lets a relaunched `marka-lock` take over if the locker crashes; without it the session stays stuck locked.
+- PAM uses the `login` service until `sudo just install-pam` adds `/etc/pam.d/marka-lock`.
+- Look and message come from `[lock]` in `settings.toml` (`blur`, `dim`, `message`, `clock`).
+
 Layer namespaces: `marka.osd`, `marka.capture`, `marka.capture.thumbnail`, `marka.tray`, `marka.bar`, `marka.dock`, `marka.dock.menu`, `marka.overview`, `marka.notifications`, `marka.notification-center`.

@@ -1,4 +1,6 @@
+pub mod app;
 pub mod backdrop;
+pub mod capture;
 pub mod draw;
 pub mod keys;
 pub mod look;

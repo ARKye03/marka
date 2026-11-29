@@ -10,9 +10,16 @@ name = "marka_lock"
 name = "marka-lock"
 
 [dependencies]
+chrono.workspace = true
 cosmic-text = "0.19"
+env_logger.workspace = true
+log.workspace = true
+marka-capture = { path = "../marka-capture" }
 marka-settings = { path = "../marka-settings" }
+marka-system = { path = "../marka-system" }
 pam-client = "0.5"
 resvg = { version = "0.46", default-features = false }
+smithay-client-toolkit = { version = "0.21", default-features = false, features = ["calloop", "xkbcommon"] }
+smol.workspace = true
 tiny-skia = "0.11.4"
 zeroize = "1.9"

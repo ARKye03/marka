@@ -31,6 +31,7 @@ trait Session {
     fn lock(&self) -> zbus::Result<()>;
     fn terminate(&self) -> zbus::Result<()>;
     fn set_brightness(&self, subsystem: &str, name: &str, value: u32) -> zbus::Result<()>;
+    fn set_locked_hint(&self, locked: bool) -> zbus::Result<()>;
 }
 
 /// Holds a logind inhibitor lock; dropping it releases the lock.
@@ -91,6 +92,14 @@ impl Logind {
     pub async fn terminate(&self) -> zbus::Result<()> {
         log::info!("logind: terminate");
         SessionProxy::new(&self.conn).await?.terminate().await
+    }
+
+    pub async fn set_locked_hint(&self, locked: bool) -> zbus::Result<()> {
+        log::info!("logind: set_locked_hint {locked}");
+        SessionProxy::new(&self.conn)
+            .await?
+            .set_locked_hint(locked)
+            .await
     }
 
     pub async fn set_brightness(

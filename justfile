@@ -39,6 +39,10 @@ install: build
     @echo "first time: systemctl --user enable --now {{ append(".service", daemons) }}"
     @case ":$PATH:" in *":{{bindir}}:"*) ;; *) echo "note: {{bindir}} is not in PATH" ;; esac
 
+# Install the marka-lock PAM service; run with sudo
+install-pam:
+    install -Dm644 contrib/pam/marka-lock /etc/pam.d/marka-lock
+
 uninstall:
     for b in {{bins}}; do rm -f {{bindir}}/$b; done
     for d in {{daemons}}; do rm -f {{unitdir}}/$d.service; done

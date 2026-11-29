@@ -1,3 +1,4 @@
+use smithay_client_toolkit::reexports::client::protocol::wl_output;
 use tiny_skia::{Color, Paint, Pixmap, Rect, Transform};
 
 const SCALE: u32 = 4;
@@ -29,6 +30,40 @@ pub fn backdrop(bgra: &[u8], width: u32, height: u32, blur: u8, dim: u8, bg: Col
         pm.fill_rect(rect, &paint, Transform::identity(), None);
     }
     pm
+}
+
+/// Captures arrive in buffer coordinates; turn them the way the output shows them (as grim does).
+pub fn orient(src: &Pixmap, transform: wl_output::Transform) -> Pixmap {
+    use wl_output::Transform as T;
+    let (flip, quarter) = match transform {
+        T::_90 => (false, 1),
+        T::_180 => (false, 2),
+        T::_270 => (false, 3),
+        T::Flipped => (true, 0),
+        T::Flipped90 => (true, 1),
+        T::Flipped180 => (true, 2),
+        T::Flipped270 => (true, 3),
+        _ => (false, 0),
+    };
+    if !flip && quarter == 0 {
+        return src.clone();
+    }
+    let (w, h) = (src.width(), src.height());
+    let (dw, dh) = if quarter % 2 == 1 { (h, w) } else { (w, h) };
+    let mut dst = Pixmap::new(dw, dh).expect("non-zero backdrop size");
+    let from = src.pixels();
+    for (i, out) in dst.pixels_mut().iter_mut().enumerate() {
+        let (x, y) = (i as u32 % dw, i as u32 / dw);
+        let (sx, sy) = match quarter {
+            1 => (y, h - 1 - x),
+            2 => (w - 1 - x, h - 1 - y),
+            3 => (w - 1 - y, x),
+            _ => (x, y),
+        };
+        let sx = if flip { w - 1 - sx } else { sx };
+        *out = from[(sy * w + sx) as usize];
+    }
+    dst
 }
 
 fn downscale(src: &[u8], w: usize, h: usize, dst: &mut [u8], dw: usize) {
@@ -129,6 +164,32 @@ mod tests {
         let pm = backdrop(&solid(8, 8, [255; 4]), 8, 8, 0, 50, Color::BLACK);
         let [r, ..] = px(&pm, 0, 0);
         assert!((120..=135).contains(&r), "{r}");
+    }
+
+    // 2x1 image: red, green
+    fn pair() -> Pixmap {
+        let mut pm = Pixmap::new(2, 1).unwrap();
+        pm.pixels_mut()[0] = tiny_skia::ColorU8::from_rgba(255, 0, 0, 255).premultiply();
+        pm.pixels_mut()[1] = tiny_skia::ColorU8::from_rgba(0, 255, 0, 255).premultiply();
+        pm
+    }
+
+    fn red_at(pm: &Pixmap) -> (u32, u32, (u32, u32)) {
+        let at = (0..pm.height())
+            .flat_map(|y| (0..pm.width()).map(move |x| (x, y)))
+            .find(|&(x, y)| px(pm, x, y)[0] == 255)
+            .unwrap();
+        (pm.width(), pm.height(), at)
+    }
+
+    #[test]
+    fn orient_rotates_buffer_into_view() {
+        use wl_output::Transform as T;
+        assert_eq!(red_at(&orient(&pair(), T::Normal)), (2, 1, (0, 0)));
+        assert_eq!(red_at(&orient(&pair(), T::_90)), (1, 2, (0, 0)));
+        assert_eq!(red_at(&orient(&pair(), T::_180)), (2, 1, (1, 0)));
+        assert_eq!(red_at(&orient(&pair(), T::_270)), (1, 2, (0, 1)));
+        assert_eq!(red_at(&orient(&pair(), T::Flipped)), (2, 1, (1, 0)));
     }
 
     #[test]
