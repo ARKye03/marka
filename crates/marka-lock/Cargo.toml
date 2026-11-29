@@ -10,4 +10,5 @@ name = "marka_lock"
 name = "marka-lock"
 
 [dependencies]
+pam-client = "0.5"
 zeroize = "1.9"
