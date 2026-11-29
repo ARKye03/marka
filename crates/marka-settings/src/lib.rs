@@ -78,6 +78,26 @@ fn lenient_true<'de, D: serde::Deserializer<'de>>(d: D) -> Result<bool, D::Error
     }))
 }
 
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct LockSettings {
+    pub blur: u8,
+    pub dim: u8,
+    pub message: String,
+    pub clock: bool,
+}
+
+impl Default for LockSettings {
+    fn default() -> Self {
+        Self {
+            blur: 50,
+            dim: 60,
+            message: "Type password to unlock".into(),
+            clock: true,
+        }
+    }
+}
+
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Settings {
@@ -90,6 +110,7 @@ pub struct Settings {
     pub dock: DockSettings,
     pub audio_boost: bool,
     pub hyprland: hypr::Hyprland,
+    pub lock: LockSettings,
 }
 
 impl Default for Settings {
@@ -103,6 +124,7 @@ impl Default for Settings {
             dock: DockSettings::default(),
             audio_boost: false,
             hyprland: hypr::Hyprland::default(),
+            lock: LockSettings::default(),
         }
     }
 }
@@ -353,6 +375,8 @@ impl Settings {
 
     pub fn clamped(mut self) -> Self {
         self.night_temp = self.night_temp.clamp(NIGHT_TEMP_MIN, NIGHT_TEMP_MAX);
+        self.lock.blur = self.lock.blur.min(100);
+        self.lock.dim = self.lock.dim.min(100);
         self
     }
 }
@@ -636,6 +660,42 @@ mod tests {
     }
 
     const LEGACY: &str = r#"{"theme":"nord","mode":"light","dnd":true,"night_light":true,"night_temp":3200,"audio_boost":true,"dock":{"position":"left","visibility":"autohide","animate":false,"pinned":["a.desktop","b.desktop"]}}"#;
+
+    #[test]
+    fn lock_defaults() {
+        let l = Settings::default().lock;
+        assert_eq!(
+            (l.blur, l.dim, l.message.as_str(), l.clock),
+            (50, 60, "Type password to unlock", true)
+        );
+    }
+
+    #[test]
+    fn lock_round_trips_and_clamps() {
+        let d = tempfile::tempdir().unwrap();
+        let p = d.path().join("s.toml");
+        std::fs::write(
+            &p,
+            "[lock]\nblur = 250\ndim = 10\nmessage = \"Hi\"\nclock = false\n",
+        )
+        .unwrap();
+        let s = Settings::load(&p);
+        let l = &s.lock;
+        assert_eq!(
+            (l.blur, l.dim, l.message.as_str(), l.clock),
+            (100, 10, "Hi", false)
+        );
+        s.save(&p).unwrap();
+        assert_eq!(Settings::load(&p), s);
+    }
+
+    #[test]
+    fn missing_lock_section_gives_defaults() {
+        let d = tempfile::tempdir().unwrap();
+        let p = d.path().join("s.toml");
+        std::fs::write(&p, "theme = \"mocha\"").unwrap();
+        assert_eq!(Settings::load(&p).lock, LockSettings::default());
+    }
 
     fn legacy_dir(json: Option<&str>) -> (tempfile::TempDir, PathBuf, PathBuf, PathBuf) {
         let d = tempfile::tempdir().unwrap();
