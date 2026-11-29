@@ -88,4 +88,40 @@ mod tests {
         typed(&mut pw, &mut ring, "z");
         assert!(pw.is_empty());
     }
+
+    #[test]
+    fn every_key_ignored_while_checking() {
+        let (mut pw, mut ring) = (Password::default(), Ring::new());
+        assert!(ring.submit());
+        pw.push('a');
+        for key in [
+            Key::Enter,
+            Key::Backspace,
+            Key::Escape,
+            Key::ClearLine,
+            Key::Text("z"),
+        ] {
+            assert!(matches!(
+                handle(key, &mut pw, &mut ring, Instant::now()),
+                Action::None
+            ));
+            assert!(ring.checking());
+        }
+        assert_eq!(pw.take().as_str(), "a");
+    }
+
+    #[test]
+    fn text_drops_control_chars() {
+        let (mut pw, mut ring) = (Password::default(), Ring::new());
+        typed(&mut pw, &mut ring, "a\x07b");
+        assert_eq!(pw.take().as_str(), "ab");
+    }
+
+    #[test]
+    fn backspace_removes_one_char() {
+        let (mut pw, mut ring) = (Password::default(), Ring::new());
+        typed(&mut pw, &mut ring, "ab");
+        handle(Key::Backspace, &mut pw, &mut ring, Instant::now());
+        assert_eq!(pw.take().as_str(), "a");
+    }
 }
