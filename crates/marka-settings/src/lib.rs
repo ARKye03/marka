@@ -6,6 +6,7 @@ use std::path::{Path, PathBuf};
 use toml_edit::{DocumentMut, Item};
 
 pub mod hypr;
+pub mod theme;
 
 pub const NIGHT_TEMP_MIN: u16 = 2500;
 pub const NIGHT_TEMP_MAX: u16 = 6500;

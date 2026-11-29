@@ -4499,7 +4499,6 @@ dependencies = [
  "log",
  "marka-ipc",
  "marka-settings",
- "serde",
  "tempfile",
  "toml 0.8.23",
  "unicode-segmentation",
