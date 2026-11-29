@@ -4263,6 +4263,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "marka-lock"
+version = "0.1.0"
+dependencies = [
+ "zeroize",
+]
+
+[[package]]
 name = "marka-math"
 version = "0.1.0"
 
