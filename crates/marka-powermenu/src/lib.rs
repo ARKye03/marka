@@ -1,6 +1,7 @@
 pub mod state;
 mod view;
 
+use std::process::{Command, Stdio};
 use std::sync::Arc;
 
 use gpui::{App, AppContext as _, Global, WindowHandle};
@@ -73,14 +74,39 @@ pub fn close(cx: &mut App) {
     }
 }
 
+pub(crate) fn lock_command() -> Command {
+    let mut cmd = Command::new("marka-lock");
+    cmd.stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null());
+    cmd
+}
+
 pub fn run_action(action: Action, cx: &mut App) {
+    if action == Action::Lock {
+        match lock_command().spawn() {
+            Ok(mut child) => {
+                // Blocking wait on its own thread: lock can last hours.
+                std::thread::spawn(move || match child.wait() {
+                    Ok(status) if !status.success() => log::log!(
+                        marka_system::lock_exit_level(status.code()),
+                        "marka-lock exited with {status}"
+                    ),
+                    Ok(_) => {}
+                    Err(e) => log::warn!("wait for marka-lock: {e}"),
+                });
+            }
+            Err(e) => log::error!("spawn marka-lock: {e}"),
+        }
+        return;
+    }
     let Some(logind) = cx.global::<Services>().logind.clone() else {
         log::warn!("logind unavailable; ignoring {action:?}");
         return;
     };
     cx.background_spawn(async move {
         let result = match action {
-            Action::Lock => logind.lock().await,
+            Action::Lock => unreachable!("handled above"),
             Action::Shutdown => logind.power_off().await,
             Action::Restart => logind.reboot().await,
             Action::Suspend => logind.suspend().await,
@@ -92,4 +118,14 @@ pub fn run_action(action: Action, cx: &mut App) {
         }
     })
     .detach();
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn lock_runs_marka_lock() {
+        assert_eq!(lock_command().get_program(), "marka-lock");
+    }
 }

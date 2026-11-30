@@ -6,6 +6,7 @@ use std::path::{Path, PathBuf};
 use toml_edit::{DocumentMut, Item};
 
 pub mod hypr;
+pub mod theme;
 
 pub const NIGHT_TEMP_MIN: u16 = 2500;
 pub const NIGHT_TEMP_MAX: u16 = 6500;
@@ -77,6 +78,111 @@ fn lenient_true<'de, D: serde::Deserializer<'de>>(d: D) -> Result<bool, D::Error
     }))
 }
 
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct LockSettings {
+    pub blur: u8,
+    pub dim: u8,
+    pub message: String,
+    pub clock: bool,
+}
+
+impl Default for LockSettings {
+    fn default() -> Self {
+        Self {
+            blur: 50,
+            dim: 60,
+            message: "Type password to unlock".into(),
+            clock: true,
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+pub struct IdleStep {
+    pub enabled: bool,
+    pub after: u16,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(from = "RawIdle")]
+pub struct IdleSettings {
+    pub lock_before_sleep: bool,
+    pub dim: IdleStep,
+    pub screen_off: IdleStep,
+    pub lock: IdleStep,
+    pub suspend: IdleStep,
+}
+
+impl Default for IdleSettings {
+    fn default() -> Self {
+        let step = |enabled, after| IdleStep { enabled, after };
+        Self {
+            lock_before_sleep: true,
+            dim: step(true, 4),
+            screen_off: step(true, 5),
+            lock: step(true, 30),
+            suspend: step(false, 60),
+        }
+    }
+}
+
+// Partial inline tables must keep each step's own defaults, which a derived Default on IdleStep cannot express.
+#[derive(Default, Deserialize)]
+#[serde(default)]
+struct RawStep {
+    enabled: Option<bool>,
+    after: Option<i64>,
+}
+
+impl RawStep {
+    fn over(self, d: IdleStep) -> IdleStep {
+        IdleStep {
+            enabled: self.enabled.unwrap_or(d.enabled),
+            after: self.after.map_or(d.after, |n| n.clamp(1, 1440) as u16),
+        }
+    }
+}
+
+#[derive(Default, Deserialize)]
+#[serde(default)]
+struct RawIdle {
+    lock_before_sleep: Option<bool>,
+    dim: RawStep,
+    screen_off: RawStep,
+    lock: RawStep,
+    suspend: RawStep,
+}
+
+impl From<RawIdle> for IdleSettings {
+    fn from(r: RawIdle) -> Self {
+        let d = Self::default();
+        Self {
+            lock_before_sleep: r.lock_before_sleep.unwrap_or(d.lock_before_sleep),
+            dim: r.dim.over(d.dim),
+            screen_off: r.screen_off.over(d.screen_off),
+            lock: r.lock.over(d.lock),
+            suspend: r.suspend.over(d.suspend),
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum PickerFormat {
+    #[default]
+    Hex,
+    Rgb,
+    Hsl,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct PickerSettings {
+    #[serde(deserialize_with = "lenient")]
+    pub format: PickerFormat,
+}
+
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Settings {
@@ -89,6 +195,9 @@ pub struct Settings {
     pub dock: DockSettings,
     pub audio_boost: bool,
     pub hyprland: hypr::Hyprland,
+    pub lock: LockSettings,
+    pub idle: IdleSettings,
+    pub picker: PickerSettings,
 }
 
 impl Default for Settings {
@@ -102,6 +211,9 @@ impl Default for Settings {
             dock: DockSettings::default(),
             audio_boost: false,
             hyprland: hypr::Hyprland::default(),
+            lock: LockSettings::default(),
+            idle: IdleSettings::default(),
+            picker: PickerSettings::default(),
         }
     }
 }
@@ -352,6 +464,16 @@ impl Settings {
 
     pub fn clamped(mut self) -> Self {
         self.night_temp = self.night_temp.clamp(NIGHT_TEMP_MIN, NIGHT_TEMP_MAX);
+        self.lock.blur = self.lock.blur.min(100);
+        self.lock.dim = self.lock.dim.min(100);
+        for s in [
+            &mut self.idle.dim,
+            &mut self.idle.screen_off,
+            &mut self.idle.lock,
+            &mut self.idle.suspend,
+        ] {
+            s.after = s.after.clamp(1, 1440);
+        }
         self
     }
 }
@@ -635,6 +757,124 @@ mod tests {
     }
 
     const LEGACY: &str = r#"{"theme":"nord","mode":"light","dnd":true,"night_light":true,"night_temp":3200,"audio_boost":true,"dock":{"position":"left","visibility":"autohide","animate":false,"pinned":["a.desktop","b.desktop"]}}"#;
+
+    #[test]
+    fn lock_defaults() {
+        let l = Settings::default().lock;
+        assert_eq!(
+            (l.blur, l.dim, l.message.as_str(), l.clock),
+            (50, 60, "Type password to unlock", true)
+        );
+    }
+
+    #[test]
+    fn lock_round_trips_and_clamps() {
+        let d = tempfile::tempdir().unwrap();
+        let p = d.path().join("s.toml");
+        std::fs::write(
+            &p,
+            "[lock]\nblur = 250\ndim = 10\nmessage = \"Hi\"\nclock = false\n",
+        )
+        .unwrap();
+        let s = Settings::load(&p);
+        let l = &s.lock;
+        assert_eq!(
+            (l.blur, l.dim, l.message.as_str(), l.clock),
+            (100, 10, "Hi", false)
+        );
+        s.save(&p).unwrap();
+        assert_eq!(Settings::load(&p), s);
+    }
+
+    #[test]
+    fn idle_defaults() {
+        let i = Settings::default().idle;
+        assert!(i.lock_before_sleep);
+        assert_eq!((i.dim.enabled, i.dim.after), (true, 4));
+        assert_eq!((i.screen_off.enabled, i.screen_off.after), (true, 5));
+        assert_eq!((i.lock.enabled, i.lock.after), (true, 30));
+        assert_eq!((i.suspend.enabled, i.suspend.after), (false, 60));
+    }
+
+    #[test]
+    fn idle_parses_inline_tables_and_clamps() {
+        let d = tempfile::tempdir().unwrap();
+        let p = d.path().join("s.toml");
+        std::fs::write(
+            &p,
+            "[idle]\ndim = { enabled = false, after = 0 }\nlock = { after = 5000 }\nsuspend = { enabled = true }\n",
+        )
+        .unwrap();
+        let i = Settings::load(&p).idle;
+        let step = |s: &IdleStep| (s.enabled, s.after);
+        assert_eq!(step(&i.dim), (false, 1));
+        assert_eq!(step(&i.lock), (true, 1440));
+        assert_eq!(step(&i.suspend), (true, 60));
+        assert_eq!(step(&i.screen_off), (true, 5));
+        assert!(i.lock_before_sleep);
+    }
+
+    #[test]
+    fn idle_out_of_range_minutes_clamp_without_parse_failure() {
+        let d = tempfile::tempdir().unwrap();
+        let p = d.path().join("s.toml");
+        std::fs::write(
+            &p,
+            "[idle]\ndim = { after = 70000 }\nlock = { after = -5 }\n",
+        )
+        .unwrap();
+        let i = Settings::try_load(&p).unwrap().idle;
+        assert_eq!(i.dim.after, 1440);
+        assert_eq!(i.lock.after, 1);
+    }
+
+    #[test]
+    fn idle_round_trips() {
+        let d = tempfile::tempdir().unwrap();
+        let p = d.path().join("s.toml");
+        let mut s = Settings::default();
+        s.idle.lock_before_sleep = false;
+        s.idle.dim = IdleStep {
+            enabled: false,
+            after: 9,
+        };
+        s.idle.suspend.enabled = true;
+        s.save(&p).unwrap();
+        assert_eq!(Settings::load(&p), s);
+    }
+
+    #[test]
+    fn picker_default_is_hex() {
+        assert_eq!(Settings::default().picker.format, PickerFormat::Hex);
+    }
+
+    #[test]
+    fn picker_unknown_format_is_hex() {
+        let d = tempfile::tempdir().unwrap();
+        let p = d.path().join("s.toml");
+        std::fs::write(&p, "theme = \"nord\"\n[picker]\nformat = \"cmyk\"\n").unwrap();
+        let s = Settings::load(&p);
+        assert_eq!(s.picker.format, PickerFormat::Hex);
+        assert_eq!(s.theme, "nord");
+    }
+
+    #[test]
+    fn picker_round_trips() {
+        let d = tempfile::tempdir().unwrap();
+        let p = d.path().join("s.toml");
+        let mut s = Settings::default();
+        s.picker.format = PickerFormat::Hsl;
+        s.save(&p).unwrap();
+        assert_eq!(Settings::load(&p).picker.format, PickerFormat::Hsl);
+    }
+
+    #[test]
+    fn missing_lock_section_gives_defaults() {
+        let d = tempfile::tempdir().unwrap();
+        let p = d.path().join("s.toml");
+        std::fs::write(&p, "theme = \"mocha\"").unwrap();
+        assert_eq!(Settings::load(&p).lock, LockSettings::default());
+    }
 
     fn legacy_dir(json: Option<&str>) -> (tempfile::TempDir, PathBuf, PathBuf, PathBuf) {
         let d = tempfile::tempdir().unwrap();

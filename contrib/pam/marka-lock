@@ -1,0 +1,4 @@
+#%PAM-1.0
+# /etc/pam.d/marka-lock: PAM service for marka-lock (install with: sudo just install-pam)
+auth      include   login
+account   include   login
