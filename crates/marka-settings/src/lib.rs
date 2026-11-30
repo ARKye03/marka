@@ -167,6 +167,22 @@ impl From<RawIdle> for IdleSettings {
     }
 }
 
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum PickerFormat {
+    #[default]
+    Hex,
+    Rgb,
+    Hsl,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct PickerSettings {
+    #[serde(deserialize_with = "lenient")]
+    pub format: PickerFormat,
+}
+
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Settings {
@@ -181,6 +197,7 @@ pub struct Settings {
     pub hyprland: hypr::Hyprland,
     pub lock: LockSettings,
     pub idle: IdleSettings,
+    pub picker: PickerSettings,
 }
 
 impl Default for Settings {
@@ -196,6 +213,7 @@ impl Default for Settings {
             hyprland: hypr::Hyprland::default(),
             lock: LockSettings::default(),
             idle: IdleSettings::default(),
+            picker: PickerSettings::default(),
         }
     }
 }
@@ -809,6 +827,31 @@ mod tests {
         s.idle.suspend.enabled = true;
         s.save(&p).unwrap();
         assert_eq!(Settings::load(&p), s);
+    }
+
+    #[test]
+    fn picker_default_is_hex() {
+        assert_eq!(Settings::default().picker.format, PickerFormat::Hex);
+    }
+
+    #[test]
+    fn picker_unknown_format_is_hex() {
+        let d = tempfile::tempdir().unwrap();
+        let p = d.path().join("s.toml");
+        std::fs::write(&p, "theme = \"nord\"\n[picker]\nformat = \"cmyk\"\n").unwrap();
+        let s = Settings::load(&p);
+        assert_eq!(s.picker.format, PickerFormat::Hex);
+        assert_eq!(s.theme, "nord");
+    }
+
+    #[test]
+    fn picker_round_trips() {
+        let d = tempfile::tempdir().unwrap();
+        let p = d.path().join("s.toml");
+        let mut s = Settings::default();
+        s.picker.format = PickerFormat::Hsl;
+        s.save(&p).unwrap();
+        assert_eq!(Settings::load(&p).picker.format, PickerFormat::Hsl);
     }
 
     #[test]
