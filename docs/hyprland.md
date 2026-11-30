@@ -81,8 +81,8 @@ hl.bind("SUPER + CTRL + Print", hl.dsp.exec_cmd("marka capture stop"))
 
 - `volume up|down` and `brightness up|down` take an optional percent (default 5).
 - `marka capture [screen|window|region|stop] [--record] [--delay N]`; bare `capture` opens the toolbar.
-- `just install` puts `marka`, `marka-clip`, `marka-wall`, `marka-net`, `marka-bt` and `marka-lock` in `$PREFIX/bin` (default `~/.local/bin`) and the `marka-clip`/`marka-wall` units in `~/.config/systemd/user/`.
-- First time: `systemctl --user enable --now marka-clip.service marka-wall.service`.
+- `just install` puts `marka`, `marka-clip`, `marka-wall`, `marka-net`, `marka-bt`, `marka-lock` and `marka-idle` in `$PREFIX/bin` (default `~/.local/bin`) and the `marka-clip`/`marka-wall`/`marka-idle` units in `~/.config/systemd/user/`.
+- First time: `systemctl --user enable --now marka-clip.service marka-wall.service marka-idle.service`.
 - `just reload` reinstalls, restarts running daemons and restarts the shell.
 
 ## Lock screen
@@ -99,5 +99,16 @@ hl.bind("SUPER + L", hl.dsp.exec_cmd("marka-lock"), { release = true })
 - `allow_session_lock_restore` lets a relaunched `marka-lock` take over if the locker crashes; without it the session stays stuck locked.
 - PAM uses the `login` service until `sudo just install-pam` adds `/etc/pam.d/marka-lock`.
 - Look and message come from `[lock]` in `settings.toml` (`blur`, `dim`, `message`, `clock`).
+
+## Idle
+
+```sh
+systemctl --user enable --now marka-idle.service
+```
+
+- `marka-idle` dims, turns screens off, locks (`marka-lock`) and suspends after the times in `[idle]` (Settings → Idle). Don't run another idle daemon next to it.
+- Idle inhibitors (Caffeine, video players) hold steps back; they fire within 30 s once the inhibitor goes.
+- `loginctl lock-session` starts `marka-lock`. With `lock_before_sleep`, the screen locks before suspend.
+- Saving `settings.toml` applies the new `[idle]` values live.
 
 Layer namespaces: `marka.osd`, `marka.capture`, `marka.capture.thumbnail`, `marka.tray`, `marka.bar`, `marka.dock`, `marka.dock.menu`, `marka.overview`, `marka.notifications`, `marka.notification-center`.

@@ -4269,9 +4269,11 @@ dependencies = [
 name = "marka-idle"
 version = "0.1.0"
 dependencies = [
+ "env_logger",
  "log",
  "marka-settings",
  "marka-system",
+ "notify-debouncer-mini",
  "smithay-client-toolkit",
  "smol",
 ]

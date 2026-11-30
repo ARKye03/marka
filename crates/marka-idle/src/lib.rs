@@ -1,3 +1,4 @@
+pub mod daemon;
 pub mod dim;
 pub mod engine;
 pub mod wayland;
