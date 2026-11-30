@@ -63,7 +63,8 @@ impl Step4 {
 }
 
 fn parse_after(text: &str) -> Option<u16> {
-    text.trim().parse::<u16>().ok().map(|n| n.clamp(1, 1440))
+    let n = text.trim().parse::<i64>().ok()?;
+    Some(n.clamp(1, 1440) as u16)
 }
 
 /// Invalid text keeps the old value.
@@ -87,6 +88,7 @@ pub(crate) fn toggle_lock_before_sleep(cx: &mut App) {
 pub(crate) struct IdlePage {
     inputs: [Entity<TextInput>; 4],
     save: Option<Task<()>>,
+    dirty: bool,
     _subs: Vec<Subscription>,
 }
 
@@ -106,20 +108,35 @@ impl IdlePage {
             .map(|(&step, input)| {
                 cx.subscribe(input, move |this, input, _: &Changed, cx| {
                     let text = input.read(cx).content().to_string();
-                    let current = step.step(&settings_store::settings(cx).idle).after;
-                    if parse_after(&text).is_none_or(|n| n == current) {
-                        return;
-                    }
-                    settings_store::preview(cx, |s| set_after(s, step, &text));
-                    this.schedule_save(cx);
+                    this.on_minutes(step, &text, cx);
                 })
             })
             .collect();
         subs.push(cx.observe_global::<SettingsStore>(|_, cx| cx.notify()));
+        subs.push(cx.on_release(|this, cx| {
+            if this.dirty {
+                settings_store::save(cx);
+            }
+        }));
         Self {
             inputs,
             save: None,
+            dirty: false,
             _subs: subs,
+        }
+    }
+
+    fn on_minutes(&mut self, step: Step4, text: &str, cx: &mut Context<Self>) {
+        let parsed = parse_after(text);
+        if let Some(n) = parsed
+            && n != step.step(&settings_store::settings(cx).idle).after
+        {
+            settings_store::preview(cx, |s| set_after(s, step, text));
+            self.dirty = true;
+        }
+        let needs_resync = parsed.is_some_and(|n| n.to_string() != text.trim());
+        if self.dirty || needs_resync || self.save.is_some() {
+            self.schedule_save(cx);
         }
     }
 
@@ -127,15 +144,17 @@ impl IdlePage {
         self.save = Some(cx.spawn(async move |this, cx| {
             cx.background_executor().timer(SAVE_DEBOUNCE).await;
             this.update(cx, |this, cx| {
-                settings_store::save(cx);
-                for (step, input) in Step4::ALL.into_iter().zip(&this.inputs) {
-                    let stored = step
-                        .step(&settings_store::settings(cx).idle)
-                        .after
-                        .to_string();
+                this.save = None;
+                if std::mem::take(&mut this.dirty) {
+                    settings_store::save(cx);
+                }
+                // Only valid text is re-set; empty or invalid text is mid-edit and left alone.
+                for input in &this.inputs {
                     input.update(cx, |i, cx| {
-                        if i.content() != stored {
-                            i.set_content(stored, cx);
+                        if let Some(n) = parse_after(i.content())
+                            && i.content() != n.to_string()
+                        {
+                            i.set_content(n.to_string(), cx);
                         }
                     });
                 }
@@ -288,6 +307,78 @@ mod tests {
         cx.run_until_parked();
         assert_eq!(saved_after(&dir), 1440);
         input.read_with(cx, |i, _| assert_eq!(i.content(), "1440"));
+    }
+
+    #[gpui::test]
+    fn clamp_to_one_reshown_even_when_stored_is_one(cx: &mut TestAppContext) {
+        let dir = tempfile::tempdir().unwrap();
+        cx.update(|cx| init(cx, dir.path()));
+        let page = cx.update(|cx| cx.new(IdlePage::new));
+        type_minutes(cx, &page, "1");
+        cx.executor().advance_clock(SAVE_DEBOUNCE);
+        cx.run_until_parked();
+        let input = type_minutes(cx, &page, "0");
+        cx.executor().advance_clock(SAVE_DEBOUNCE);
+        cx.run_until_parked();
+        assert_eq!(saved_after(&dir), 1);
+        input.read_with(cx, |i, _| assert_eq!(i.content(), "1"));
+    }
+
+    #[gpui::test]
+    fn over_u16_shows_1440_even_when_stored_is_1440(cx: &mut TestAppContext) {
+        let dir = tempfile::tempdir().unwrap();
+        cx.update(|cx| init(cx, dir.path()));
+        let page = cx.update(|cx| cx.new(IdlePage::new));
+        type_minutes(cx, &page, "1440");
+        cx.executor().advance_clock(SAVE_DEBOUNCE);
+        cx.run_until_parked();
+        let input = type_minutes(cx, &page, "70000");
+        cx.executor().advance_clock(SAVE_DEBOUNCE);
+        cx.run_until_parked();
+        assert_eq!(saved_after(&dir), 1440);
+        input.read_with(cx, |i, _| assert_eq!(i.content(), "1440"));
+    }
+
+    #[gpui::test]
+    fn invalid_text_after_pending_edit_restarts_debounce_and_is_kept(cx: &mut TestAppContext) {
+        let dir = tempfile::tempdir().unwrap();
+        cx.update(|cx| init(cx, dir.path()));
+        let page = cx.update(|cx| cx.new(IdlePage::new));
+        type_minutes(cx, &page, "3");
+        cx.executor().advance_clock(SAVE_DEBOUNCE * 4 / 5);
+        let input = type_minutes(cx, &page, "");
+        cx.executor().advance_clock(SAVE_DEBOUNCE * 4 / 5);
+        cx.run_until_parked();
+        assert!(!dir.path().join("settings.toml").exists());
+        cx.executor().advance_clock(SAVE_DEBOUNCE / 5);
+        cx.run_until_parked();
+        assert_eq!(saved_after(&dir), 3);
+        input.read_with(cx, |i, _| assert_eq!(i.content(), ""));
+    }
+
+    #[gpui::test]
+    fn resync_leaves_other_fields_mid_edit_alone(cx: &mut TestAppContext) {
+        let dir = tempfile::tempdir().unwrap();
+        cx.update(|cx| init(cx, dir.path()));
+        let page = cx.update(|cx| cx.new(IdlePage::new));
+        let other = page.read_with(cx, |p, _| p.inputs[0].clone());
+        other.update(cx, |i, cx| i.set_content("", cx));
+        type_minutes(cx, &page, "45");
+        cx.executor().advance_clock(SAVE_DEBOUNCE);
+        cx.run_until_parked();
+        assert_eq!(saved_after(&dir), 45);
+        other.read_with(cx, |i, _| assert_eq!(i.content(), ""));
+    }
+
+    #[gpui::test]
+    fn pending_edit_is_flushed_on_release(cx: &mut TestAppContext) {
+        let dir = tempfile::tempdir().unwrap();
+        cx.update(|cx| init(cx, dir.path()));
+        let page = cx.update(|cx| cx.new(IdlePage::new));
+        type_minutes(cx, &page, "42");
+        assert!(!dir.path().join("settings.toml").exists());
+        cx.update(|_| drop(page));
+        assert_eq!(saved_after(&dir), 42);
     }
 
     #[test]
