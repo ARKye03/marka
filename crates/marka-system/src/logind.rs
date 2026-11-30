@@ -21,6 +21,10 @@ trait Manager {
         mode: &str,
     ) -> zbus::Result<zbus::zvariant::OwnedFd>;
 
+    fn get_session(&self, id: &str) -> zbus::Result<zbus::zvariant::OwnedObjectPath>;
+
+    fn get_session_by_pid(&self, pid: u32) -> zbus::Result<zbus::zvariant::OwnedObjectPath>;
+
     #[zbus(property)]
     fn block_inhibited(&self) -> zbus::Result<String>;
 
@@ -127,11 +131,25 @@ impl Logind {
             .await?
             .receive_prepare_for_sleep()
             .await?;
-        Ok(stream.filter_map(|signal| signal.args().ok().map(|args| args.start)))
+        Ok(stream.filter_map(|signal| match signal.args() {
+            Ok(args) => Some(args.start),
+            Err(err) => {
+                log::warn!("logind: bad PrepareForSleep args: {err}");
+                None
+            }
+        }))
     }
 
     pub async fn lock_requests(&self) -> zbus::Result<impl Stream<Item = ()>> {
-        let stream = SessionProxy::new(&self.conn)
+        // logind emits Lock on the real session path; the "auto" alias only resolves for calls.
+        let manager = ManagerProxy::new(&self.conn).await?;
+        let path = match manager.get_session_by_pid(std::process::id()).await {
+            Ok(path) => path,
+            Err(_) => manager.get_session("auto").await?,
+        };
+        let stream = SessionProxy::builder(&self.conn)
+            .path(path)?
+            .build()
             .await?
             .receive_lock_signal()
             .await?;
