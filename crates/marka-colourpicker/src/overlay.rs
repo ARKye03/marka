@@ -142,6 +142,7 @@ impl Overlay {
             (f32::from(view.width), f32::from(view.height)),
             footprint(t.shape.border_width),
         );
+        let grid_w = LOUPE + 2. * t.shape.border_width;
         let swatch = |c: [u8; 3]| rgb(u32::from_be_bytes([0, c[0], c[1], c[2]]));
         div()
             .absolute()
@@ -173,8 +174,8 @@ impl Overlay {
             )
             .child(
                 div()
-                    .min_w(px(LOUPE))
-                    .max_w(px(PILL_MAX))
+                    .min_w(px(grid_w))
+                    .max_w(px(PILL_MAX.max(grid_w)))
                     .overflow_hidden()
                     .whitespace_nowrap()
                     .h(px(PILL))

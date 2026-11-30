@@ -23,12 +23,12 @@ fn hsl(rgb: [u8; 3]) -> (u16, u16, u16) {
     }
     let s = d / (1.0 - (2.0 * l - 1.0).abs());
     let h = if max == r {
-        ((g - b) / d).rem_euclid(6.0)
+        ((g - b) / d).rem_euclid(6.0) * 60.0
     } else if max == g {
-        (b - r) / d + 2.0
+        ((b - r) / d + 2.0) * 60.0
     } else {
-        (r - g) / d + 4.0
-    } * 60.0;
+        ((r - g) / d + 4.0) * 60.0
+    };
     // 359.8 rounds to 360, which must read as 0
     (
         (h.round() as u16) % 360,
@@ -66,5 +66,17 @@ mod tests {
             "hsl(240, 100%, 50%)"
         );
         assert_eq!(format([255, 0, 1], PickerFormat::Hsl), "hsl(0, 100%, 50%)");
+    }
+
+    #[test]
+    fn hsl_green_and_blue_max() {
+        assert_eq!(
+            format([0, 255, 0], PickerFormat::Hsl),
+            "hsl(120, 100%, 50%)"
+        );
+        assert_eq!(
+            format([0, 128, 255], PickerFormat::Hsl),
+            "hsl(210, 100%, 50%)"
+        );
     }
 }

@@ -31,21 +31,21 @@ pub fn init(cx: &mut App) {
     overlay::bind_keys(cx);
     register_window(cx, "colourpicker", toggle);
     cx.spawn(async move |cx| {
-        let desktop = Desktop::connect()
+        let desktop = bounded(DBUS_LIMIT, Desktop::connect())
             .await
             .inspect_err(|e| log::warn!("colourpicker: desktop services unavailable: {e}"))
             .ok()
             .map(Arc::new);
-        let clipboard = Clipboard::connect()
+        cx.update(|cx| cx.global_mut::<Picker>().desktop = desktop);
+    })
+    .detach();
+    cx.spawn(async move |cx| {
+        let clipboard = bounded(DBUS_LIMIT, Clipboard::connect())
             .await
             .inspect_err(|e| log::warn!("colourpicker: clipboard unavailable: {e}"))
             .ok()
             .map(Arc::new);
-        cx.update(|cx| {
-            let p = cx.global_mut::<Picker>();
-            p.desktop = desktop;
-            p.clipboard = clipboard;
-        });
+        cx.update(|cx| cx.global_mut::<Picker>().clipboard = clipboard);
     })
     .detach();
 }
@@ -120,20 +120,16 @@ pub(crate) fn copy(cx: &mut App, value: String) {
             .is_ok(),
             None => false,
         };
-        let note = if copied {
-            Note {
-                summary: format!("Copied {value}"),
-                body: String::new(),
-                image: None,
-                file_actions: false,
-            }
+        let (summary, body) = if copied {
+            (format!("Copied {value}"), String::new())
         } else {
-            Note {
-                summary: "Clipboard unavailable".into(),
-                body: value,
-                image: None,
-                file_actions: false,
-            }
+            ("Clipboard unavailable".into(), value)
+        };
+        let note = Note {
+            summary,
+            body,
+            image: None,
+            file_actions: false,
         };
         cx.update(|cx| notify(cx, note));
     })
@@ -180,5 +176,28 @@ mod tests {
         let mut p = Picker::default();
         assert!(begin_open(&mut p));
         assert!(!begin_open(&mut p));
+    }
+
+    #[gpui::test]
+    fn open_is_ignored_while_window_exists(cx: &mut gpui::TestAppContext) {
+        use marka_capture::frame::Format;
+        let frame = Frame {
+            width: 1,
+            height: 1,
+            stride: 4,
+            format: Format::Xrgb8888,
+            bytes: vec![0; 4].into(),
+        };
+        let image = Arc::new(render_image(&frame).unwrap());
+        cx.update(|cx| {
+            marka_ui::theme::apply(cx, marka_ui::theme::builtin(), marka_settings::Mode::Dark);
+            let handle = overlay::open(cx, frame, image, None).unwrap();
+            let mut p = Picker {
+                window: Some(handle),
+                ..Default::default()
+            };
+            assert!(!begin_open(&mut p));
+            assert!(!p.pending);
+        });
     }
 }
