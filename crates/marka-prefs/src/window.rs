@@ -16,7 +16,8 @@ use marka_ui::widgets::{icon, icon_button};
 use crate::State;
 use crate::nav::{Section, grouped};
 use crate::pages::{
-    self, binds::BindsPage, clipboard::ClipPage, lock::LockPage, wallpaper::WallPage,
+    self, binds::BindsPage, clipboard::ClipPage, idle::IdlePage, lock::LockPage,
+    wallpaper::WallPage,
 };
 
 actions!(settings, [Close]);
@@ -65,6 +66,7 @@ pub(crate) struct SettingsView {
     clip: Entity<ClipPage>,
     binds: Entity<BindsPage>,
     lock: Entity<LockPage>,
+    idle: Entity<IdlePage>,
     _subscriptions: [Subscription; 2],
     _live: Option<Subscription>,
 }
@@ -100,6 +102,7 @@ impl SettingsView {
             clip: cx.new(|_| ClipPage::default()),
             binds: cx.new(|_| BindsPage::default()),
             lock: cx.new(LockPage::new),
+            idle: cx.new(IdlePage::new),
             _subscriptions: [on_slider, on_settings],
             _live: marka_quickmenu::observe_live(cx, |_, cx| cx.notify()),
         }
@@ -178,6 +181,7 @@ impl SettingsView {
             &self.clip,
             &self.binds,
             &self.lock,
+            &self.idle,
             t,
             cx,
         )

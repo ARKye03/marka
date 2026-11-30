@@ -3,6 +3,7 @@ pub(crate) mod binds;
 pub(crate) mod clipboard;
 pub(crate) mod display;
 pub(crate) mod dock;
+pub(crate) mod idle;
 pub(crate) mod lock;
 pub(crate) mod notifications;
 pub(crate) mod sound;
@@ -15,6 +16,7 @@ use marka_ui::widgets::icon_button_state;
 
 use self::binds::BindsPage;
 use self::clipboard::ClipPage;
+use self::idle::IdlePage;
 use self::lock::LockPage;
 use self::wallpaper::WallPage;
 
@@ -29,6 +31,7 @@ pub(crate) fn render(
     clip: &Entity<ClipPage>,
     binds: &Entity<BindsPage>,
     lock: &Entity<LockPage>,
+    idle: &Entity<IdlePage>,
     t: &Theme,
     cx: &App,
 ) -> AnyElement {
@@ -37,6 +40,7 @@ pub(crate) fn render(
         Section::Dock => dock::render(t, cx).into_any_element(),
         Section::Display => display::render(t, night, cx).into_any_element(),
         Section::Lock => lock.clone().into_any_element(),
+        Section::Idle => idle.clone().into_any_element(),
         Section::Sound => sound::render(t, cx).into_any_element(),
         Section::Notifications => notifications::render(t, cx).into_any_element(),
         Section::Wallpaper => wall.clone().into_any_element(),
