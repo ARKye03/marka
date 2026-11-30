@@ -1,14 +1,18 @@
+use std::time::Duration;
+
 use gpui::{
-    App, AppContext as _, Context, Entity, IntoElement, Render, Subscription, Window, div,
+    App, AppContext as _, Context, Entity, IntoElement, Render, Subscription, Task, Window, div,
     prelude::*, px,
 };
-use marka_settings::{IdleStep, Settings};
+use marka_settings::{IdleSettings, IdleStep, Settings};
 use marka_ui::input::{Changed, TextInput};
 use marka_ui::settings_store::{self, SettingsStore};
 use marka_ui::theme::ActiveTheme;
 use marka_ui::widgets::checkbox_row;
 
 use super::label;
+
+const SAVE_DEBOUNCE: Duration = Duration::from_millis(500);
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Step4 {
@@ -39,12 +43,12 @@ impl Step4 {
         }
     }
 
-    fn step(self, s: &Settings) -> IdleStep {
+    fn step(self, s: &IdleSettings) -> IdleStep {
         match self {
-            Step4::Dim => s.idle.dim,
-            Step4::ScreenOff => s.idle.screen_off,
-            Step4::Lock => s.idle.lock,
-            Step4::Suspend => s.idle.suspend,
+            Step4::Dim => s.dim,
+            Step4::ScreenOff => s.screen_off,
+            Step4::Lock => s.lock,
+            Step4::Suspend => s.suspend,
         }
     }
 
@@ -58,10 +62,14 @@ impl Step4 {
     }
 }
 
+fn parse_after(text: &str) -> Option<u16> {
+    text.trim().parse::<u16>().ok().map(|n| n.clamp(1, 1440))
+}
+
 /// Invalid text keeps the old value.
 pub(crate) fn set_after(s: &mut Settings, step: Step4, text: &str) {
-    if let Ok(n) = text.trim().parse::<u16>() {
-        step.step_mut(s).after = n.clamp(1, 1440);
+    if let Some(n) = parse_after(text) {
+        step.step_mut(s).after = n;
     }
 }
 
@@ -78,13 +86,14 @@ pub(crate) fn toggle_lock_before_sleep(cx: &mut App) {
 
 pub(crate) struct IdlePage {
     inputs: [Entity<TextInput>; 4],
+    save: Option<Task<()>>,
     _subs: Vec<Subscription>,
 }
 
 impl IdlePage {
     pub(crate) fn new(cx: &mut Context<Self>) -> Self {
         let inputs = Step4::ALL.map(|step| {
-            let after = step.step(settings_store::settings(cx)).after;
+            let after = step.step(&settings_store::settings(cx).idle).after;
             cx.new(|cx| {
                 let mut i = TextInput::new("minutes", cx);
                 i.set_content(after.to_string(), cx);
@@ -95,17 +104,44 @@ impl IdlePage {
             .iter()
             .zip(&inputs)
             .map(|(&step, input)| {
-                cx.subscribe(input, move |_, input, _: &Changed, cx| {
+                cx.subscribe(input, move |this, input, _: &Changed, cx| {
                     let text = input.read(cx).content().to_string();
-                    settings_store::update(cx, |s| set_after(s, step, &text));
+                    let current = step.step(&settings_store::settings(cx).idle).after;
+                    if parse_after(&text).is_none_or(|n| n == current) {
+                        return;
+                    }
+                    settings_store::preview(cx, |s| set_after(s, step, &text));
+                    this.schedule_save(cx);
                 })
             })
             .collect();
         subs.push(cx.observe_global::<SettingsStore>(|_, cx| cx.notify()));
         Self {
             inputs,
+            save: None,
             _subs: subs,
         }
+    }
+
+    fn schedule_save(&mut self, cx: &mut Context<Self>) {
+        self.save = Some(cx.spawn(async move |this, cx| {
+            cx.background_executor().timer(SAVE_DEBOUNCE).await;
+            this.update(cx, |this, cx| {
+                settings_store::save(cx);
+                for (step, input) in Step4::ALL.into_iter().zip(&this.inputs) {
+                    let stored = step
+                        .step(&settings_store::settings(cx).idle)
+                        .after
+                        .to_string();
+                    input.update(cx, |i, cx| {
+                        if i.content() != stored {
+                            i.set_content(stored, cx);
+                        }
+                    });
+                }
+            })
+            .ok();
+        }));
     }
 }
 
@@ -129,7 +165,7 @@ impl Render for IdlePage {
                         &t,
                         step.id(),
                         step.title(),
-                        step.step(settings_store::settings(cx)).enabled,
+                        step.step(&idle).enabled,
                         move |cx| toggle(cx, step),
                     )))
                     .child(
@@ -194,23 +230,64 @@ mod tests {
         );
     }
 
+    fn saved_after(dir: &tempfile::TempDir) -> u16 {
+        Settings::load(&dir.path().join("settings.toml"))
+            .idle
+            .suspend
+            .after
+    }
+
+    fn type_minutes(
+        cx: &mut TestAppContext,
+        page: &Entity<IdlePage>,
+        text: &str,
+    ) -> Entity<TextInput> {
+        let input = page.read_with(cx, |p, _| p.inputs[3].clone());
+        input.update(cx, |i, cx| {
+            i.set_content(text, cx);
+            cx.emit(Changed);
+        });
+        input
+    }
+
     #[gpui::test]
-    fn typing_minutes_saves(cx: &mut TestAppContext) {
+    fn invalid_or_unchanged_text_does_not_write(cx: &mut TestAppContext) {
         let dir = tempfile::tempdir().unwrap();
         cx.update(|cx| init(cx, dir.path()));
         let page = cx.update(|cx| cx.new(IdlePage::new));
-        let input = page.read_with(cx, |p, _| p.inputs[3].clone());
-        input.update(cx, |i, cx| {
-            i.set_content("42", cx);
-            cx.emit(Changed);
-        });
-        assert_eq!(
-            Settings::load(&dir.path().join("settings.toml"))
-                .idle
-                .suspend
-                .after,
-            42
-        );
+        type_minutes(cx, &page, "abc");
+        type_minutes(cx, &page, "60");
+        cx.executor().advance_clock(SAVE_DEBOUNCE);
+        cx.run_until_parked();
+        assert!(!dir.path().join("settings.toml").exists());
+    }
+
+    #[gpui::test]
+    fn typing_minutes_saves_after_debounce(cx: &mut TestAppContext) {
+        let dir = tempfile::tempdir().unwrap();
+        cx.update(|cx| init(cx, dir.path()));
+        let page = cx.update(|cx| cx.new(IdlePage::new));
+        type_minutes(cx, &page, "4");
+        cx.executor().advance_clock(SAVE_DEBOUNCE / 2);
+        type_minutes(cx, &page, "45");
+        cx.executor().advance_clock(SAVE_DEBOUNCE / 2);
+        cx.run_until_parked();
+        assert!(!dir.path().join("settings.toml").exists());
+        cx.executor().advance_clock(SAVE_DEBOUNCE);
+        cx.run_until_parked();
+        assert_eq!(saved_after(&dir), 45);
+    }
+
+    #[gpui::test]
+    fn clamped_value_is_reshown(cx: &mut TestAppContext) {
+        let dir = tempfile::tempdir().unwrap();
+        cx.update(|cx| init(cx, dir.path()));
+        let page = cx.update(|cx| cx.new(IdlePage::new));
+        let input = type_minutes(cx, &page, "9999");
+        cx.executor().advance_clock(SAVE_DEBOUNCE);
+        cx.run_until_parked();
+        assert_eq!(saved_after(&dir), 1440);
+        input.read_with(cx, |i, _| assert_eq!(i.content(), "1440"));
     }
 
     #[test]
