@@ -9,6 +9,8 @@ ExecStart=%h/.local/bin/marka-idle
 Restart=on-failure
 RestartSec=2
 RestartPreventExitStatus=78
+# A marka-lock spawned here must survive a daemon restart.
+KillMode=process
 
 [Install]
 WantedBy=graphical-session.target

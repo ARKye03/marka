@@ -47,9 +47,8 @@ pub fn exit_code(e: &IdleError) -> u8 {
 
 fn lock_command() -> Command {
     let mut cmd = Command::new("marka-lock");
-    cmd.stdin(Stdio::null())
-        .stdout(Stdio::null())
-        .stderr(Stdio::null());
+    // stderr inherits so lock errors reach the journal.
+    cmd.stdin(Stdio::null()).stdout(Stdio::null());
     cmd
 }
 
@@ -127,6 +126,8 @@ pub fn run() -> ExitCode {
         handle: handle.clone(),
     };
     d.idle.set_steps(&steps(&settings));
+    // A previous instance may have died with the outputs off.
+    d.idle.screens(true);
     d.sync_sleep_lock();
 
     let (logind_tx, logind_rx) = channel::channel();
@@ -156,7 +157,10 @@ pub fn run() -> ExitCode {
             handle
                 .insert_source(reload_rx, move |e, _, d| {
                     if let Event::Msg(()) = e {
-                        d.reload(&Settings::load(&marka_settings::default_path()).idle);
+                        match Settings::try_load(&marka_settings::default_path()) {
+                            Ok(s) => d.reload(&s.idle),
+                            Err(e) => log::warn!("idle: keeping current settings: {e}"),
+                        }
                     }
                 })
                 .map_err(|e| e.error.to_string()),
