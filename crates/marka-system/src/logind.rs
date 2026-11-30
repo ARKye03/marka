@@ -1,3 +1,4 @@
+use smol::stream::{Stream, StreamExt};
 use zbus::Connection;
 
 #[zbus::proxy(
@@ -19,6 +20,12 @@ trait Manager {
         why: &str,
         mode: &str,
     ) -> zbus::Result<zbus::zvariant::OwnedFd>;
+
+    #[zbus(property)]
+    fn block_inhibited(&self) -> zbus::Result<String>;
+
+    #[zbus(signal)]
+    fn prepare_for_sleep(&self, start: bool) -> zbus::Result<()>;
 }
 
 #[zbus::proxy(
@@ -32,6 +39,16 @@ trait Session {
     fn terminate(&self) -> zbus::Result<()>;
     fn set_brightness(&self, subsystem: &str, name: &str, value: u32) -> zbus::Result<()>;
     fn set_locked_hint(&self, locked: bool) -> zbus::Result<()>;
+
+    #[zbus(property)]
+    fn locked_hint(&self) -> zbus::Result<bool>;
+
+    #[zbus(signal, name = "Lock")]
+    fn lock_signal(&self) -> zbus::Result<()>;
+}
+
+pub fn has_idle(block_inhibited: &str) -> bool {
+    block_inhibited.split(':').any(|what| what == "idle")
 }
 
 /// Holds a logind inhibitor lock; dropping it releases the lock.
@@ -84,6 +101,43 @@ impl Logind {
         Ok(Inhibitor { _fd: fd })
     }
 
+    pub async fn inhibit_sleep_delay(&self, who: &str, why: &str) -> zbus::Result<Inhibitor> {
+        log::info!("logind: inhibit sleep (delay)");
+        let fd = ManagerProxy::new(&self.conn)
+            .await?
+            .inhibit("sleep", who, why, "delay")
+            .await?;
+        Ok(Inhibitor { _fd: fd })
+    }
+
+    pub async fn idle_inhibited(&self) -> zbus::Result<bool> {
+        let list = ManagerProxy::new(&self.conn)
+            .await?
+            .block_inhibited()
+            .await?;
+        Ok(has_idle(&list))
+    }
+
+    pub async fn locked_hint(&self) -> zbus::Result<bool> {
+        SessionProxy::new(&self.conn).await?.locked_hint().await
+    }
+
+    pub async fn prepare_for_sleep(&self) -> zbus::Result<impl Stream<Item = bool>> {
+        let stream = ManagerProxy::new(&self.conn)
+            .await?
+            .receive_prepare_for_sleep()
+            .await?;
+        Ok(stream.filter_map(|signal| signal.args().ok().map(|args| args.start)))
+    }
+
+    pub async fn lock_requests(&self) -> zbus::Result<impl Stream<Item = ()>> {
+        let stream = SessionProxy::new(&self.conn)
+            .await?
+            .receive_lock_signal()
+            .await?;
+        Ok(stream.map(|_| ()))
+    }
+
     pub async fn lock(&self) -> zbus::Result<()> {
         log::info!("logind: lock");
         SessionProxy::new(&self.conn).await?.lock().await
@@ -118,6 +172,24 @@ impl Logind {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn has_idle_parses_list() {
+        assert!(has_idle("sleep:idle:handle-lid-switch"));
+        assert!(!has_idle("sleep:shutdown"));
+        assert!(!has_idle(""));
+        assert!(!has_idle("idleness"));
+    }
+
+    #[test]
+    #[ignore = "needs system logind"]
+    fn reads_inhibited_and_hint() {
+        smol::block_on(async {
+            let logind = Logind::connect().await.unwrap();
+            assert!(logind.idle_inhibited().await.is_ok());
+            assert!(logind.locked_hint().await.is_ok());
+        });
+    }
 
     #[test]
     #[ignore = "needs system logind"]
