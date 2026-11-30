@@ -1,8 +1,8 @@
 use std::sync::Arc;
 
 use gpui::{
-    App, Bounds, Context, FocusHandle, IntoElement, KeyBinding, MouseButton, MouseDownEvent,
-    MouseMoveEvent, ObjectFit, Pixels, Point, Render, RenderImage, Subscription, Window,
+    App, Bounds, Context, FocusHandle, IntoElement, KeyBinding, MouseButton, MouseMoveEvent,
+    MouseUpEvent, ObjectFit, Pixels, Point, Render, RenderImage, Subscription, Window,
     WindowBackgroundAppearance, WindowBounds, WindowHandle, WindowKind, WindowOptions, actions,
     div, img,
     layer_shell::{Anchor, KeyboardInteractivity, Layer, LayerShellOptions},
@@ -26,6 +26,8 @@ const LOUPE: f32 = CELL * 11.;
 const PILL: f32 = 24.;
 const GAP: f32 = 4.;
 const OFFSET: f32 = 24.;
+// Fits the longest value, e.g. "hsl(240, 100%, 100%)", at text_xs with theme padding.
+const PILL_MAX: f32 = 200.;
 
 pub(crate) fn bind_keys(cx: &mut App) {
     cx.bind_keys([KeyBinding::new("escape", Cancel, Some(CONTEXT))]);
@@ -113,11 +115,11 @@ impl Overlay {
         self.close(window, cx);
     }
 
-    fn right_click(&mut self, _: &MouseDownEvent, window: &mut Window, cx: &mut Context<Self>) {
+    fn right_click(&mut self, _: &MouseUpEvent, window: &mut Window, cx: &mut Context<Self>) {
         self.close(window, cx);
     }
 
-    fn pick(&mut self, ev: &MouseDownEvent, window: &mut Window, cx: &mut Context<Self>) {
+    fn pick(&mut self, ev: &MouseUpEvent, window: &mut Window, cx: &mut Context<Self>) {
         let (x, y) = self.sample_at(ev.position, window);
         let value = format(pixel(&self.frame, x, y), settings(cx).picker.format);
         self.close(window, cx);
@@ -138,7 +140,7 @@ impl Overlay {
         let (left, top) = place(
             (f32::from(pos.x), f32::from(pos.y)),
             (f32::from(view.width), f32::from(view.height)),
-            (LOUPE, LOUPE + GAP + PILL),
+            footprint(t.shape.border_width),
         );
         let swatch = |c: [u8; 3]| rgb(u32::from_be_bytes([0, c[0], c[1], c[2]]));
         div()
@@ -171,7 +173,10 @@ impl Overlay {
             )
             .child(
                 div()
-                    .w(px(LOUPE))
+                    .min_w(px(LOUPE))
+                    .max_w(px(PILL_MAX))
+                    .overflow_hidden()
+                    .whitespace_nowrap()
                     .h(px(PILL))
                     .flex()
                     .items_center()
@@ -185,6 +190,12 @@ impl Overlay {
                     .child(value),
             )
     }
+}
+
+/// Widest and tallest the loupe plus pill can get with a grid border of `border`.
+fn footprint(border: f32) -> (f32, f32) {
+    let grid = LOUPE + 2. * border;
+    (grid.max(PILL_MAX), grid + GAP + PILL)
 }
 
 /// Offset right/down from the cursor, flipped left/up on an axis where it would leave the view.
@@ -209,8 +220,8 @@ impl Render for Overlay {
             .key_context(CONTEXT)
             .track_focus(&self.focus)
             .on_action(cx.listener(Self::cancel))
-            .on_mouse_down(MouseButton::Left, cx.listener(Self::pick))
-            .on_mouse_down(MouseButton::Right, cx.listener(Self::right_click))
+            .on_mouse_up(MouseButton::Left, cx.listener(Self::pick))
+            .on_mouse_up(MouseButton::Right, cx.listener(Self::right_click))
             .on_mouse_move(cx.listener(Self::track))
             .size_full()
             .relative()
@@ -242,5 +253,44 @@ mod tests {
             (794., 516.)
         );
         assert_eq!(place((950., 10.), (1000., 800.), (132., 160.)), (794., 34.));
+    }
+
+    #[test]
+    fn footprint_covers_border_and_widest_pill() {
+        assert_eq!(footprint(4.), (PILL_MAX, 140. + GAP + PILL));
+        assert_eq!(footprint(40.), (212., 212. + GAP + PILL));
+        // 790 + 24 + 200 overflows 1000, so it flips even though the grid alone would fit.
+        assert_eq!(
+            place((790., 10.), (1000., 800.), footprint(4.)),
+            (566., 34.)
+        );
+    }
+
+    #[gpui::test]
+    fn escape_closes_overlay(cx: &mut gpui::TestAppContext) {
+        use marka_capture::frame::Format;
+        let frame = Frame {
+            width: 4,
+            height: 3,
+            stride: 16,
+            format: Format::Xrgb8888,
+            bytes: vec![0; 48].into(),
+        };
+        let image = Arc::new(crate::services::render_image(&frame).unwrap());
+        let weak = Arc::downgrade(&image);
+        cx.update(|cx| {
+            marka_ui::theme::apply(cx, marka_ui::theme::builtin(), marka_settings::Mode::Dark);
+            cx.set_global(Picker::default());
+            bind_keys(cx);
+        });
+        let handle = cx.update(|cx| open(cx, frame, image, None)).unwrap();
+        let vcx = gpui::VisualTestContext::from_window(handle.into(), cx).into_mut();
+        vcx.run_until_parked();
+        vcx.update(|window, cx| window.draw(cx).clear(cx));
+        assert!(weak.upgrade().is_some());
+        vcx.simulate_keystrokes("escape");
+        vcx.run_until_parked();
+        assert_eq!(vcx.cx.update(|cx| cx.windows().len()), 0);
+        assert!(weak.upgrade().is_none());
     }
 }

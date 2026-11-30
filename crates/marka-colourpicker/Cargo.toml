@@ -15,3 +15,6 @@ marka-settings = { path = "../marka-settings" }
 marka-ui = { path = "../marka-ui" }
 marka-hyprland = { path = "../marka-hyprland" }
 marka-system = { path = "../marka-system" }
+
+[dev-dependencies]
+gpui = { workspace = true, features = ["test-support"] }

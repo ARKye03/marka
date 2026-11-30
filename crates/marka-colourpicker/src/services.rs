@@ -58,7 +58,7 @@ pub fn toggle(cx: &mut App) {
         let monitor = focused().await;
         let name = monitor.as_ref().map(|m| m.name.clone());
         let shot = match bounded(CAPTURE_LIMIT, Capturer::output(name, false)).await {
-            Ok(frame) => {
+            Ok(frame) if frame.width > 0 && frame.height > 0 => {
                 let shown = frame.clone();
                 cx.background_executor()
                     .spawn(async move { render_image(&shown) })
@@ -66,6 +66,7 @@ pub fn toggle(cx: &mut App) {
                     .map(|image| (frame, Arc::new(image)))
                     .ok_or_else(|| "unusable frame".to_string())
             }
+            Ok(_) => Err("unusable frame".to_string()),
             Err(e) => Err(e),
         };
         cx.update(|cx| {
@@ -165,7 +166,7 @@ async fn focused() -> Option<MonitorInfo> {
 }
 
 /// GPUI renders `RenderImage` as BGRA, so the packed frame bytes go in unswapped.
-fn render_image(frame: &Frame) -> Option<RenderImage> {
+pub(crate) fn render_image(frame: &Frame) -> Option<RenderImage> {
     let buf = ImageBuffer::<Rgba<u8>, _>::from_raw(frame.width, frame.height, frame.bgra_packed())?;
     Some(RenderImage::new(vec![image::Frame::new(buf)]))
 }
