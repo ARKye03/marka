@@ -4268,6 +4268,13 @@ dependencies = [
 [[package]]
 name = "marka-idle"
 version = "0.1.0"
+dependencies = [
+ "log",
+ "marka-settings",
+ "marka-system",
+ "smithay-client-toolkit",
+ "smol",
+]
 
 [[package]]
 name = "marka-ipc"

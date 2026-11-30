@@ -10,3 +10,8 @@ name = "marka_idle"
 name = "marka-idle"
 
 [dependencies]
+log.workspace = true
+marka-settings = { path = "../marka-settings" }
+marka-system = { path = "../marka-system" }
+smithay-client-toolkit = { version = "0.21", default-features = false, features = ["calloop"] }
+smol.workspace = true
