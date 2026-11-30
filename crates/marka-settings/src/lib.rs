@@ -132,14 +132,14 @@ impl Default for IdleSettings {
 #[serde(default)]
 struct RawStep {
     enabled: Option<bool>,
-    after: Option<u16>,
+    after: Option<i64>,
 }
 
 impl RawStep {
     fn over(self, d: IdleStep) -> IdleStep {
         IdleStep {
             enabled: self.enabled.unwrap_or(d.enabled),
-            after: self.after.unwrap_or(d.after),
+            after: self.after.map_or(d.after, |n| n.clamp(1, 1440) as u16),
         }
     }
 }
@@ -812,6 +812,20 @@ mod tests {
         assert_eq!(step(&i.suspend), (true, 60));
         assert_eq!(step(&i.screen_off), (true, 5));
         assert!(i.lock_before_sleep);
+    }
+
+    #[test]
+    fn idle_out_of_range_minutes_clamp_without_parse_failure() {
+        let d = tempfile::tempdir().unwrap();
+        let p = d.path().join("s.toml");
+        std::fs::write(
+            &p,
+            "[idle]\ndim = { after = 70000 }\nlock = { after = -5 }\n",
+        )
+        .unwrap();
+        let i = Settings::try_load(&p).unwrap().idle;
+        assert_eq!(i.dim.after, 1440);
+        assert_eq!(i.lock.after, 1);
     }
 
     #[test]
