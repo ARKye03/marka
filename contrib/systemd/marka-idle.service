@@ -1,0 +1,14 @@
+[Unit]
+Description=Marka idle daemon
+PartOf=graphical-session.target
+After=graphical-session.target
+StartLimitIntervalSec=0
+
+[Service]
+ExecStart=%h/.local/bin/marka-idle
+Restart=on-failure
+RestartSec=2
+RestartPreventExitStatus=78
+
+[Install]
+WantedBy=graphical-session.target

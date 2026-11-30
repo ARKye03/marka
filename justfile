@@ -5,9 +5,9 @@ bindir := prefix / "bin"
 bin := bindir / "marka"
 appdir := env("XDG_DATA_HOME", env("HOME") / ".local/share") / "applications"
 unitdir := env("XDG_CONFIG_HOME", env("HOME") / ".config") / "systemd/user"
-packages := "marka marka-clip marka-wall marka-net marka-bluez marka-lock"
-bins := "marka marka-clip marka-wall marka-net marka-bt marka-lock"
-daemons := "marka-clip marka-wall"
+packages := "marka marka-clip marka-wall marka-net marka-bluez marka-lock marka-idle"
+bins := "marka marka-clip marka-wall marka-net marka-bt marka-lock marka-idle"
+daemons := "marka-clip marka-wall marka-idle"
 
 default:
     @just --list
