@@ -100,6 +100,15 @@ mod tests {
     use super::*;
 
     #[test]
+    fn screens_on_after_sleep_only_once_and_only_if_off() {
+        let mut e = Engine::new();
+        assert!(e.screens_on_after_sleep().is_empty());
+        e.idled(Step::ScreenOff, false);
+        assert_eq!(e.screens_on_after_sleep(), vec![Effect::ScreensOn]);
+        assert!(e.screens_on_after_sleep().is_empty());
+    }
+
+    #[test]
     fn idle_fires_effect() {
         let mut e = Engine::new();
         assert_eq!(e.idled(Step::Lock, false), vec![Effect::Lock]);

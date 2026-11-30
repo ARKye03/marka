@@ -50,7 +50,16 @@ impl fmt::Display for IdleError {
     }
 }
 
-impl std::error::Error for IdleError {}
+impl std::error::Error for IdleError {
+    fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
+        match self {
+            Self::Connect(e) => Some(e),
+            Self::Registry(e) => Some(e),
+            Self::Roundtrip(e) => Some(e),
+            Self::NoNotifier => None,
+        }
+    }
+}
 
 /// Idle notifications and output power on one Wayland connection.
 pub struct Idle {
@@ -60,6 +69,7 @@ pub struct Idle {
     notifier: ExtIdleNotifierV1,
     power: Option<ZwlrOutputPowerManagerV1>,
     notifications: Vec<ExtIdleNotificationV1>,
+    steps: Vec<(Step, Duration)>,
     qh: QueueHandle<Idle>,
     events: Sender<IdleEvent>,
 }
@@ -86,6 +96,7 @@ impl Idle {
             notifier,
             power,
             notifications: Vec::new(),
+            steps: Vec::new(),
             qh,
             events,
         };
@@ -97,6 +108,7 @@ impl Idle {
         for n in self.notifications.drain(..) {
             n.destroy();
         }
+        self.steps = steps.to_vec();
         let Some(seat) = self.seats.seats().next() else {
             return log::warn!("idle: no seat, idle notifications disabled");
         };
@@ -152,13 +164,10 @@ impl Dispatch2<ZwlrOutputPowerV1, Idle> for Global {
         &self,
         _: &mut Idle,
         _: &ZwlrOutputPowerV1,
-        event: zwlr_output_power_v1::Event,
+        _: zwlr_output_power_v1::Event,
         _: &Connection,
         _: &QueueHandle<Idle>,
     ) {
-        if let zwlr_output_power_v1::Event::Failed = event {
-            log::warn!("idle: output power control failed");
-        }
     }
 }
 
@@ -187,7 +196,13 @@ impl SeatHandler for Idle {
         &mut self.seats
     }
 
-    fn new_seat(&mut self, _: &Connection, _: &QueueHandle<Self>, _: WlSeat) {}
+    fn new_seat(&mut self, _: &Connection, _: &QueueHandle<Self>, _: WlSeat) {
+        // set_steps found no seat earlier; arm now that one exists.
+        if self.notifications.is_empty() && !self.steps.is_empty() {
+            let steps = std::mem::take(&mut self.steps);
+            self.set_steps(&steps);
+        }
+    }
 
     fn new_capability(&mut self, _: &Connection, _: &QueueHandle<Self>, _: WlSeat, _: Capability) {}
 

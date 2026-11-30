@@ -123,6 +123,7 @@ pub fn run() -> ExitCode {
 
     let (logind_tx, logind_rx) = channel::channel();
     let (reload_tx, reload_rx) = channel::channel();
+    let reload_path = path.clone();
     let inserted = handle
         .insert_source(source, |_, queue, d| queue.dispatch_pending(&mut d.idle))
         .map_err(|e| e.error.to_string())
@@ -148,7 +149,7 @@ pub fn run() -> ExitCode {
             handle
                 .insert_source(reload_rx, move |e, _, d| {
                     if let Event::Msg(()) = e {
-                        match Settings::try_load(&marka_settings::default_path()) {
+                        match Settings::try_load(&reload_path) {
                             Ok(s) => d.reload(&s.idle),
                             Err(e) => log::warn!("idle: keeping current settings: {e}"),
                         }
@@ -293,9 +294,13 @@ impl Daemon {
                 Effect::ScreensOn => self.idle.screens(true),
                 Effect::Lock => spawn_lock(),
                 Effect::Suspend => {
-                    if let Err(e) = smol::block_on(self.logind.suspend()) {
-                        log::warn!("idle: suspend: {e}");
-                    }
+                    // Off the loop: it must still see PrepareForSleep(true) to lock.
+                    let logind = self.logind.clone();
+                    std::thread::spawn(move || {
+                        if let Err(e) = smol::block_on(logind.suspend()) {
+                            log::warn!("idle: suspend: {e}");
+                        }
+                    });
                 }
             }
         }
