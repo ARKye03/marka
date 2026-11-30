@@ -87,8 +87,12 @@ pub fn run_action(action: Action, cx: &mut App) {
         match lock_command().spawn() {
             Ok(mut child) => {
                 // Blocking wait on its own thread: lock can last hours.
-                std::thread::spawn(move || {
-                    let _ = child.wait();
+                std::thread::spawn(move || match child.wait() {
+                    Ok(status) if !status.success() => {
+                        log::warn!("marka-lock exited with {status}")
+                    }
+                    Ok(_) => {}
+                    Err(e) => log::warn!("wait for marka-lock: {e}"),
                 });
             }
             Err(e) => log::error!("spawn marka-lock: {e}"),

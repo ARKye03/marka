@@ -207,6 +207,11 @@ fn until_now_next_minute() -> Duration {
     until_next_minute(now.second(), now.nanosecond())
 }
 
+/// A PAM success unlocks only a lock the compositor granted and has not ended.
+pub fn may_unlock(is_locked: bool, finished: bool) -> bool {
+    is_locked && !finished
+}
+
 /// Lock surfaces go on every output from the lock request until `finished`, not just once `locked`.
 pub fn takes_new_outputs(lock_held: bool, finished: bool) -> bool {
     lock_held && !finished
@@ -372,12 +377,17 @@ impl App {
             match event {
                 channel::Event::Msg(Ok(())) => {
                     app.ring.finish(true, Instant::now());
-                    match app.lock.as_ref().filter(|l| l.is_locked()) {
+                    let finished = app.finished;
+                    match app
+                        .lock
+                        .as_ref()
+                        .filter(|l| may_unlock(l.is_locked(), finished))
+                    {
                         Some(lock) => {
                             lock.unlock();
                             app.after_unlock();
                         }
-                        None => log::error!("lock: authenticated before the session was locked"),
+                        None => log::error!("lock: authenticated, but the session is not locked"),
                     }
                 }
                 channel::Event::Msg(Err(e)) => {
@@ -426,12 +436,16 @@ impl App {
                 1
             }
         };
+        self.clear_hint();
+        log::info!("lock: unlocked");
+        self.exit.get_or_insert(code);
+    }
+
+    fn clear_hint(&mut self) {
         if let Some(h) = self.hint.take() {
             let _ = h.join();
         }
         set_hint(false);
-        log::info!("lock: unlocked");
-        self.exit = Some(code);
     }
 }
 
@@ -445,6 +459,7 @@ impl SessionLockHandler for App {
     fn finished(&mut self, _: &Connection, _: &QueueHandle<Self>, _: SessionLock) {
         if self.locked {
             log::error!("lock: compositor ended the lock");
+            self.clear_hint();
         } else {
             log::error!("lock: session already locked");
         }
@@ -671,6 +686,14 @@ delegate_dispatch2!(App);
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn pam_success_unlocks_only_a_live_lock() {
+        assert!(may_unlock(true, false));
+        assert!(!may_unlock(true, true));
+        assert!(!may_unlock(false, false));
+        assert!(!may_unlock(false, true));
+    }
 
     #[test]
     fn new_outputs_get_surfaces_while_a_lock_is_pending_or_held() {

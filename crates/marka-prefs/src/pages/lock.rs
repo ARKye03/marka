@@ -119,8 +119,12 @@ impl Render for LockPage {
                         .spawn()
                     {
                         Ok(mut child) => {
-                            std::thread::spawn(move || {
-                                let _ = child.wait();
+                            std::thread::spawn(move || match child.wait() {
+                                Ok(status) if !status.success() => {
+                                    log::warn!("marka-lock exited with {status}")
+                                }
+                                Ok(_) => {}
+                                Err(e) => log::warn!("wait for marka-lock: {e}"),
                             });
                         }
                         Err(e) => log::error!("spawn marka-lock: {e}"),
