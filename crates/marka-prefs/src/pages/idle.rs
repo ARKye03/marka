@@ -142,7 +142,8 @@ impl Render for IdlePage {
                             .bg(t.palette.surface)
                             .text_sm()
                             .child(input.clone()),
-                    ),
+                    )
+                    .child(div().w(px(28.)).child(label(&t, "min"))),
             );
         }
         page.child(checkbox_row(
