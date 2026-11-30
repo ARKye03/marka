@@ -4232,6 +4232,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "marka-colourpicker"
+version = "0.1.0"
+dependencies = [
+ "marka-capture",
+ "marka-settings",
+]
+
+[[package]]
 name = "marka-dock"
 version = "0.1.0"
 dependencies = [

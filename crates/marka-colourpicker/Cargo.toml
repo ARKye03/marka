@@ -1,0 +1,11 @@
+[package]
+name = "marka-colourpicker"
+version = "0.1.0"
+edition.workspace = true
+
+[lib]
+name = "marka_colourpicker"
+
+[dependencies]
+marka-capture = { path = "../marka-capture" }
+marka-settings = { path = "../marka-settings" }
