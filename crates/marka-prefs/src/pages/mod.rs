@@ -6,6 +6,7 @@ pub(crate) mod dock;
 pub(crate) mod idle;
 pub(crate) mod lock;
 pub(crate) mod notifications;
+pub(crate) mod picker;
 pub(crate) mod sound;
 pub(crate) mod wallpaper;
 
@@ -41,6 +42,7 @@ pub(crate) fn render(
         Section::Display => display::render(t, night, cx).into_any_element(),
         Section::Lock => lock.clone().into_any_element(),
         Section::Idle => idle.clone().into_any_element(),
+        Section::Picker => picker::render(t, cx).into_any_element(),
         Section::Sound => sound::render(t, cx).into_any_element(),
         Section::Notifications => notifications::render(t, cx).into_any_element(),
         Section::Wallpaper => wall.clone().into_any_element(),

@@ -23,6 +23,7 @@ pub(crate) enum Section {
     Display,
     Lock,
     Idle,
+    Picker,
     Sound,
     Notifications,
     Binds,
@@ -30,13 +31,14 @@ pub(crate) enum Section {
 }
 
 impl Section {
-    pub(crate) const ALL: [Section; 10] = [
+    pub(crate) const ALL: [Section; 11] = [
         Section::Appearance,
         Section::Wallpaper,
         Section::Dock,
         Section::Display,
         Section::Lock,
         Section::Idle,
+        Section::Picker,
         Section::Sound,
         Section::Notifications,
         Section::Binds,
@@ -51,6 +53,7 @@ impl Section {
             Section::Display => "Display",
             Section::Lock => "Lock",
             Section::Idle => "Idle",
+            Section::Picker => "Colour picker",
             Section::Sound => "Sound",
             Section::Notifications => "Notifications",
             Section::Binds => "Keybinds",
@@ -66,6 +69,7 @@ impl Section {
             Section::Display => "icons/brightness.svg",
             Section::Lock => "icons/lock.svg",
             Section::Idle => "icons/moon.svg",
+            Section::Picker => "icons/pipette.svg",
             Section::Sound => "icons/volume.svg",
             Section::Notifications => "icons/bell.svg",
             Section::Binds => "icons/keyboard.svg",
@@ -79,6 +83,7 @@ impl Section {
             Section::Display
             | Section::Lock
             | Section::Idle
+            | Section::Picker
             | Section::Sound
             | Section::Notifications
             | Section::Binds => Group::System,
@@ -112,7 +117,7 @@ mod tests {
                 (Group::Personalize, vec![Appearance, Wallpaper, Dock]),
                 (
                     Group::System,
-                    vec![Display, Lock, Idle, Sound, Notifications, Binds]
+                    vec![Display, Lock, Idle, Picker, Sound, Notifications, Binds]
                 ),
                 (Group::Services, vec![Clipboard]),
             ]
