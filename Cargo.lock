@@ -4073,6 +4073,7 @@ dependencies = [
  "marka-bluetooth",
  "marka-caffeine",
  "marka-capture-ui",
+ "marka-colourpicker",
  "marka-dock",
  "marka-ipc",
  "marka-network",
@@ -4235,8 +4236,14 @@ dependencies = [
 name = "marka-colourpicker"
 version = "0.1.0"
 dependencies = [
+ "gpui",
+ "image",
+ "log",
  "marka-capture",
+ "marka-hyprland",
  "marka-settings",
+ "marka-system",
+ "marka-ui",
 ]
 
 [[package]]

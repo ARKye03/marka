@@ -1,0 +1,183 @@
+use std::sync::Arc;
+use std::time::Duration;
+
+use gpui::{App, Global, RenderImage, WindowHandle};
+use image::{ImageBuffer, Rgba};
+use marka_capture::desktop::{Desktop, Note};
+use marka_capture::frame::Frame;
+use marka_capture::wayland::Capturer;
+use marka_hyprland::{Hypr, MonitorInfo, parse_monitors};
+use marka_system::{Clipboard, bounded};
+use marka_ui::commands::register_window;
+
+use crate::overlay::{self, Overlay};
+
+const HYPR_LIMIT: Duration = Duration::from_secs(1);
+const CAPTURE_LIMIT: Duration = Duration::from_secs(5);
+const DBUS_LIMIT: Duration = Duration::from_secs(5);
+
+#[derive(Default)]
+pub(crate) struct Picker {
+    pub window: Option<WindowHandle<Overlay>>,
+    pub pending: bool,
+    pub clipboard: Option<Arc<Clipboard>>,
+    pub desktop: Option<Arc<Desktop>>,
+}
+
+impl Global for Picker {}
+
+pub fn init(cx: &mut App) {
+    cx.set_global(Picker::default());
+    overlay::bind_keys(cx);
+    register_window(cx, "colourpicker", toggle);
+    cx.spawn(async move |cx| {
+        let desktop = Desktop::connect()
+            .await
+            .inspect_err(|e| log::warn!("colourpicker: desktop services unavailable: {e}"))
+            .ok()
+            .map(Arc::new);
+        let clipboard = Clipboard::connect()
+            .await
+            .inspect_err(|e| log::warn!("colourpicker: clipboard unavailable: {e}"))
+            .ok()
+            .map(Arc::new);
+        cx.update(|cx| {
+            let p = cx.global_mut::<Picker>();
+            p.desktop = desktop;
+            p.clipboard = clipboard;
+        });
+    })
+    .detach();
+}
+
+pub fn toggle(cx: &mut App) {
+    if close(cx) || !begin_open(cx.global_mut::<Picker>()) {
+        return;
+    }
+    cx.spawn(async move |cx| {
+        let monitor = focused().await;
+        let name = monitor.as_ref().map(|m| m.name.clone());
+        let shot = match bounded(CAPTURE_LIMIT, Capturer::output(name, false)).await {
+            Ok(frame) => {
+                let shown = frame.clone();
+                cx.background_executor()
+                    .spawn(async move { render_image(&shown) })
+                    .await
+                    .map(|image| (frame, Arc::new(image)))
+                    .ok_or_else(|| "unusable frame".to_string())
+            }
+            Err(e) => Err(e),
+        };
+        cx.update(|cx| {
+            cx.global_mut::<Picker>().pending = false;
+            let opened = shot.and_then(|(frame, image)| {
+                overlay::open(cx, frame, image, monitor.as_ref()).map_err(|e| e.to_string())
+            });
+            match opened {
+                Ok(handle) => cx.global_mut::<Picker>().window = Some(handle),
+                Err(e) => notify(
+                    cx,
+                    Note {
+                        summary: "Colour picker unavailable".into(),
+                        body: e,
+                        image: None,
+                        file_actions: false,
+                    },
+                ),
+            }
+        });
+    })
+    .detach();
+}
+
+/// False when the overlay is open or a capture is already in flight.
+pub(crate) fn begin_open(p: &mut Picker) -> bool {
+    if p.window.is_some() || p.pending {
+        return false;
+    }
+    p.pending = true;
+    true
+}
+
+pub(crate) fn close(cx: &mut App) -> bool {
+    let Some(handle) = cx.global_mut::<Picker>().window.take() else {
+        return false;
+    };
+    handle.update(cx, |o, window, _| o.dismiss(window)).is_ok()
+}
+
+pub(crate) fn copy(cx: &mut App, value: String) {
+    let clipboard = cx.global::<Picker>().clipboard.clone();
+    cx.spawn(async move |cx| {
+        let copied = match clipboard {
+            Some(c) => bounded(
+                DBUS_LIMIT,
+                c.put("text/plain;charset=utf-8", value.as_bytes()),
+            )
+            .await
+            .inspect_err(|e| log::warn!("colourpicker: copy: {e}"))
+            .is_ok(),
+            None => false,
+        };
+        let note = if copied {
+            Note {
+                summary: format!("Copied {value}"),
+                body: String::new(),
+                image: None,
+                file_actions: false,
+            }
+        } else {
+            Note {
+                summary: "Clipboard unavailable".into(),
+                body: value,
+                image: None,
+                file_actions: false,
+            }
+        };
+        cx.update(|cx| notify(cx, note));
+    })
+    .detach();
+}
+
+fn notify(cx: &mut App, note: Note) {
+    let Some(desktop) = cx.global::<Picker>().desktop.clone() else {
+        return log::warn!("colourpicker: no notification service: {}", note.summary);
+    };
+    cx.spawn(async move |_| {
+        if let Err(e) = bounded(DBUS_LIMIT, desktop.notify(&note)).await {
+            log::warn!("colourpicker: notify: {e}");
+        }
+    })
+    .detach();
+}
+
+async fn focused() -> Option<MonitorInfo> {
+    let hypr = Hypr::from_env().ok()?;
+    let json = bounded(HYPR_LIMIT, hypr.request("j/monitors"))
+        .await
+        .inspect_err(|e| log::warn!("colourpicker: monitors: {e}"))
+        .ok()?;
+    parse_monitors(&json)
+        .inspect_err(|e| log::warn!("colourpicker: monitors: {e}"))
+        .ok()?
+        .into_iter()
+        .find(|m| m.focused)
+}
+
+/// GPUI renders `RenderImage` as BGRA, so the packed frame bytes go in unswapped.
+fn render_image(frame: &Frame) -> Option<RenderImage> {
+    let buf = ImageBuffer::<Rgba<u8>, _>::from_raw(frame.width, frame.height, frame.bgra_packed())?;
+    Some(RenderImage::new(vec![image::Frame::new(buf)]))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn second_open_while_pending_is_ignored() {
+        let mut p = Picker::default();
+        assert!(begin_open(&mut p));
+        assert!(!begin_open(&mut p));
+    }
+}
