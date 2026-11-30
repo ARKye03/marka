@@ -98,6 +98,75 @@ impl Default for LockSettings {
     }
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+pub struct IdleStep {
+    pub enabled: bool,
+    pub after: u16,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(from = "RawIdle")]
+pub struct IdleSettings {
+    pub lock_before_sleep: bool,
+    pub dim: IdleStep,
+    pub screen_off: IdleStep,
+    pub lock: IdleStep,
+    pub suspend: IdleStep,
+}
+
+impl Default for IdleSettings {
+    fn default() -> Self {
+        let step = |enabled, after| IdleStep { enabled, after };
+        Self {
+            lock_before_sleep: true,
+            dim: step(true, 4),
+            screen_off: step(true, 5),
+            lock: step(true, 30),
+            suspend: step(false, 60),
+        }
+    }
+}
+
+// Partial inline tables must keep each step's own defaults, which a derived Default on IdleStep cannot express.
+#[derive(Default, Deserialize)]
+#[serde(default)]
+struct RawStep {
+    enabled: Option<bool>,
+    after: Option<u16>,
+}
+
+impl RawStep {
+    fn over(self, d: IdleStep) -> IdleStep {
+        IdleStep {
+            enabled: self.enabled.unwrap_or(d.enabled),
+            after: self.after.unwrap_or(d.after),
+        }
+    }
+}
+
+#[derive(Default, Deserialize)]
+#[serde(default)]
+struct RawIdle {
+    lock_before_sleep: Option<bool>,
+    dim: RawStep,
+    screen_off: RawStep,
+    lock: RawStep,
+    suspend: RawStep,
+}
+
+impl From<RawIdle> for IdleSettings {
+    fn from(r: RawIdle) -> Self {
+        let d = Self::default();
+        Self {
+            lock_before_sleep: r.lock_before_sleep.unwrap_or(d.lock_before_sleep),
+            dim: r.dim.over(d.dim),
+            screen_off: r.screen_off.over(d.screen_off),
+            lock: r.lock.over(d.lock),
+            suspend: r.suspend.over(d.suspend),
+        }
+    }
+}
+
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Settings {
@@ -111,6 +180,7 @@ pub struct Settings {
     pub audio_boost: bool,
     pub hyprland: hypr::Hyprland,
     pub lock: LockSettings,
+    pub idle: IdleSettings,
 }
 
 impl Default for Settings {
@@ -125,6 +195,7 @@ impl Default for Settings {
             audio_boost: false,
             hyprland: hypr::Hyprland::default(),
             lock: LockSettings::default(),
+            idle: IdleSettings::default(),
         }
     }
 }
@@ -377,6 +448,14 @@ impl Settings {
         self.night_temp = self.night_temp.clamp(NIGHT_TEMP_MIN, NIGHT_TEMP_MAX);
         self.lock.blur = self.lock.blur.min(100);
         self.lock.dim = self.lock.dim.min(100);
+        for s in [
+            &mut self.idle.dim,
+            &mut self.idle.screen_off,
+            &mut self.idle.lock,
+            &mut self.idle.suspend,
+        ] {
+            s.after = s.after.clamp(1, 1440);
+        }
         self
     }
 }
@@ -685,6 +764,49 @@ mod tests {
             (l.blur, l.dim, l.message.as_str(), l.clock),
             (100, 10, "Hi", false)
         );
+        s.save(&p).unwrap();
+        assert_eq!(Settings::load(&p), s);
+    }
+
+    #[test]
+    fn idle_defaults() {
+        let i = Settings::default().idle;
+        assert!(i.lock_before_sleep);
+        assert_eq!((i.dim.enabled, i.dim.after), (true, 4));
+        assert_eq!((i.screen_off.enabled, i.screen_off.after), (true, 5));
+        assert_eq!((i.lock.enabled, i.lock.after), (true, 30));
+        assert_eq!((i.suspend.enabled, i.suspend.after), (false, 60));
+    }
+
+    #[test]
+    fn idle_parses_inline_tables_and_clamps() {
+        let d = tempfile::tempdir().unwrap();
+        let p = d.path().join("s.toml");
+        std::fs::write(
+            &p,
+            "[idle]\ndim = { enabled = false, after = 0 }\nlock = { after = 5000 }\nsuspend = { enabled = true }\n",
+        )
+        .unwrap();
+        let i = Settings::load(&p).idle;
+        let step = |s: &IdleStep| (s.enabled, s.after);
+        assert_eq!(step(&i.dim), (false, 1));
+        assert_eq!(step(&i.lock), (true, 1440));
+        assert_eq!(step(&i.suspend), (true, 60));
+        assert_eq!(step(&i.screen_off), (true, 5));
+        assert!(i.lock_before_sleep);
+    }
+
+    #[test]
+    fn idle_round_trips() {
+        let d = tempfile::tempdir().unwrap();
+        let p = d.path().join("s.toml");
+        let mut s = Settings::default();
+        s.idle.lock_before_sleep = false;
+        s.idle.dim = IdleStep {
+            enabled: false,
+            after: 9,
+        };
+        s.idle.suspend.enabled = true;
         s.save(&p).unwrap();
         assert_eq!(Settings::load(&p), s);
     }
