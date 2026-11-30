@@ -58,13 +58,33 @@ pub fn spawn_lock() {
         Ok(mut child) => {
             // Blocking wait on its own thread: lock can last hours.
             std::thread::spawn(move || match child.wait() {
-                Ok(status) if !status.success() => log::warn!("marka-lock exited with {status}"),
+                Ok(status) if !status.success() => {
+                    log::log!(
+                        lock_exit_level(status.code()),
+                        "marka-lock exited with {status}"
+                    )
+                }
                 Ok(_) => {}
                 Err(e) => log::warn!("wait for marka-lock: {e}"),
             });
         }
         Err(e) => log::error!("spawn marka-lock: {e}"),
     }
+}
+
+/// marka-lock exits 1 when a lock is already running.
+fn lock_exit_level(code: Option<i32>) -> log::Level {
+    if code == Some(1) {
+        log::Level::Info
+    } else {
+        log::Level::Warn
+    }
+}
+
+/// Whether to lock before sleep, and whether to wait for it: waiting only helps
+/// while the delay inhibitor holds sleep back.
+fn sleep_plan(lock_before_sleep: bool, inhibitor_held: bool) -> Option<bool> {
+    lock_before_sleep.then_some(inhibitor_held)
 }
 
 fn is_settings_file(path: &Path) -> bool {
@@ -293,11 +313,15 @@ impl Daemon {
                 spawn_lock();
             }
             LogindEvent::Sleep(true) => {
-                if self.sleep_lock.is_none() {
+                let Some(wait) =
+                    sleep_plan(self.settings.lock_before_sleep, self.sleep_lock.is_some())
+                else {
                     return;
-                }
+                };
                 spawn_lock();
-                self.wait_locked();
+                if wait {
+                    self.wait_locked();
+                }
                 self.sleep_lock = None;
             }
             LogindEvent::Sleep(false) => {
@@ -364,6 +388,20 @@ mod tests {
         assert!(is_settings_file(Path::new("/c/marka/settings.toml")));
         assert!(!is_settings_file(Path::new("/c/marka/settings.toml.bak")));
         assert!(!is_settings_file(Path::new("/c/marka/.settings.toml.tmp")));
+    }
+
+    #[test]
+    fn locks_before_sleep_even_without_inhibitor() {
+        assert_eq!(sleep_plan(true, true), Some(true));
+        assert_eq!(sleep_plan(true, false), Some(false));
+        assert_eq!(sleep_plan(false, false), None);
+    }
+
+    #[test]
+    fn already_running_lock_is_not_a_warning() {
+        assert_eq!(lock_exit_level(Some(1)), log::Level::Info);
+        assert_eq!(lock_exit_level(Some(2)), log::Level::Warn);
+        assert_eq!(lock_exit_level(None), log::Level::Warn);
     }
 
     #[test]
