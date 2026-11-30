@@ -49,6 +49,7 @@ const LAYER_RULES: &[(&str, &str)] = &[
     ("marka.runner", "animation = \"popin 50%\""),
     ("marka.capture", "no_anim = true"),
     ("marka.capture.thumbnail", "animation = \"slide\""),
+    ("marka.colourpicker", "no_anim = true"),
     ("marka.overview", "animation = \"fade\""),
 ];
 

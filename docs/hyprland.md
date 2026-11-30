@@ -112,4 +112,4 @@ systemctl --user enable --now marka-idle.service
 - `loginctl lock-session` starts `marka-lock`. With `lock_before_sleep`, the screen locks before suspend.
 - Saving `settings.toml` applies the new `[idle]` values live.
 
-Layer namespaces: `marka.osd`, `marka.capture`, `marka.capture.thumbnail`, `marka.tray`, `marka.bar`, `marka.dock`, `marka.dock.menu`, `marka.overview`, `marka.notifications`, `marka.notification-center`.
+Layer namespaces: `marka.osd`, `marka.capture`, `marka.capture.thumbnail`, `marka.colourpicker`, `marka.tray`, `marka.bar`, `marka.dock`, `marka.dock.menu`, `marka.overview`, `marka.notifications`, `marka.notification-center`.
