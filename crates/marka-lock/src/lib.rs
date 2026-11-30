@@ -8,3 +8,4 @@ pub mod pam;
 pub mod password;
 pub mod ring;
 pub mod text;
+pub mod user;

@@ -13,6 +13,7 @@ name = "marka-lock"
 chrono.workspace = true
 cosmic-text = "0.19"
 env_logger.workspace = true
+libc = "0.2"
 log.workspace = true
 marka-capture = { path = "../marka-capture" }
 marka-settings = { path = "../marka-settings" }

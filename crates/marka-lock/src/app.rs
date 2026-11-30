@@ -460,11 +460,12 @@ impl SessionLockHandler for App {
         if self.locked {
             log::error!("lock: compositor ended the lock");
             self.clear_hint();
+            self.exit = Some(1);
         } else {
             log::error!("lock: session already locked");
+            self.exit = Some(marka_system::LOCK_ALREADY_LOCKED);
         }
         self.finished = true;
-        self.exit = Some(1);
     }
 
     fn configure(

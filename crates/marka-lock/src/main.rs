@@ -1,5 +1,6 @@
 use marka_lock::app;
 use marka_lock::look::Look;
+use marka_lock::user;
 use marka_settings::{Settings, default_path, theme};
 use std::process::ExitCode;
 
@@ -8,8 +9,12 @@ fn main() -> ExitCode {
     let s = Settings::load(&default_path());
     let def = theme::find_in(&theme::discover(), &s.theme);
     let look = Look::from_theme(&def, s.mode);
-    let Some(user) = std::env::var("USER").ok().filter(|u| !u.is_empty()) else {
-        log::error!("lock: $USER is not set; refusing to lock");
+    let uid_name = user::uid_name();
+    if uid_name.is_none() {
+        log::warn!("lock: cannot resolve the uid's user, falling back to $USER");
+    }
+    let Some(user) = user::pick(uid_name, std::env::var("USER").ok()) else {
+        log::error!("lock: cannot determine the user; refusing to lock");
         return ExitCode::FAILURE;
     };
     app::run(look, s.lock, user)

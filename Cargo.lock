@@ -4308,6 +4308,7 @@ dependencies = [
  "chrono",
  "cosmic-text",
  "env_logger",
+ "libc",
  "log",
  "marka-capture",
  "marka-settings",

@@ -59,7 +59,7 @@ pub fn spawn_lock() {
             std::thread::spawn(move || match child.wait() {
                 Ok(status) if !status.success() => {
                     log::log!(
-                        lock_exit_level(status.code()),
+                        marka_system::lock_exit_level(status.code()),
                         "marka-lock exited with {status}"
                     )
                 }
@@ -68,15 +68,6 @@ pub fn spawn_lock() {
             });
         }
         Err(e) => log::error!("spawn marka-lock: {e}"),
-    }
-}
-
-/// marka-lock exits 1 when a lock is already running.
-fn lock_exit_level(code: Option<i32>) -> log::Level {
-    if code == Some(1) {
-        log::Level::Info
-    } else {
-        log::Level::Warn
     }
 }
 
@@ -399,13 +390,6 @@ mod tests {
         assert_eq!(sleep_plan(true, true), Some(true));
         assert_eq!(sleep_plan(true, false), Some(false));
         assert_eq!(sleep_plan(false, false), None);
-    }
-
-    #[test]
-    fn already_running_lock_is_not_a_warning() {
-        assert_eq!(lock_exit_level(Some(1)), log::Level::Info);
-        assert_eq!(lock_exit_level(Some(2)), log::Level::Warn);
-        assert_eq!(lock_exit_level(None), log::Level::Warn);
     }
 
     #[test]

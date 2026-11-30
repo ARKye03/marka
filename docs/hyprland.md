@@ -99,6 +99,7 @@ hl.bind("SUPER + L", hl.dsp.exec_cmd("marka-lock"), { release = true })
 - `allow_session_lock_restore` lets a relaunched `marka-lock` take over if the locker crashes; without it the session stays stuck locked.
 - PAM uses the `login` service until `sudo just install-pam` adds `/etc/pam.d/marka-lock`.
 - Look and message come from `[lock]` in `settings.toml` (`blur`, `dim`, `message`, `clock`).
+- Exit codes: `0` unlocked, `1` error, `2` session already locked by another locker.
 
 ## Idle
 
