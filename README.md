@@ -2,6 +2,13 @@
 
 Marka is a desktop shell for Hyprland, written in Rust on [GPUI](https://github.com/zed-industries/zed). One `marka` process draws the bar, dock, launcher, overview, notifications, quick settings and the settings window. The clipboard history, wallpaper, idle handling and lock screen run as separate binaries, so a crash in the shell never takes your lock screen or clipboard down with it.
 
+![Quick settings](.github/assets/quickmenu.webp)
+
+| | |
+|---|---|
+| ![Runner](.github/assets/runner.webp) | ![Clipboard history](.github/assets/clipboard.webp) |
+| ![Notifications and calendar](.github/assets/notifications.webp) | ![Settings with a light theme](.github/assets/settings-light.webp) |
+
 ## Install
 
 You need a Rust toolchain, [just](https://github.com/casey/just) and a Wayland session on Hyprland.
