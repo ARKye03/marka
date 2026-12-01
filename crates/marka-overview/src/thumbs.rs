@@ -41,13 +41,22 @@ pub(crate) fn downscale(frame: &Frame, max_w: u32) -> Frame {
         return frame.clone();
     }
     let h = (u64::from(frame.height) * u64::from(max_w) / u64::from(frame.width)).max(1) as u32;
-    let Some(buf) =
-        ImageBuffer::<Rgba<u8>, _>::from_raw(frame.width, frame.height, frame.bgra_packed())
-    else {
+    // Tightly packed frames resize in place instead of through a full-size copy.
+    let packed;
+    let raw: &[u8] = if frame.stride == frame.width * 4 {
+        &frame.bytes
+    } else {
+        packed = frame.bgra_packed();
+        &packed
+    };
+    let Some(buf) = ImageBuffer::<Rgba<u8>, _>::from_raw(frame.width, frame.height, raw) else {
         return frame.clone();
     };
     // Channel order is irrelevant to a linear resize, so BGRA goes through as RGBA.
-    let small = imageops::thumbnail(&buf, max_w, h);
+    let mut small = imageops::thumbnail(&buf, max_w, h);
+    if frame.format == Format::Xrgb8888 {
+        small.pixels_mut().for_each(|p| p.0[3] = 255);
+    }
     Frame {
         width: max_w,
         height: h,
@@ -89,6 +98,21 @@ mod tests {
         assert_eq!((f.width, f.height), (320, 172));
         assert_eq!(f.stride, 320 * 4);
         assert_eq!(f.bytes.len(), 320 * 172 * 4);
+    }
+
+    #[test]
+    fn downscale_handles_padded_xrgb() {
+        let (w, h, stride) = (640u32, 10u32, 640 * 4 + 64);
+        let src = Frame {
+            width: w,
+            height: h,
+            stride,
+            format: Format::Xrgb8888,
+            bytes: vec![0; (stride * h) as usize].into(),
+        };
+        let f = downscale(&src, 320);
+        assert_eq!((f.width, f.height), (320, 5));
+        assert!(f.bytes.chunks(4).all(|p| p == [0, 0, 0, 255]));
     }
 
     #[test]

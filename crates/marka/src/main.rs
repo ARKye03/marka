@@ -1,6 +1,6 @@
 mod cli;
 
-use std::ffi::OsString;
+use std::ffi::{OsString, c_void};
 use std::os::unix::process::CommandExt;
 use std::process::ExitCode;
 
@@ -33,7 +33,32 @@ fn run_client(req: &Request) -> ExitCode {
     ExitCode::from(out.code)
 }
 
+/// gpui asks wgpu for Vulkan and GL, and GL maps Mesa's whole driver stack (~115 MB RSS) even
+/// though Vulkan draws. glvnd reads its EGL vendor list once per process, so loading it while the
+/// list is empty hides GL from marka; the variable is gone before any thread or child can see it.
+/// Setting `__EGL_VENDOR_LIBRARY_FILENAMES` yourself keeps GL available.
+fn hide_egl_vendors() {
+    const VAR: &str = "__EGL_VENDOR_LIBRARY_FILENAMES";
+    if std::env::var_os(VAR).is_some() {
+        return;
+    }
+    // SAFETY: runs before marka spawns any thread.
+    unsafe { std::env::set_var(VAR, "/nonexistent") };
+    // SAFETY: libEGL's constructor and eglGetDisplay(EGL_DEFAULT_DISPLAY) have no preconditions.
+    if let Ok(egl) = unsafe { libloading::Library::new("libEGL.so.1") } {
+        type GetDisplay = unsafe extern "C" fn(*mut c_void) -> *mut c_void;
+        if let Ok(get_display) = unsafe { egl.get::<GetDisplay>(b"eglGetDisplay\0") } {
+            unsafe { get_display(std::ptr::null_mut()) };
+        }
+        // Unloading would drop glvnd's cached, empty vendor list.
+        std::mem::forget(egl);
+    }
+    // SAFETY: still single-threaded.
+    unsafe { std::env::remove_var(VAR) };
+}
+
 fn run_shell() -> ExitCode {
+    hide_egl_vendors();
     let path = match socket_path() {
         Ok(p) => p,
         Err(e) => {

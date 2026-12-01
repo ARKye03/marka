@@ -4068,6 +4068,7 @@ dependencies = [
  "env_logger",
  "gpui",
  "gpui_platform",
+ "libloading",
  "log",
  "marka-bar",
  "marka-bluetooth",
