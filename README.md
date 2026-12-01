@@ -1,0 +1,51 @@
+# Marka
+
+Marka is a desktop shell for Hyprland, written in Rust on [GPUI](https://github.com/zed-industries/zed). One `marka` process draws the bar, dock, launcher, overview, notifications, quick settings and the settings window. The clipboard history, wallpaper, idle handling and lock screen run as separate binaries, so a crash in the shell never takes your lock screen or clipboard down with it.
+
+## Install
+
+You need a Rust toolchain, [just](https://github.com/casey/just) and a Wayland session on Hyprland.
+
+```sh
+just install                 # binaries to ~/.local/bin, user units to ~/.config/systemd/user
+sudo just install-pam        # PAM service for marka-lock; the lock screen can't check passwords without it
+systemctl --user enable --now marka-clip.service marka-wall.service marka-idle.service
+```
+
+Set `PREFIX` to install somewhere other than `~/.local`. Start the shell itself with `marka`, usually from your Hyprland config.
+
+## Binaries
+
+| Binary | What it does |
+|---|---|
+| `marka` | The shell. Run with a subcommand, it controls the running instance. |
+| `marka-clip` | Clipboard history daemon and CLI ([README](crates/marka-clip/README.md)) |
+| `marka-wall` | Wallpaper daemon |
+| `marka-idle` | Dims, locks and sleeps on idle |
+| `marka-lock` | Lock screen on `ext-session-lock` |
+| `marka-net` | Network CLI |
+| `marka-bt` | Bluetooth CLI ([README](crates/marka-bluez/README.md)) |
+
+## Usage
+
+```sh
+marka -t runner              # toggle a window; same as `marka toggle runner`
+marka volume up 5            # also: down, mute; mic mute; brightness up|down
+marka capture region         # screen, window, region; --record, --delay N; `stop` ends a recording
+marka reload                 # reread settings and theme
+marka restart                # also: quit
+```
+
+Settings live in `~/.config/marka/settings.toml` and are easiest to edit from the settings window (`marka -t settings`). Its Keybinds page writes `~/.config/hypr/marka.lua` and overwrites any hand edits to that file.
+
+## Development
+
+```sh
+just run                     # debug build with RUST_LOG=info
+just check                   # fmt, clippy -D warnings, tests
+just reload                  # reinstall, then restart the shell and running daemons
+```
+
+## License
+
+MIT. See [LICENSE](LICENSE).
