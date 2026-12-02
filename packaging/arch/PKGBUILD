@@ -15,7 +15,8 @@ depends=(
 	'hyprland'
 )
 # rustup: rust-toolchain.toml pins the compiler version
-makedepends=('git' 'rustup')
+# clang: bindgen (pam-sys) needs libclang
+makedepends=('git' 'rustup' 'clang')
 optdepends=(
 	'libjxl: JPEG XL wallpapers (cjxl)'
 	'xdg-utils: open files and links'
