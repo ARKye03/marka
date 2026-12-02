@@ -17,6 +17,8 @@ depends=(
 # rustup: rust-toolchain.toml pins the compiler version
 # clang: bindgen (pam-sys) needs libclang
 makedepends=('git' 'rustup' 'clang')
+# marka-lock text tests need a system font
+checkdepends=('ttf-dejavu')
 optdepends=(
 	'libjxl: JPEG XL wallpapers (cjxl)'
 	'xdg-utils: open files and links'
