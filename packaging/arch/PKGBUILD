@@ -1,0 +1,65 @@
+# Maintainer: ARKye03 <rafa03-dev@proton.me>
+# Release build from this checkout; CI sets pkgver from the git tag.
+
+pkgname=marka
+pkgver=0.1.0
+pkgrel=1
+pkgdesc="Hyprland desktop shell built on GPUI"
+arch=('x86_64')
+url="https://github.com/ARKye03/marka"
+license=('MIT')
+depends=(
+	'glibc' 'gcc-libs' 'systemd-libs' 'dbus' 'pam'
+	'wayland' 'libxkbcommon' 'libxcb' 'vulkan-icd-loader' 'fontconfig' 'freetype2'
+	'alsa-lib' 'libpulse'
+	'hyprland'
+)
+# rustup: rust-toolchain.toml pins the compiler version
+makedepends=('git' 'rustup')
+optdepends=(
+	'libjxl: JPEG XL wallpapers (cjxl)'
+	'xdg-utils: open files and links'
+	'wl-screenrec: screen recording'
+)
+provides=('marka')
+conflicts=('marka-git')
+backup=('etc/pam.d/marka-lock')
+install=marka.install
+# rust-lld can't read GCC LTO objects from wayland-backend's C shim
+options=('!lto' '!debug')
+
+_crates=(marka marka-clip marka-wall marka-net marka-bluez marka-lock marka-idle)
+_bins=(marka marka-clip marka-wall marka-net marka-bt marka-lock marka-idle)
+_daemons=(marka-clip marka-wall marka-idle)
+_root="$startdir/../.."
+
+prepare() {
+	cd "$_root"
+	rustup toolchain install
+	cargo fetch --locked --target "$(rustc -vV | sed -n 's|host: ||p')"
+}
+
+build() {
+	cd "$_root"
+	cargo build --frozen --release "${_crates[@]/#/-p}"
+}
+
+check() {
+	cd "$_root"
+	# debug profile: gpui debug_selector, used by view tests, needs debug_assertions
+	cargo test --frozen --workspace
+}
+
+package() {
+	cd "$_root"
+	for b in "${_bins[@]}"; do
+		install -Dm755 "target/release/$b" "$pkgdir/usr/bin/$b"
+	done
+	for d in "${_daemons[@]}"; do
+		sed 's|%h/.local/bin|/usr/bin|' "contrib/systemd/$d.service" |
+			install -Dm644 /dev/stdin "$pkgdir/usr/lib/systemd/user/$d.service"
+	done
+	install -Dm644 contrib/marka-settings.desktop "$pkgdir/usr/share/applications/marka-settings.desktop"
+	install -Dm644 contrib/pam/marka-lock "$pkgdir/etc/pam.d/marka-lock"
+	install -Dm644 LICENSE "$pkgdir/usr/share/licenses/$pkgname/LICENSE"
+}
