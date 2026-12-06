@@ -1,5 +1,6 @@
 use std::collections::HashSet;
 use std::io;
+use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 use std::sync::OnceLock;
 
@@ -13,11 +14,16 @@ fn env(key: &str) -> Option<String> {
     std::env::var(key).ok().filter(|v| !v.is_empty())
 }
 
+fn executable(p: &Path) -> bool {
+    std::fs::metadata(p).is_ok_and(|m| m.is_file() && m.permissions().mode() & 0o111 != 0)
+}
+
 fn in_path(bin: &str) -> bool {
-    if bin.starts_with('/') {
-        return Path::new(bin).exists();
+    if bin.contains('/') {
+        return executable(Path::new(bin));
     }
-    env("PATH").is_some_and(|p| std::env::split_paths(&p).any(|d| d.join(bin).exists()))
+    let path = std::env::var_os("PATH").unwrap_or_else(|| "/bin:/usr/bin".into());
+    std::env::split_paths(&path).any(|d| executable(&d.join(bin)))
 }
 
 pub fn installed() -> bool {
@@ -41,8 +47,17 @@ pub fn xdg_dirs() -> (PathBuf, Vec<PathBuf>, Vec<PathBuf>) {
     (config_home, config, data)
 }
 
+/// First Exec token only: quotes are honoured, field codes and escapes are not.
+fn exec_program(exec: &str) -> &str {
+    let exec = exec.trim();
+    match exec.strip_prefix('"') {
+        Some(rest) => rest.split('"').next().unwrap_or(""),
+        None => exec.split_whitespace().next().unwrap_or(""),
+    }
+}
+
 fn parse_session(id: String, text: &str) -> Option<Session> {
-    let (mut name, mut hidden, mut try_exec) = (None, false, None);
+    let (mut name, mut hidden, mut try_exec, mut exec) = (None, false, None, None);
     let mut in_entry = false;
     for line in text.lines().map(str::trim) {
         if line.starts_with('[') {
@@ -51,42 +66,74 @@ fn parse_session(id: String, text: &str) -> Option<Session> {
             let v = v.trim();
             match k.trim() {
                 "Name" => name = Some(v.to_owned()),
-                "Hidden" | "NoDisplay" => hidden |= v == "true",
+                "Hidden" => hidden = matches!(v, "true" | "True"),
                 "TryExec" => try_exec = Some(v.to_owned()),
+                "Exec" => exec = Some(v.to_owned()),
                 _ => {}
             }
         }
     }
-    if hidden || try_exec.is_some_and(|t| !in_path(&t)) {
+    let exec = exec.filter(|e| !e.is_empty())?;
+    if hidden || try_exec.is_some_and(|t| !in_path(&t)) || !in_path(exec_program(&exec)) {
         return None;
     }
     Some(Session { name: name?, id })
 }
 
-/// A hidden entry in an earlier dir still masks later ones, as in the XDG spec.
+fn is_entry_id(id: &str) -> bool {
+    let word = |c: char| c.is_alphanumeric() || c == '_';
+    let Some(head) = id.strip_suffix("desktop") else {
+        return false;
+    };
+    let mut chars = head.chars();
+    chars.next_back().is_some()
+        && chars.next().is_some_and(word)
+        && chars.all(|c| word(c) || c == '.' || c == '-')
+}
+
+const MAX_DEPTH: usize = 8;
+
+/// Like `uwsm select`: subdirs are walked, ids are the relative path joined with '-'.
+fn collect(root: &Path, dir: &Path, depth: usize, out: &mut Vec<(String, PathBuf)>) {
+    let Ok(rd) = std::fs::read_dir(dir) else {
+        return;
+    };
+    let mut paths: Vec<_> = rd.flatten().map(|e| e.path()).collect();
+    paths.sort();
+    let (dirs, files): (Vec<_>, Vec<_>) = paths.into_iter().partition(|p| p.is_dir());
+    for path in files {
+        let id = path
+            .strip_prefix(root)
+            .ok()
+            .and_then(Path::to_str)
+            .map(|r| r.replace('/', "-"));
+        if let Some(id) = id.filter(|i| i.ends_with(".desktop") && is_entry_id(i)) {
+            out.push((id, path));
+        }
+    }
+    if depth < MAX_DEPTH {
+        for d in dirs {
+            collect(root, &d, depth + 1, out);
+        }
+    }
+}
+
+/// Session ids are `uwsm select` entry ids, `.desktop` suffix included. First dir wins per id.
+/// shortcut: no full desktop-entry validation as uwsm does, only Hidden, TryExec and Exec checks.
 pub fn sessions(data_dirs: &[PathBuf]) -> Vec<Session> {
     let mut seen = HashSet::new();
     let mut out = Vec::new();
     for dir in data_dirs {
-        let Ok(rd) = std::fs::read_dir(dir.join("wayland-sessions")) else {
-            continue;
-        };
-        let mut files: Vec<_> = rd.flatten().map(|e| e.path()).collect();
-        files.sort();
-        for path in files {
-            let Some(id) = path
-                .file_name()
-                .and_then(|n| n.to_str())
-                .and_then(|n| n.strip_suffix(".desktop"))
-            else {
-                continue;
-            };
-            if !seen.insert(id.to_owned()) {
+        let root = dir.join("wayland-sessions");
+        let mut found = Vec::new();
+        collect(&root, &root, 0, &mut found);
+        for (id, path) in found {
+            if !seen.insert(id.clone()) {
                 continue;
             }
             if let Some(s) = std::fs::read_to_string(&path)
                 .ok()
-                .and_then(|t| parse_session(id.to_owned(), &t))
+                .and_then(|t| parse_session(id, &t))
             {
                 out.push(s);
             }
@@ -128,18 +175,18 @@ mod tests {
     }
 
     fn write_session(root: &Path, file: &str, body: &str) {
-        let dir = root.join("wayland-sessions");
-        fs::create_dir_all(&dir).unwrap();
-        fs::write(dir.join(file), format!("[Desktop Entry]\n{body}\n")).unwrap();
+        let path = root.join("wayland-sessions").join(file);
+        fs::create_dir_all(path.parent().unwrap()).unwrap();
+        fs::write(path, format!("[Desktop Entry]\n{body}\n")).unwrap();
     }
 
     #[test]
     fn default_id_first_nonempty_line() {
         let d = tempdir().unwrap();
-        write_id(d.path(), "\r\n  hyprland-uwsm  \r\n");
+        write_id(d.path(), "\r\n  hyprland-uwsm.desktop  \r\n");
         assert_eq!(
             default_id(&[d.path().into()], &[]),
-            Some("hyprland-uwsm".into())
+            Some("hyprland-uwsm.desktop".into())
         );
     }
 
@@ -163,29 +210,57 @@ mod tests {
     #[test]
     fn set_default_id_round_trips() {
         let d = tempdir().unwrap();
-        set_default_id(d.path(), "fht-compositor").unwrap();
+        set_default_id(d.path(), "fht-compositor.desktop").unwrap();
         assert_eq!(
             default_id(&[d.path().into()], &[]),
-            Some("fht-compositor".into())
+            Some("fht-compositor.desktop".into())
         );
         assert_eq!(
             fs::read(d.path().join("uwsm/default-id")).unwrap(),
-            b"fht-compositor\n"
+            b"fht-compositor.desktop\n"
         );
     }
 
     #[test]
-    fn sessions_skip_hidden_nodisplay_and_dedup() {
+    fn sessions_skip_hidden_missing_exec_and_dedup() {
         let (user, sys) = (tempdir().unwrap(), tempdir().unwrap());
-        write_session(user.path(), "a.desktop", "Name=A user");
-        write_session(sys.path(), "a.desktop", "Name=A sys");
-        write_session(sys.path(), "b.desktop", "Name=B\nNoDisplay=true");
-        write_session(sys.path(), "c.desktop", "Name=C\nTryExec=/nonexistent");
+        write_session(user.path(), "a.desktop", "Name=A user\nExec=sh");
+        write_session(sys.path(), "a.desktop", "Name=A sys\nExec=sh");
+        write_session(sys.path(), "b.desktop", "Name=B\nExec=sh\nHidden=true");
+        write_session(
+            sys.path(),
+            "c.desktop",
+            "Name=C\nExec=sh\nTryExec=/nonexistent",
+        );
+        write_session(sys.path(), "d.desktop", "Name=D\nExec=/nonexistent --x");
+        write_session(sys.path(), "e.desktop", "Name=E");
+        write_session(sys.path(), "f.desktop", "Name=F\nExec=sh\nNoDisplay=true");
         assert_eq!(
             sessions(&[user.path().into(), sys.path().into()]),
+            [
+                Session {
+                    id: "a.desktop".into(),
+                    name: "A user".into()
+                },
+                Session {
+                    id: "f.desktop".into(),
+                    name: "F".into()
+                },
+            ]
+        );
+    }
+
+    #[test]
+    fn sessions_walk_subdirs_and_reject_bad_ids() {
+        let d = tempdir().unwrap();
+        write_session(d.path(), "sub/x.desktop", "Name=X\nExec=sh");
+        write_session(d.path(), "-bad.desktop", "Name=Bad\nExec=sh");
+        write_session(d.path(), "ok.desktop.bak", "Name=Bak\nExec=sh");
+        assert_eq!(
+            sessions(&[d.path().into()]),
             [Session {
-                id: "a".into(),
-                name: "A user".into()
+                id: "sub-x.desktop".into(),
+                name: "X".into()
             }]
         );
     }
