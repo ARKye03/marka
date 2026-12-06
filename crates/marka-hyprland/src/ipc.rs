@@ -1,5 +1,5 @@
 use std::io::{Error, ErrorKind, Result};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use smol::io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader};
@@ -45,6 +45,10 @@ impl Hypr {
             request_sock: dir.join(".socket.sock"),
             event_sock: dir.join(".socket2.sock"),
         })
+    }
+
+    pub fn request_socket(&self) -> &Path {
+        &self.request_sock
     }
 
     pub async fn request(&self, cmd: &str) -> Result<String> {

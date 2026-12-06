@@ -4248,6 +4248,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "marka-compositor"
+version = "0.1.0"
+dependencies = [
+ "log",
+ "marka-hyprland",
+ "serde",
+ "serde_json",
+ "smol",
+]
+
+[[package]]
 name = "marka-dock"
 version = "0.1.0"
 dependencies = [
