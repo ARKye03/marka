@@ -1,0 +1,14 @@
+[Unit]
+Description=Marka shell
+PartOf=graphical-session.target
+After=graphical-session.target
+StartLimitIntervalSec=0
+
+[Service]
+ExecStart=%h/.local/bin/marka
+Restart=on-failure
+RestartSec=2
+RestartPreventExitStatus=75
+
+[Install]
+WantedBy=graphical-session.target

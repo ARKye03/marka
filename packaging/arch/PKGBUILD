@@ -33,7 +33,7 @@ options=('!lto' '!debug')
 
 _crates=(marka marka-clip marka-wall marka-net marka-bluez marka-lock marka-idle)
 _bins=(marka marka-clip marka-wall marka-net marka-bt marka-lock marka-idle)
-_daemons=(marka-clip marka-wall marka-idle)
+_daemons=(marka marka-clip marka-wall marka-idle)
 _root="$startdir/../.."
 
 prepare() {

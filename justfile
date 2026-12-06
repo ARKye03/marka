@@ -7,7 +7,7 @@ appdir := env("XDG_DATA_HOME", env("HOME") / ".local/share") / "applications"
 unitdir := env("XDG_CONFIG_HOME", env("HOME") / ".config") / "systemd/user"
 packages := "marka marka-clip marka-wall marka-net marka-bluez marka-lock marka-idle"
 bins := "marka marka-clip marka-wall marka-net marka-bt marka-lock marka-idle"
-daemons := "marka-clip marka-wall marka-idle"
+daemons := "marka marka-clip marka-wall marka-idle"
 
 default:
     @just --list
@@ -51,8 +51,10 @@ uninstall:
 # Rebuild, install, and restart the shell and running daemons
 reload: install
     systemctl --user try-restart {{ append(".service", daemons) }}
-    pkill -x marka && while pgrep -x marka >/dev/null; do sleep 0.1; done || true
-    setsid -f {{bin}} >/dev/null 2>&1
+    if ! systemctl --user is-active --quiet marka.service; then \
+        pkill -x marka && while pgrep -x marka >/dev/null; do sleep 0.1; done || true; \
+        setsid -f {{bin}} >/dev/null 2>&1; \
+    fi
 
 clean:
     cargo clean

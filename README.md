@@ -19,7 +19,7 @@ sudo just install-pam        # PAM service for marka-lock; the lock screen can't
 systemctl --user enable --now marka-clip.service marka-wall.service marka-idle.service
 ```
 
-Set `PREFIX` to install somewhere other than `~/.local`. Start the shell itself with `marka`, usually from your Hyprland config.
+Set `PREFIX` to install somewhere other than `~/.local`. Start the shell itself with `marka`, usually from your Hyprland config. Under uwsm, run it as `marka.service` instead ([docs/uwsm.md](docs/uwsm.md)).
 
 ## Binaries
 

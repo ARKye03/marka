@@ -13,6 +13,9 @@ use marka_ui::assets::Assets;
 use marka_ui::theme::{apply, discover, find_in};
 use marka_ui::{commands, settings_store};
 
+/// `EX_TEMPFAIL`: lets the unit's `RestartPreventExitStatus` stop a second bar from looping.
+pub const ALREADY_RUNNING: u8 = 75;
+
 fn main() -> ExitCode {
     env_logger::init();
     match Cli::parse().request() {
@@ -70,7 +73,7 @@ fn run_shell() -> ExitCode {
         Ok(l) => l,
         Err(BindError::AlreadyRunning) => {
             log::error!("marka is already running");
-            std::process::exit(1);
+            std::process::exit(ALREADY_RUNNING.into());
         }
         Err(BindError::Io(e)) => {
             log::error!("cannot bind {}: {e}", path.display());
@@ -181,6 +184,17 @@ fn restart_command(args: impl IntoIterator<Item = OsString>) -> Option<std::proc
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn already_running_code_is_75() {
+        assert_eq!(ALREADY_RUNNING, 75);
+    }
+
+    #[test]
+    fn unit_does_not_restart_on_already_running() {
+        let unit = include_str!("../../../contrib/systemd/marka.service");
+        assert!(unit.contains(&format!("RestartPreventExitStatus={ALREADY_RUNNING}")));
+    }
 
     #[test]
     fn restart_command_keeps_args() {
