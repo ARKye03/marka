@@ -15,6 +15,7 @@ use gpui::{
 };
 use image::{Frame, RgbaImage};
 use marka_apps::{Ranker, icons};
+use marka_i18n::{Msg, tr};
 use marka_search::{ResultIcon, SearchResult};
 use marka_system::{
     ClipState, Clipboard, bounded,
@@ -47,11 +48,9 @@ actions!(
 const CONTEXT: &str = "Runner";
 const CLIP_CONTEXT: &str = "RunnerClip";
 const CLIP_KEY_CONTEXT: &str = "Runner RunnerClip";
-const CLIP_PLACEHOLDER: &str = "Search clipboard";
 const WIDTH: f32 = 600.;
 const ICON_SIZE: f32 = 32.;
 const DEBOUNCE: Duration = Duration::from_millis(150);
-const PLACEHOLDER: &str = "Search apps, files, or type math";
 const FALLBACK_DISPLAY_H: f32 = 1080.;
 const APP_ICON: &str = "icons/apps.svg";
 const FILE_ICON: &str = "icons/docs.svg";
@@ -160,7 +159,7 @@ pub struct Runner {
 
 impl Runner {
     fn new(received: Instant, start: Start, window: &mut Window, cx: &mut Context<Self>) -> Self {
-        let input = cx.new(|cx| TextInput::new(PLACEHOLDER, cx));
+        let input = cx.new(|cx| TextInput::new(tr(Msg::RunnerPlaceholder), cx));
         let sub = cx.subscribe_in(&input, window, |this, _, _: &Changed, window, cx| {
             this.edited_at = Some(Instant::now());
             this.on_input_changed(window, cx);
@@ -245,8 +244,9 @@ impl Runner {
         cx: &mut Context<Self>,
     ) {
         self.file_search = None;
-        self.input
-            .update(cx, |input, cx| input.set_placeholder(CLIP_PLACEHOLDER, cx));
+        self.input.update(cx, |input, cx| {
+            input.set_placeholder(tr(Msg::RunnerClipPlaceholder), cx)
+        });
         let mut page = ClipPage::new(origin);
         page.changes = Some(self.watch_clip(window, cx));
         self.mode = Mode::Clipboard(Box::new(page));
@@ -256,8 +256,9 @@ impl Runner {
     fn leave_clipboard(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.release_clip(window);
         self.mode = Mode::Search;
-        self.input
-            .update(cx, |input, cx| input.set_placeholder(PLACEHOLDER, cx));
+        self.input.update(cx, |input, cx| {
+            input.set_placeholder(tr(Msg::RunnerPlaceholder), cx)
+        });
         self.input.update(cx, |input, cx| input.reset(window, cx));
         self.requery(window, cx);
     }
@@ -951,9 +952,9 @@ impl Render for Runner {
 
 fn section_header(section: Section, t: &Theme) -> AnyElement {
     let label = match section {
-        Section::Math => "MATH",
-        Section::Apps => "APPLICATIONS",
-        Section::Files => "FILES",
+        Section::Math => tr(Msg::RunnerSectionMath),
+        Section::Apps => tr(Msg::RunnerSectionApps),
+        Section::Files => tr(Msg::RunnerSectionFiles),
     };
     div()
         .h(px(HEADER_H))

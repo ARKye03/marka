@@ -2,6 +2,7 @@ use std::ops::Range;
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use gpui::{AnyElement, Context, ObjectFit, ScrollHandle, SharedString, div, img, prelude::*, px};
+use marka_i18n::{Msg, tr};
 use marka_system::clipboard::{ClipState, Entry, EntryKind};
 use marka_ui::{
     segmented::segmented,
@@ -15,7 +16,7 @@ use super::preview::Body;
 use crate::model::{HEADER_H, LIST_PAD, ROW_H};
 use crate::view::Runner;
 
-const SEGMENTED_W: f32 = 260.;
+const SEGMENTED_W: f32 = 300.;
 
 pub(crate) fn now_ms() -> i64 {
     SystemTime::now()
@@ -38,7 +39,7 @@ pub(crate) fn chip(t: &Theme) -> AnyElement {
         .bg(t.palette.primary)
         .text_color(t.palette.primary_foreground)
         .text_sm()
-        .child("Clipboard")
+        .child(tr(Msg::QuickmenuClipboard))
         .into_any_element()
 }
 
@@ -62,9 +63,9 @@ fn kind_icon(kind: EntryKind) -> &'static str {
 
 fn banner(state: PageState) -> Option<(&'static str, bool)> {
     match state {
-        PageState::Daemon(ClipState::Paused) => Some(("Recording paused", true)),
+        PageState::Daemon(ClipState::Paused) => Some((tr(Msg::RunnerBannerPaused), true)),
         PageState::Daemon(ClipState::Unavailable) => {
-            Some(("Not recording: compositor lacks data-control", false))
+            Some((tr(Msg::RunnerBannerNoDataControl), false))
         }
         _ => None,
     }
@@ -73,16 +74,16 @@ fn banner(state: PageState) -> Option<(&'static str, bool)> {
 fn message(page: &ClipPage, query_empty: bool) -> Option<&'static str> {
     match page.state {
         PageState::Loading => Some(""),
-        PageState::Starting => Some("Starting clipboard daemon"),
-        PageState::Unavailable => Some("Clipboard unavailable"),
+        PageState::Starting => Some(tr(Msg::RunnerStarting)),
+        PageState::Unavailable => Some(tr(Msg::ColourpickerClipboardUnavailable)),
         PageState::StartFailed | PageState::Daemon(ClipState::NotRunning) => {
-            Some("Clipboard daemon not running")
+            Some(tr(Msg::RunnerDaemonNotRunning))
         }
         PageState::Daemon(_) if page.model.rows().is_empty() && page.model.loaded() => {
             if query_empty && page.model.filter() == Filter::All {
-                Some("No clipboard history")
+                Some(tr(Msg::RunnerNoHistory))
             } else {
-                Some("No matches")
+                Some(tr(Msg::RunnerNoMatches))
             }
         }
         PageState::Daemon(_) => None,
@@ -149,8 +150,8 @@ fn group_header(group: Group, t: &Theme) -> AnyElement {
         .text_xs()
         .text_color(t.palette.muted_foreground)
         .child(match group {
-            Group::Pinned => "PINNED",
-            Group::Recent => "RECENT",
+            Group::Pinned => tr(Msg::RunnerGroupPinned),
+            Group::Recent => tr(Msg::RunnerGroupRecent),
         })
         .into_any_element()
 }
@@ -197,7 +198,7 @@ fn filter_bar(page: &ClipPage, t: &Theme, cx: &mut Context<Runner>) -> AnyElemen
             )
             .when(resumable, |d| {
                 d.child(
-                    button(t, "clip-resume", "Resume").on_click(
+                    button(t, "clip-resume", tr(Msg::RunnerResume)).on_click(
                         cx.listener(|this, _, window, cx| this.resume_recording(window, cx)),
                     ),
                 )
@@ -228,7 +229,7 @@ pub(crate) fn render(
             .child(text)
             .when(needs_start, |d| {
                 d.child(
-                    button(&t, "clip-start", "Start")
+                    button(&t, "clip-start", tr(Msg::RunnerStart))
                         .on_click(cx.listener(|this, _, window, cx| this.start_daemon(window, cx))),
                 )
             })
@@ -311,7 +312,7 @@ fn preview_column(page: &ClipPage, now: i64, t: &Theme) -> AnyElement {
             .items_center()
             .justify_center()
             .text_color(p.muted_foreground)
-            .child(*text)
+            .child(tr(*text))
             .into_any_element(),
     };
     div()

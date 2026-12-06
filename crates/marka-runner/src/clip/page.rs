@@ -2,6 +2,7 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use gpui::Task;
+use marka_i18n::Msg;
 use marka_system::{
     ClipState, Clipboard, bounded,
     clipboard::{EntryKind, best_mime},
@@ -114,7 +115,7 @@ pub(crate) async fn fetch(
 ) -> (Body, bool) {
     match fetch_raw(&source, id, kind).await {
         Some((mime, data)) => (body(kind, &mime, &data, max_w, max_h), true),
-        None => (Body::Message("Preview unavailable"), false),
+        None => (Body::Message(Msg::RunnerPreviewUnavailable), false),
     }
 }
 

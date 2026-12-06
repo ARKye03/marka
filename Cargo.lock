@@ -4505,6 +4505,7 @@ dependencies = [
  "image",
  "log",
  "marka-apps",
+ "marka-i18n",
  "marka-math",
  "marka-search",
  "marka-settings",

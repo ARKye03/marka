@@ -4,19 +4,19 @@ use std::time::Duration;
 
 use gpui::{RenderImage, SharedString};
 use image::{Frame, RgbaImage, imageops::FilterType};
+use marka_i18n::Msg;
 use marka_system::clipboard::EntryKind;
 
 pub(crate) const TEXT_MAX_BYTES: usize = 64 * 1024;
 pub(crate) const TEXT_MAX_LINES: usize = 500;
 pub(crate) const CACHE_LEN: usize = 8;
 pub(crate) const DEBOUNCE: Duration = Duration::from_millis(60);
-const NO_IMAGE: &str = "Can't preview this image";
 
 #[derive(Clone)]
 pub(crate) enum Body {
     Text(SharedString),
     Image(Arc<RenderImage>),
-    Message(&'static str),
+    Message(Msg),
 }
 
 pub(crate) fn text_body(bytes: &[u8]) -> String {
@@ -123,7 +123,7 @@ pub(crate) fn decode_image(bytes: &[u8], max_w: u32, max_h: u32) -> Option<RgbaI
 pub(crate) fn body(kind: EntryKind, mime: &str, bytes: &[u8], max_w: u32, max_h: u32) -> Body {
     match kind {
         EntryKind::Image => decode_image(bytes, max_w, max_h)
-            .map_or(Body::Message(NO_IMAGE), |i| {
+            .map_or(Body::Message(Msg::RunnerNoImagePreview), |i| {
                 Body::Image(Arc::new(RenderImage::new(vec![Frame::new(i)])))
             }),
         EntryKind::Files => Body::Text(file_lines(&String::from_utf8_lossy(bytes)).into()),
@@ -220,7 +220,7 @@ mod tests {
         assert!(decode_image(&p[..p.len() / 2], 10, 10).is_none());
         assert!(matches!(
             body(EntryKind::Image, "image/png", b"nope", 10, 10),
-            Body::Message("Can't preview this image")
+            Body::Message(Msg::RunnerNoImagePreview)
         ));
     }
 
@@ -241,14 +241,14 @@ mod tests {
     #[test]
     fn cache_evicts_oldest_and_drains() {
         let mut c = PreviewCache::default();
-        let b = |s: &'static str| Body::Message(s);
+        let b = || Body::Message(Msg::RunnerNoImagePreview);
         for id in 1..=8 {
-            assert!(c.insert(id, b("x")).is_none());
+            assert!(c.insert(id, b()).is_none());
         }
-        assert!(c.insert(9, b("nine")).is_some());
+        assert!(c.insert(9, b()).is_some());
         assert!(c.get(1).is_none());
         assert!(c.get(2).is_some());
-        c.insert(10, b("x"));
+        c.insert(10, b());
         assert!(c.get(3).is_none());
         assert!(c.get(2).is_some());
         assert_eq!(c.drain().len(), 8);

@@ -1,5 +1,6 @@
 use std::ops::Range;
 
+use marka_i18n::{Msg, tr, trf};
 use marka_system::clipboard::{Entry, EntryKind};
 
 use crate::model::{ENTRY_H, LIST_PAD, MAX_ROWS, ROW_H};
@@ -47,9 +48,9 @@ impl Filter {
 
     pub(crate) fn label(self) -> &'static str {
         match self {
-            Filter::All => "All",
-            Filter::Text => "Text",
-            Filter::Images => "Images",
+            Filter::All => tr(Msg::RunnerClipAll),
+            Filter::Text => tr(Msg::RunnerClipText),
+            Filter::Images => tr(Msg::RunnerClipImages),
         }
     }
 }
@@ -181,20 +182,20 @@ pub(crate) fn human_size(bytes: u64) -> String {
 pub(crate) fn age(created_at_ms: i64, now_ms: i64) -> String {
     let secs = (now_ms - created_at_ms).max(0) / 1000;
     match secs {
-        0..60 => "just now".into(),
-        60..3600 => format!("{} min ago", secs / 60),
-        3600..86400 => format!("{} h ago", secs / 3600),
-        _ => format!("{} d ago", secs / 86400),
+        0..60 => tr(Msg::RunnerAgoNow).into(),
+        60..3600 => trf(Msg::RunnerAgoMin, &[("n", &(secs / 60))]),
+        3600..86400 => trf(Msg::RunnerAgoH, &[("n", &(secs / 3600))]),
+        _ => trf(Msg::RunnerAgoD, &[("n", &(secs / 86400))]),
     }
 }
 
 pub(crate) fn footer(e: &Entry, now_ms: i64) -> String {
     let kind = match e.kind {
-        EntryKind::Text => "Text",
-        EntryKind::Rich => "Rich text",
-        EntryKind::Image => "Image",
-        EntryKind::Files => "Files",
-        EntryKind::Other => "Other",
+        EntryKind::Text => tr(Msg::RunnerClipText),
+        EntryKind::Rich => tr(Msg::RunnerClipRich),
+        EntryKind::Image => tr(Msg::RunnerClipImage),
+        EntryKind::Files => tr(Msg::RunnerClipFiles),
+        EntryKind::Other => tr(Msg::RunnerClipOther),
     };
     format!(
         "{kind} · {} · {}",
@@ -337,5 +338,20 @@ mod tests {
         let mut x = t(1, false);
         x.size = 31;
         assert_eq!(footer(&x, 120_000), "Text · 31 B · 2 min ago");
+    }
+
+    #[test]
+    fn spanish_labels() {
+        marka_i18n::with_lang(marka_i18n::Lang::Es, || {
+            assert_eq!(Filter::Images.label(), "Imágenes");
+            assert_eq!(age(0, 30_000), "justo ahora");
+            assert_eq!(age(0, 120_000), "hace 2 min");
+            let mut x = e(1, false, EntryKind::Rich);
+            x.size = 2048;
+            assert_eq!(
+                footer(&x, 3 * 3_600_000),
+                "Texto enriquecido · 2.0 KiB · hace 3 h"
+            );
+        });
     }
 }
