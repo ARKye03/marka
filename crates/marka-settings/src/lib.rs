@@ -73,7 +73,7 @@ impl Default for DockSettings {
 fn lenient_true<'de, D: serde::Deserializer<'de>>(d: D) -> Result<bool, D::Error> {
     let raw = serde_json::Value::deserialize(d)?;
     Ok(raw.as_bool().unwrap_or_else(|| {
-        log::warn!("settings: dock.animate must be true or false, got {raw}");
+        log::warn!("settings: expected true or false, got {raw}");
         true
     }))
 }
@@ -183,6 +183,32 @@ pub struct PickerSettings {
     pub format: PickerFormat,
 }
 
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum UnitKind {
+    #[default]
+    Scope,
+    Service,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct UwsmSettings {
+    #[serde(deserialize_with = "lenient_true")]
+    pub launch: bool,
+    #[serde(deserialize_with = "lenient")]
+    pub unit: UnitKind,
+}
+
+impl Default for UwsmSettings {
+    fn default() -> Self {
+        Self {
+            launch: true,
+            unit: UnitKind::default(),
+        }
+    }
+}
+
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Settings {
@@ -198,6 +224,7 @@ pub struct Settings {
     pub lock: LockSettings,
     pub idle: IdleSettings,
     pub picker: PickerSettings,
+    pub uwsm: UwsmSettings,
 }
 
 impl Default for Settings {
@@ -214,6 +241,7 @@ impl Default for Settings {
             lock: LockSettings::default(),
             idle: IdleSettings::default(),
             picker: PickerSettings::default(),
+            uwsm: UwsmSettings::default(),
         }
     }
 }
@@ -841,6 +869,23 @@ mod tests {
         s.idle.suspend.enabled = true;
         s.save(&p).unwrap();
         assert_eq!(Settings::load(&p), s);
+    }
+
+    #[test]
+    fn uwsm_defaults_and_parse() {
+        let d = tempfile::tempdir().unwrap();
+        let p = d.path().join("s.toml");
+        let load = |body: &str| {
+            std::fs::write(&p, body).unwrap();
+            Settings::load(&p).uwsm
+        };
+        let u = load("theme = \"nord\"\n");
+        assert!(u.launch);
+        assert_eq!(u.unit, UnitKind::Scope);
+        assert_eq!(load("[uwsm]\nunit = \"service\"\n").unit, UnitKind::Service);
+        assert_eq!(load("[uwsm]\nunit = \"bogus\"\n").unit, UnitKind::Scope);
+        assert!(!load("[uwsm]\nlaunch = false\n").launch);
+        assert!(load("[uwsm]\nlaunch = \"x\"\n").launch);
     }
 
     #[test]

@@ -4,11 +4,13 @@ use std::time::Instant;
 
 use gpui::{App, AppContext, AsyncApp, Global, WindowHandle};
 use marka_apps::{
-    AppEntry, AppsWatcher, LaunchCounts, Launcher, ScanOptions, app_dirs, scan, watch,
+    AppEntry, AppsWatcher, LaunchCounts, Launcher, ScanOptions, UwsmLaunch, app_dirs, scan, watch,
 };
 use marka_search::{SearchProvider, find_provider};
+use marka_settings::UnitKind;
 use marka_system::Clipboard;
 use marka_ui::commands;
+use marka_ui::settings_store::{self, SettingsStore};
 
 use crate::clip::mode::{ClipOrigin, ClipToggle, clip_toggle};
 use crate::view::{Runner, Start, open_runner};
@@ -114,6 +116,16 @@ pub fn launch_app(cx: &mut App, app: Arc<AppEntry>) {
     services.counts.bump(&app.id);
     let counts = services.counts.clone();
     let launcher = services.launcher.clone();
+    let uwsm = if cx.has_global::<SettingsStore>() {
+        settings_store::settings(cx).uwsm.clone()
+    } else {
+        Default::default()
+    };
+    let mode = match (uwsm.launch, uwsm.unit) {
+        (false, _) => UwsmLaunch::Off,
+        (true, UnitKind::Scope) => UwsmLaunch::Scope,
+        (true, UnitKind::Service) => UwsmLaunch::Service,
+    };
     cx.background_spawn(async move {
         if let Err(e) = counts.save(&LaunchCounts::default_path()) {
             log::warn!("save launch counts: {e}");
@@ -125,7 +137,7 @@ pub fn launch_app(cx: &mut App, app: Arc<AppEntry>) {
             Some(l) => l,
             None => Arc::new(Launcher::detect().await),
         };
-        if let Err(e) = launcher.launch(&app).await {
+        if let Err(e) = launcher.launch(&app, mode).await {
             log::error!("launch {}: {e}", app.id);
         }
     })

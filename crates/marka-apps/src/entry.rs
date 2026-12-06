@@ -16,6 +16,8 @@ pub struct AppEntry {
     pub path: Option<PathBuf>,
     pub startup_wm_class: Option<String>,
     pub actions: Vec<AppAction>,
+    /// Desktop action this entry was derived from by `for_action`.
+    pub action: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -30,6 +32,7 @@ impl AppEntry {
     pub fn for_action(&self, action: &AppAction) -> AppEntry {
         AppEntry {
             exec: action.exec.clone(),
+            action: Some(action.id.clone()),
             ..self.clone()
         }
     }
@@ -154,6 +157,7 @@ pub fn parse_entry(id: &str, contents: &str, desktop: &str) -> Option<AppEntry> 
         path,
         startup_wm_class,
         actions,
+        action: None,
     })
 }
 
@@ -228,6 +232,7 @@ mod tests {
                 path: Some("/opt/foo".into()),
                 startup_wm_class: None,
                 actions: vec![],
+                action: None,
             }
         );
     }
@@ -361,6 +366,7 @@ mod tests {
         };
         let a = e.for_action(&action);
         assert_eq!(a.id, "foo");
+        assert_eq!(a.action.as_deref(), Some("n"));
         assert_eq!(a.exec, ["foo", "--n"]);
         assert_eq!(a.name, e.name);
     }

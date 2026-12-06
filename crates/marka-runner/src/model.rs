@@ -159,6 +159,7 @@ mod tests {
             path: None,
             startup_wm_class: None,
             actions: Vec::new(),
+            action: None,
         })
     }
 
