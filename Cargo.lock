@@ -4444,6 +4444,7 @@ dependencies = [
  "log",
  "marka-system",
  "marka-ui",
+ "zbus 5.19.0",
 ]
 
 [[package]]

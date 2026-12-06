@@ -15,6 +15,7 @@ use crate::view::{PowerMenu, open_menu};
 pub(crate) struct Services {
     pub logind: Option<Arc<Logind>>,
     pub can_hibernate: bool,
+    pub uwsm: bool,
     pub window: Option<WindowHandle<PowerMenu>>,
 }
 
@@ -27,6 +28,18 @@ pub fn init(cx: &mut App) {
     panel::register_panel(cx, "powermenu", close);
 
     cx.spawn(async move |cx| {
+        let uwsm = cx
+            .background_executor()
+            .spawn(async {
+                match zbus::Connection::session().await {
+                    Ok(conn) => marka_system::uwsm::session_active(&conn).await,
+                    Err(e) => {
+                        log::debug!("session bus unavailable; assuming no uwsm: {e}");
+                        false
+                    }
+                }
+            })
+            .await;
         let (logind, can_hibernate) = cx
             .background_executor()
             .spawn(async {
@@ -48,6 +61,7 @@ pub fn init(cx: &mut App) {
             let s = cx.global_mut::<Services>();
             s.logind = logind;
             s.can_hibernate = can_hibernate;
+            s.uwsm = uwsm;
         });
     })
     .detach();
@@ -82,6 +96,19 @@ pub(crate) fn lock_command() -> Command {
     cmd
 }
 
+fn logout_via_uwsm(uwsm_session: bool) -> bool {
+    uwsm_session
+}
+
+fn stop_command() -> Command {
+    let mut cmd = Command::new("uwsm");
+    cmd.arg("stop")
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null());
+    cmd
+}
+
 pub fn run_action(action: Action, cx: &mut App) {
     if action == Action::Lock {
         match lock_command().spawn() {
@@ -99,6 +126,19 @@ pub fn run_action(action: Action, cx: &mut App) {
             Err(e) => log::error!("spawn marka-lock: {e}"),
         }
         return;
+    }
+    if action == Action::Logout && logout_via_uwsm(cx.global::<Services>().uwsm) {
+        match stop_command().spawn() {
+            Ok(mut child) => {
+                std::thread::spawn(move || match child.wait() {
+                    Ok(status) if !status.success() => log::warn!("uwsm stop exited with {status}"),
+                    Ok(_) => {}
+                    Err(e) => log::warn!("wait for uwsm stop: {e}"),
+                });
+                return;
+            }
+            Err(e) => log::warn!("spawn uwsm stop: {e}; using logind"),
+        }
     }
     let Some(logind) = cx.global::<Services>().logind.clone() else {
         log::warn!("logind unavailable; ignoring {action:?}");
@@ -127,5 +167,12 @@ mod tests {
     #[test]
     fn lock_runs_marka_lock() {
         assert_eq!(lock_command().get_program(), "marka-lock");
+    }
+
+    #[test]
+    fn logout_uses_uwsm_only_in_uwsm_session() {
+        assert!(logout_via_uwsm(true));
+        assert!(!logout_via_uwsm(false));
+        assert_eq!(stop_command().get_program(), "uwsm");
     }
 }

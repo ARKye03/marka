@@ -8,3 +8,4 @@ gpui.workspace = true
 log.workspace = true
 marka-ui = { path = "../marka-ui" }
 marka-system = { path = "../marka-system" }
+zbus.workspace = true
