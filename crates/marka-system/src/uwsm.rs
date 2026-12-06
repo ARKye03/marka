@@ -4,6 +4,8 @@ use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 use std::sync::OnceLock;
 
+use zbus::Connection;
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Session {
     pub id: String,
@@ -163,6 +165,76 @@ pub fn set_default_id(config_home: &Path, id: &str) -> io::Result<()> {
     std::fs::write(dir.join("default-id"), format!("{id}\n"))
 }
 
+pub const SERVICES: [&str; 4] = [
+    "marka.service",
+    "marka-clip.service",
+    "marka-wall.service",
+    "marka-idle.service",
+];
+
+const SYSTEMD: &str = "org.freedesktop.systemd1";
+const SYSTEMD_PATH: &str = "/org/freedesktop/systemd1";
+const MANAGER: &str = "org.freedesktop.systemd1.Manager";
+
+type UnitRow = (
+    String,
+    String,
+    String,
+    String,
+    String,
+    String,
+    zbus::zvariant::OwnedObjectPath,
+    u32,
+    String,
+    zbus::zvariant::OwnedObjectPath,
+);
+
+async fn manager<B>(conn: &Connection, method: &str, body: &B) -> zbus::Result<zbus::Message>
+where
+    B: zbus::export::serde::Serialize + zbus::zvariant::DynamicType,
+{
+    conn.call_method(Some(SYSTEMD), SYSTEMD_PATH, Some(MANAGER), method, body)
+        .await
+}
+
+pub async fn session_active(conn: &Connection) -> bool {
+    let units = async {
+        let reply = manager(
+            conn,
+            "ListUnitsByPatterns",
+            &(["active"], ["wayland-wm@*.service"]),
+        )
+        .await?;
+        reply.body().deserialize::<Vec<UnitRow>>()
+    };
+    match units.await {
+        Ok(units) => !units.is_empty(),
+        Err(e) => {
+            log::debug!("uwsm session detection failed: {e}");
+            false
+        }
+    }
+}
+
+pub fn enabled_state(s: &str) -> bool {
+    matches!(s, "enabled" | "enabled-runtime" | "linked" | "alias")
+}
+
+pub async fn unit_enabled(conn: &Connection, unit: &str) -> zbus::Result<bool> {
+    let reply = manager(conn, "GetUnitFileState", &(unit,)).await?;
+    Ok(enabled_state(&reply.body().deserialize::<String>()?))
+}
+
+pub async fn set_unit_enabled(conn: &Connection, unit: &str, on: bool) -> zbus::Result<()> {
+    if on {
+        manager(conn, "EnableUnitFiles", &([unit], false, true)).await?;
+    } else {
+        manager(conn, "DisableUnitFiles", &([unit], false)).await?;
+    }
+    manager(conn, "Reload", &()).await?;
+    Ok(())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -178,6 +250,25 @@ mod tests {
         let path = root.join("wayland-sessions").join(file);
         fs::create_dir_all(path.parent().unwrap()).unwrap();
         fs::write(path, format!("[Desktop Entry]\n{body}\n")).unwrap();
+    }
+
+    #[test]
+    fn enabled_state_maps() {
+        for s in ["enabled", "enabled-runtime", "linked", "alias"] {
+            assert!(enabled_state(s), "{s}");
+        }
+        for s in ["disabled", "static", "masked", ""] {
+            assert!(!enabled_state(s), "{s}");
+        }
+    }
+
+    #[test]
+    #[ignore = "needs a systemd user session bus"]
+    fn live_session_active_answers() {
+        smol::block_on(async {
+            let conn = zbus::Connection::session().await.unwrap();
+            println!("session_active: {}", session_active(&conn).await);
+        })
     }
 
     #[test]
