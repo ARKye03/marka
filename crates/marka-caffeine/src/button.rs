@@ -21,7 +21,8 @@ use crate::{Anchor, Model, Services};
 actions!(caffeine, [Close]);
 
 const CONTEXT: &str = "Caffeine";
-const WIDTH: f32 = 168.;
+// Fits the longest status label ("Se apaga en 1 h 59 min", ~22 chars at text_sm); labels are never truncated.
+const WIDTH: f32 = 208.;
 const ROW_H: f32 = 28.;
 /// Focus follows the mouse, so crossing a tiled window on the way to the popover
 /// deactivates it; it closes only if the pointer is still away after this.

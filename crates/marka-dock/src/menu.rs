@@ -341,6 +341,7 @@ impl DockMenu {
                 (title, *workspace)
             }
             MenuEntry::Action(a) => (a.name.clone().into(), None),
+            MenuEntry::Separator => unreachable!(),
             _ => (entry.fixed_label().unwrap_or_default().into(), None),
         };
         let muted = t.palette.muted_foreground;
