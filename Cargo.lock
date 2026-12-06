@@ -4518,6 +4518,7 @@ name = "marka-settings"
 version = "0.1.0"
 dependencies = [
  "log",
+ "marka-i18n",
  "serde",
  "serde_json",
  "tempfile",
@@ -4581,6 +4582,7 @@ version = "0.1.0"
 dependencies = [
  "gpui",
  "log",
+ "marka-i18n",
  "marka-ipc",
  "marka-settings",
  "tempfile",

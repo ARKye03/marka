@@ -105,6 +105,7 @@ pub fn run() -> ExitCode {
     };
     let handle = event_loop.handle();
     let path = marka_settings::default_path();
+    marka_settings::apply_language(&path);
     let settings = Settings::load(&path).idle;
     let mut d = Daemon {
         idle,

@@ -1,5 +1,5 @@
 use gpui::{App, IntoElement, SharedString, div, prelude::*, px};
-use marka_settings::Mode;
+use marka_settings::{Language, Mode};
 use marka_ui::segmented::segmented;
 use marka_ui::settings_store;
 use marka_ui::theme::{self, Theme, ThemeDef};
@@ -15,6 +15,10 @@ pub(crate) fn select_mode(cx: &mut App, mode: Mode) {
     theme::set_mode(cx, mode);
 }
 
+pub(crate) fn set_language(cx: &mut App, language: Language) {
+    settings_store::update(cx, |s| s.language = language);
+}
+
 fn modes(t: &Theme) -> Vec<(Mode, &'static str, SharedString)> {
     [
         (Mode::Light, "icons/sun.svg", SharedString::from("Light")),
@@ -25,7 +29,7 @@ fn modes(t: &Theme) -> Vec<(Mode, &'static str, SharedString)> {
     .collect()
 }
 
-pub(crate) fn render(themes: &[ThemeDef], t: &Theme) -> impl IntoElement {
+pub(crate) fn render(themes: &[ThemeDef], t: &Theme, cx: &App) -> impl IntoElement {
     let p = t.palette;
     let rows = themes.iter().map(|def| {
         let active = def.id == t.id;
@@ -67,6 +71,20 @@ pub(crate) fn render(themes: &[ThemeDef], t: &Theme) -> impl IntoElement {
             Some(t.mode),
             |mode, _, cx| select_mode(cx, mode),
         ))
+        .child(label("Language"))
+        .child(segmented(
+            t,
+            "language",
+            [
+                (Language::Auto, "Auto"),
+                (Language::En, "English"),
+                (Language::Es, "Español"),
+            ]
+            .map(|(l, text)| (l, "icons/keyboard.svg", SharedString::from(text)))
+            .to_vec(),
+            Some(settings_store::settings(cx).language),
+            |l, _, cx| set_language(cx, l),
+        ))
         .child(label("Theme"))
         .child(
             div()
@@ -80,7 +98,7 @@ pub(crate) fn render(themes: &[ThemeDef], t: &Theme) -> impl IntoElement {
 #[cfg(test)]
 mod tests {
     use gpui::TestAppContext;
-    use marka_settings::Settings;
+    use marka_settings::{Language, Settings};
     use marka_ui::theme::{ActiveTheme, builtin, parse};
 
     use super::*;
@@ -94,6 +112,19 @@ mod tests {
         assert_eq!(shown, [Mode::Light]);
         let both = Theme::new(builtin(), Mode::Dark);
         assert_eq!(modes(&both).len(), 2);
+    }
+
+    #[gpui::test]
+    fn set_language_saves(cx: &mut TestAppContext) {
+        let dir = tempfile::tempdir().unwrap();
+        cx.update(|cx| {
+            init(cx, dir.path());
+            set_language(cx, Language::En);
+        });
+        assert_eq!(
+            Settings::load(&dir.path().join("settings.toml")).language,
+            Language::En
+        );
     }
 
     #[gpui::test]

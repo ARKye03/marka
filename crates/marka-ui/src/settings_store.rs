@@ -35,12 +35,24 @@ impl SettingsStore {
 }
 
 pub fn init(cx: &mut App, path: PathBuf, pins_path: PathBuf) {
+    let loaded = Settings::load(&path);
+    let mut language = loaded.language;
+    marka_i18n::set(marka_i18n::system(language.choice()));
     cx.set_global(SettingsStore::in_memory(
-        Settings::load(&path),
+        loaded,
         path,
         load_pins(&pins_path),
         pins_path,
     ));
+    cx.observe_global::<SettingsStore>(move |cx| {
+        let now = settings(cx).language;
+        if now != language {
+            language = now;
+            marka_i18n::set(marka_i18n::system(now.choice()));
+            cx.refresh_windows();
+        }
+    })
+    .detach();
 }
 
 pub fn settings(cx: &App) -> &Settings {

@@ -34,6 +34,30 @@ where
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
+pub enum Language {
+    #[default]
+    Auto,
+    En,
+    Es,
+}
+
+impl Language {
+    pub fn choice(self) -> Option<marka_i18n::Lang> {
+        match self {
+            Self::Auto => None,
+            Self::En => Some(marka_i18n::Lang::En),
+            Self::Es => Some(marka_i18n::Lang::Es),
+        }
+    }
+}
+
+/// Loads `path` and sets the process language from it; call before emitting user text.
+pub fn apply_language(path: &Path) {
+    marka_i18n::set(marka_i18n::system(Settings::load(path).language.choice()));
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
 pub enum Position {
     Left,
     #[default]
@@ -212,6 +236,8 @@ impl Default for UwsmSettings {
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Settings {
+    #[serde(deserialize_with = "lenient")]
+    pub language: Language,
     pub dnd: bool,
     pub night_light: bool,
     pub night_temp: u16,
@@ -230,6 +256,7 @@ pub struct Settings {
 impl Default for Settings {
     fn default() -> Self {
         Self {
+            language: Language::default(),
             dnd: false,
             night_light: false,
             night_temp: 4000,
@@ -886,6 +913,27 @@ mod tests {
         assert_eq!(load("[uwsm]\nunit = \"bogus\"\n").unit, UnitKind::Scope);
         assert!(!load("[uwsm]\nlaunch = false\n").launch);
         assert!(load("[uwsm]\nlaunch = \"x\"\n").launch);
+    }
+
+    #[test]
+    fn language_parses() {
+        let d = tempfile::tempdir().unwrap();
+        let p = d.path().join("s.toml");
+        let load = |body: &str| {
+            std::fs::write(&p, body).unwrap();
+            Settings::load(&p).language
+        };
+        assert_eq!(load("language = \"es\"\n"), Language::Es);
+        assert_eq!(load("theme = \"nord\"\n"), Language::Auto);
+        assert_eq!(load("language = \"xx\"\n"), Language::Auto);
+        let s = Settings {
+            language: Language::En,
+            ..Settings::default()
+        };
+        s.save(&p).unwrap();
+        assert_eq!(Settings::load(&p).language, Language::En);
+        assert_eq!(Language::Es.choice(), Some(marka_i18n::Lang::Es));
+        assert_eq!(Language::Auto.choice(), None);
     }
 
     #[test]

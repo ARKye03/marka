@@ -40,7 +40,7 @@ pub(crate) fn render(
     cx: &App,
 ) -> AnyElement {
     match section {
-        Section::Appearance => appearance::render(themes, t).into_any_element(),
+        Section::Appearance => appearance::render(themes, t, cx).into_any_element(),
         Section::Dock => dock::render(t, cx).into_any_element(),
         Section::Display => display::render(t, night, cx).into_any_element(),
         Section::Lock => lock.clone().into_any_element(),

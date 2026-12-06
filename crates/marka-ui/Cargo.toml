@@ -5,6 +5,7 @@ edition.workspace = true
 
 [dependencies]
 gpui.workspace = true
+marka-i18n = { path = "../marka-i18n" }
 marka-ipc = { path = "../marka-ipc" }
 marka-settings = { path = "../marka-settings" }
 log.workspace = true

@@ -6,6 +6,7 @@ use std::process::ExitCode;
 
 fn main() -> ExitCode {
     env_logger::init();
+    marka_settings::apply_language(&default_path());
     let s = Settings::load(&default_path());
     let def = theme::find_in(&theme::discover(), &s.theme);
     let look = Look::from_theme(&def, s.mode);
