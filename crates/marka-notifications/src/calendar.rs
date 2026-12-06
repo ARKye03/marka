@@ -1,8 +1,15 @@
 use chrono::{Datelike, Local, NaiveDate};
 use gpui::{Context, IntoElement, Render, Window, div, prelude::*, px};
+use marka_i18n::{month, weekday_short};
 use marka_ui::theme::ActiveTheme;
 
-const WEEKDAYS: [&str; 7] = ["Mo", "Tu", "We", "Th", "Fr", "Sa", "Su"];
+fn title(year: i32, m: u32) -> String {
+    format!("{} {year}", month(m))
+}
+
+fn weekday_header(d: u32) -> String {
+    weekday_short(d).chars().take(2).collect()
+}
 
 /// Monday-first weeks of day numbers, `None` padding outside the month.
 pub fn month_grid(year: i32, month: u32) -> Vec<[Option<u32>; 7]> {
@@ -64,9 +71,7 @@ impl Render for Calendar {
         let today = Local::now().date_naive();
         let is_today =
             |day: u32| (today.year(), today.month(), today.day()) == (self.year, self.month, day);
-        let title = NaiveDate::from_ymd_opt(self.year, self.month, 1)
-            .map(|d| d.format("%B %Y").to_string())
-            .unwrap_or_default();
+        let title = title(self.year, self.month);
         let cell = || {
             div()
                 .flex_1()
@@ -101,7 +106,7 @@ impl Render for Calendar {
             .flex()
             .text_xs()
             .text_color(p.muted_foreground)
-            .children(WEEKDAYS.iter().map(|d| cell().child(*d)));
+            .children((0..7).map(|d| cell().child(weekday_header(d))));
         let weeks = month_grid(self.year, self.month).into_iter().map(|week| {
             div().flex().text_sm().children(week.into_iter().map(|day| {
                 let c = cell().rounded(px(t.shape.inner_radius()));
@@ -155,6 +160,17 @@ mod tests {
             view.read_with(vcx, |c, _| (c.year, c.month)),
             shift_month(y, m, -1)
         );
+    }
+
+    #[test]
+    fn title_and_header_follow_language() {
+        assert_eq!(title(2026, 12), "December 2026");
+        assert_eq!(weekday_header(1), "Tu");
+        marka_i18n::with_lang(marka_i18n::Lang::Es, || {
+            assert_eq!(title(2026, 12), "diciembre 2026");
+            let header: Vec<_> = (0..7).map(weekday_header).collect();
+            assert_eq!(header, ["lu", "ma", "mi", "ju", "vi", "sá", "do"]);
+        });
     }
 
     #[test]

@@ -14,6 +14,7 @@ use gpui::{
     pulsating_between, px, svg,
 };
 use marka_apps::AppEntry;
+use marka_i18n::{Msg, tr};
 use marka_settings::{DockSettings, Position, Visibility};
 use marka_ui::pointer::clear_stale_pointer;
 use marka_ui::settings_store::{self, SettingsStore};
@@ -372,7 +373,7 @@ impl Dock {
             });
 
         let name = if item.name.is_empty() {
-            SharedString::new_static("Unknown")
+            SharedString::new_static(tr(Msg::DockUnknown))
         } else {
             item.name
         };

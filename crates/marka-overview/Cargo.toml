@@ -14,8 +14,10 @@ marka-capture-ui = { path = "../marka-capture-ui" }
 marka-compositor = { path = "../marka-compositor" }
 marka-runner = { path = "../marka-runner" }
 marka-ui = { path = "../marka-ui" }
+marka-i18n = { path = "../marka-i18n" }
 
 [dev-dependencies]
+marka-i18n = { path = "../marka-i18n", features = ["test-util"] }
 gpui = { workspace = true, features = ["test-support"] }
 marka-settings = { path = "../marka-settings" }
 tempfile.workspace = true

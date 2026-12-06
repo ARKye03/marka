@@ -7,6 +7,7 @@ use gpui::{
 };
 use marka_apps::icons::resolve;
 use marka_audio::{Device, Kind, Origin, Snapshot, Stream, Target, display_fraction};
+use marka_i18n::{Msg, tr};
 use marka_ui::{
     popover::{menu_item, menu_label, popover},
     settings_store,
@@ -267,7 +268,7 @@ fn master_row(
 
 fn device_rows(
     t: &Theme,
-    title: &'static str,
+    title: Msg,
     prefix: &'static str,
     kind: Kind,
     devices: &[Device],
@@ -276,7 +277,7 @@ fn device_rows(
     if devices.is_empty() {
         return Vec::new();
     }
-    let mut rows = vec![menu_label(t, title).into_any_element()];
+    let mut rows = vec![menu_label(t, tr(title)).into_any_element()];
     for d in devices {
         let name = d.name.clone();
         let current = default == Some(d.name.as_str());
@@ -332,7 +333,7 @@ impl Render for AudioPage {
                 div()
                     .text_sm()
                     .text_color(t.palette.muted_foreground)
-                    .child("PipeWire/PulseAudio not running"),
+                    .child(tr(Msg::VolumeNotRunning)),
             );
         } else {
             for (target, slider) in MASTER.into_iter().zip(&self.master) {
@@ -349,7 +350,7 @@ impl Render for AudioPage {
             body = body
                 .children(device_rows(
                     &t,
-                    "Output",
+                    Msg::VolumeOutput,
                     "sink",
                     Kind::Sink,
                     &snap.sinks,
@@ -357,14 +358,14 @@ impl Render for AudioPage {
                 ))
                 .children(device_rows(
                     &t,
-                    "Input",
+                    Msg::VolumeInput,
                     "source",
                     Kind::Source,
                     &snap.sources,
                     snap.default_source.as_deref(),
                 ));
             if !snap.streams.is_empty() {
-                body = body.child(menu_label(&t, "Apps"));
+                body = body.child(menu_label(&t, tr(Msg::VolumeApps)));
                 for st in &snap.streams {
                     body = body.child(self.app_row(&t, &snap, st, cx));
                 }
@@ -381,7 +382,7 @@ impl Render for AudioPage {
             .child(checkbox_row(
                 &t,
                 "audio-boost",
-                "Allow above 100%",
+                tr(Msg::VolumeAllowBoost),
                 boost,
                 |cx| settings_store::update(cx, |s| s.audio_boost = !s.audio_boost),
             ))

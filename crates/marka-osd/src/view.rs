@@ -6,6 +6,7 @@ use gpui::{
     prelude::*,
     px, relative, size,
 };
+use marka_i18n::{Msg, tr};
 use marka_ui::theme::{ActiveTheme, Theme};
 use marka_ui::widgets::{icon, pill};
 
@@ -60,18 +61,18 @@ impl OsdView {
 pub(crate) fn caption(osd: &Osd) -> Option<SharedString> {
     let text = match osd {
         Osd::Battery { event, .. } => match event {
-            BatteryEvent::Plugged => "Charging",
-            BatteryEvent::Unplugged => "On battery",
-            BatteryEvent::Low => "Low battery",
-            BatteryEvent::Critical => "Battery critical",
+            BatteryEvent::Plugged => Msg::OsdCharging,
+            BatteryEvent::Unplugged => Msg::OsdOnBattery,
+            BatteryEvent::Low => Msg::OsdLowBattery,
+            BatteryEvent::Critical => Msg::OsdBatteryCritical,
         },
-        Osd::CapsLock(true) => "Caps Lock on",
-        Osd::CapsLock(false) => "Caps Lock off",
-        Osd::MicMute(true) => "Microphone muted",
-        Osd::MicMute(false) => "Microphone on",
+        Osd::CapsLock(true) => Msg::OsdCapsLockOn,
+        Osd::CapsLock(false) => Msg::OsdCapsLockOff,
+        Osd::MicMute(true) => Msg::OsdMicMuted,
+        Osd::MicMute(false) => Msg::OsdMicOn,
         Osd::Volume { .. } | Osd::Brightness(_) | Osd::Layout { .. } => return None,
     };
-    Some(text.into())
+    Some(tr(text).into())
 }
 
 pub(crate) fn percent(level: f32) -> String {
@@ -287,6 +288,20 @@ mod tests {
         for (osd, want) in rows {
             assert_eq!(caption(&osd).as_deref(), want, "{osd:?}");
         }
+    }
+
+    #[test]
+    fn captions_spanish() {
+        marka_i18n::with_lang(marka_i18n::Lang::Es, || {
+            assert_eq!(
+                caption(&Osd::CapsLock(true)).as_deref(),
+                Some("Bloq Mayús activado")
+            );
+            assert_eq!(
+                caption(&Osd::MicMute(true)).as_deref(),
+                Some("Micrófono silenciado")
+            );
+        });
     }
 
     #[test]

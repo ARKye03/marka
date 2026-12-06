@@ -9,6 +9,7 @@ use gpui::{
     prelude::*,
     px, size,
 };
+use marka_i18n::{Msg, tr};
 use marka_ui::pointer::clear_stale_pointer;
 use marka_ui::popover::{menu_item, menu_label};
 use marka_ui::theme::ActiveTheme;
@@ -208,7 +209,7 @@ impl Render for Menu {
                 menu_item(
                     &t,
                     "caffeine-off",
-                    "Turn off",
+                    tr(Msg::CaffeineTurnOff),
                     false,
                     cx.listener(|this, _, window, cx| {
                         crate::stop(cx);

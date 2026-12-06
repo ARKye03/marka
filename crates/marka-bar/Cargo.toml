@@ -9,6 +9,7 @@ chrono.workspace = true
 smol.workspace = true
 log.workspace = true
 marka-ui = { path = "../marka-ui" }
+marka-i18n = { path = "../marka-i18n" }
 marka-compositor = { path = "../marka-compositor" }
 marka-runner = { path = "../marka-runner" }
 marka-quickmenu = { path = "../marka-quickmenu" }
@@ -18,3 +19,6 @@ marka-network = { path = "../marka-network" }
 marka-tray = { path = "../marka-tray" }
 marka-caffeine = { path = "../marka-caffeine" }
 marka-capture-ui = { path = "../marka-capture-ui" }
+
+[dev-dependencies]
+marka-i18n = { path = "../marka-i18n", features = ["test-util"] }

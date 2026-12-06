@@ -10,10 +10,12 @@ zbus.workspace = true
 log.workspace = true
 image = { version = "0.25", default-features = false, features = ["png"] }
 marka-ui = { path = "../marka-ui" }
+marka-i18n = { path = "../marka-i18n" }
 marka-apps = { path = "../marka-apps" }
 marka-sni = { path = "../marka-sni" }
 
 [dev-dependencies]
+marka-i18n = { path = "../marka-i18n", features = ["test-util"] }
 gpui = { workspace = true, features = ["test-support"] }
 tempfile.workspace = true
 marka-settings = { path = "../marka-settings" }

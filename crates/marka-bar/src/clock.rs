@@ -1,15 +1,16 @@
 use std::{sync::Arc, time::Duration};
 
-use chrono::{DateTime, Local, Timelike};
-use gpui::{
-    Context, FontFeatures, IntoElement, Render, SharedString, Task, Window, prelude::*, px,
-};
+use chrono::{DateTime, Datelike, Local, Timelike};
+use gpui::{Context, FontFeatures, IntoElement, Render, Task, Window, prelude::*, px};
 use marka_ui::{theme::ActiveTheme, widgets::pill};
 
-pub const CLOCK_FORMAT: &str = "%H:%M %b %d";
-
 pub fn format_clock(t: &DateTime<Local>) -> String {
-    t.format(CLOCK_FORMAT).to_string()
+    format!(
+        "{} {} {:02}",
+        t.format("%H:%M"),
+        marka_i18n::month_short(t.month()),
+        t.day()
+    )
 }
 
 /// Exactly on a minute boundary this returns 60s, never 0.
@@ -22,27 +23,22 @@ pub fn until_next_minute(t: &DateTime<Local>) -> Duration {
 }
 
 pub struct Clock {
-    text: SharedString,
     _tick: Task<()>,
 }
 
 impl Clock {
     pub fn new(cx: &mut Context<Self>) -> Self {
-        let text = format_clock(&Local::now()).into();
         let tick = cx.spawn(async move |this, cx| {
             loop {
                 let wait = until_next_minute(&Local::now());
                 cx.background_executor().timer(wait).await;
-                let updated = this.update(cx, |clock, cx| {
-                    clock.text = format_clock(&Local::now()).into();
-                    cx.notify();
-                });
+                let updated = this.update(cx, |_, cx| cx.notify());
                 if updated.is_err() {
                     break;
                 }
             }
         });
-        Self { text, _tick: tick }
+        Self { _tick: tick }
     }
 }
 
@@ -57,7 +53,7 @@ impl Render for Clock {
             .px_2()
             .font_features(FontFeatures(Arc::new(vec![("tnum".into(), 1)])))
             .text_color(t.palette.foreground)
-            .child(self.text.clone())
+            .child(format_clock(&Local::now()))
     }
 }
 
@@ -74,6 +70,13 @@ mod tests {
     #[test]
     fn formats_time_and_date() {
         assert_eq!(format_clock(&at(12, 34, 56, 500)), "12:34 Nov 23");
+    }
+
+    #[test]
+    fn formats_spanish_month() {
+        marka_i18n::with_lang(marka_i18n::Lang::Es, || {
+            assert_eq!(format_clock(&at(12, 34, 56, 500)), "12:34 nov 23");
+        });
     }
 
     #[test]

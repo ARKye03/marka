@@ -1,4 +1,5 @@
 use marka_audio::{MAX_BOOST, MAX_NORMAL, Snapshot, Status, Target};
+use marka_i18n::{Msg, tr};
 
 pub(crate) fn max_for(boost: bool) -> f32 {
     if boost { MAX_BOOST } else { MAX_NORMAL }
@@ -14,11 +15,11 @@ pub(crate) fn degraded(s: &Snapshot) -> bool {
 
 pub(crate) fn tile_status(s: &Snapshot) -> String {
     if degraded(s) {
-        return "Unavailable".into();
+        return tr(Msg::QuickmenuUnavailable).into();
     }
     match s.default_device(Target::Speaker) {
-        None => "No output".into(),
-        Some(d) if d.muted => "Muted".into(),
+        None => tr(Msg::VolumeNoOutput).into(),
+        Some(d) if d.muted => tr(Msg::VolumeMuted).into(),
         Some(d) => percent(d.volume),
     }
 }
@@ -87,6 +88,21 @@ mod tests {
         assert!(!tile_active(&snap(Status::Ready, Some((0.64, true)))));
         assert!(!tile_active(&snap(Status::Ready, None)));
         assert!(!tile_active(&snap(Status::Connecting, Some((0.64, false)))));
+    }
+
+    #[test]
+    fn tile_status_spanish() {
+        marka_i18n::with_lang(marka_i18n::Lang::Es, || {
+            assert_eq!(
+                tile_status(&snap(Status::Connecting, None)),
+                "No disponible"
+            );
+            assert_eq!(
+                tile_status(&snap(Status::Ready, Some((0.64, true)))),
+                "Silenciado"
+            );
+            assert_eq!(tile_status(&snap(Status::Ready, None)), "Sin salida");
+        });
     }
 
     #[test]

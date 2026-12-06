@@ -73,3 +73,58 @@ cooler = "▸ Más frío"
 [test]
 count_one = "{n} elemento"
 count_other = "{n} elementos"
+
+[dock]
+new_window = "Nueva ventana"
+pin = "Anclar"
+unpin = "Desanclar"
+close_all = "Cerrar todo"
+unknown = "Desconocido"
+
+[overview]
+untitled = "Sin título"
+
+[osd]
+charging = "Cargando"
+on_battery = "Con batería"
+low_battery = "Batería baja"
+battery_critical = "Batería crítica"
+caps_lock_on = "Bloq Mayús activado"
+caps_lock_off = "Bloq Mayús desactivado"
+mic_muted = "Micrófono silenciado"
+mic_on = "Micrófono activado"
+
+[volume]
+muted = "Silenciado"
+no_output = "Sin salida"
+not_running = "PipeWire/PulseAudio no está en ejecución"
+output = "Salida"
+input = "Entrada"
+apps = "Aplicaciones"
+allow_boost = "Permitir más del 100%"
+
+[caffeine]
+preset_min_15 = "15 min"
+preset_min_30 = "30 min"
+preset_hour_1 = "1 hora"
+preset_hour_2 = "2 horas"
+preset_indefinite = "Indefinidamente"
+off_in_under_min = "Se apaga en <1 min"
+off_in_min = "Se apaga en {m} min"
+off_in_h = "Se apaga en {h} h"
+off_in_h_min = "Se apaga en {h} h {m} min"
+turn_off = "Desactivar"
+
+[tray]
+loading = "Cargando..."
+menu_unavailable = "Menú no disponible"
+none = "No hay apps en la bandeja"
+
+[notifications]
+title = "Notificaciones"
+empty = "No hay notificaciones"
+
+[colourpicker]
+unavailable = "Selector de color no disponible"
+copied = "Copiado {value}"
+clipboard_unavailable = "Portapapeles no disponible"

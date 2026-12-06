@@ -17,6 +17,7 @@ use marka_apps::Matcher;
 use marka_capture::wayland::Capturer;
 use marka_capture_ui::thumbnail::render_image;
 use marka_compositor::{Action, Change, Compositor, Kind, WORKSPACE_COUNT, Window as CompWindow};
+use marka_i18n::{Msg, tr};
 use marka_runner::AppIndex;
 use marka_ui::theme::{ActiveTheme, WORKSPACE_ICONS};
 use marka_ui::widgets::icon;
@@ -375,7 +376,7 @@ fn card_title(w: &CompWindow) -> &str {
         .into_iter()
         .map(|s| s.as_str())
         .find(|s| !s.is_empty())
-        .unwrap_or("Untitled")
+        .unwrap_or(tr(Msg::OverviewUntitled))
 }
 
 impl Render for Overview {
@@ -586,6 +587,16 @@ mod tests {
             focus_history,
             identifier: None,
         }
+    }
+
+    #[test]
+    fn untitled_card_spanish() {
+        let mut w = rect("a", 1, 0);
+        w.title.clear();
+        w.class.clear();
+        marka_i18n::with_lang(marka_i18n::Lang::Es, || {
+            assert_eq!(card_title(&w), "Sin título");
+        });
     }
 
     fn snapshot(active: Option<&str>) -> Snapshot {

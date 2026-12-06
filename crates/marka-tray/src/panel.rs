@@ -14,6 +14,7 @@ use gpui::{
     prelude::*,
     px, size,
 };
+use marka_i18n::{Msg, tr};
 use marka_sni::{Host, ItemId, MenuClient, MenuNode, MenuUpdate, Orientation, ScrollAccum, Status};
 use marka_ui::pointer::clear_stale_pointer;
 use marka_ui::theme::{ActiveTheme, BAR_HEIGHT, Shape};
@@ -504,7 +505,7 @@ impl TrayPanel {
                     .text_sm()
                     .child(view.header()),
             );
-        let note = |text: &'static str| {
+        let note = |text: Msg| {
             div()
                 .h(px(ROW_H))
                 .flex()
@@ -512,12 +513,12 @@ impl TrayPanel {
                 .justify_center()
                 .text_sm()
                 .text_color(t.palette.muted_foreground)
-                .child(text)
+                .child(tr(text))
                 .into_any_element()
         };
         let body = match (&view.load, view.current()) {
-            (Load::Loading, _) => note("Loading..."),
-            (Load::Unavailable, _) | (_, None) => note("Menu unavailable"),
+            (Load::Loading, _) => note(Msg::TrayLoading),
+            (Load::Unavailable, _) | (_, None) => note(Msg::TrayMenuUnavailable),
             (Load::Ready(_), Some(node)) => {
                 let rows: Vec<AnyElement> = node.rows().map(|n| self.menu_row(n, cx)).collect();
                 div()
@@ -637,7 +638,7 @@ impl TrayPanel {
                 .justify_center()
                 .text_sm()
                 .text_color(t.palette.muted_foreground)
-                .child("No tray apps")
+                .child(tr(Msg::TrayNone))
                 .into_any_element();
         }
         let rows: Vec<AnyElement> = tray

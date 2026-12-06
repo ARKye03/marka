@@ -11,6 +11,7 @@ use gpui::{
     px, size,
 };
 use marka_apps::{AppAction, AppEntry};
+use marka_i18n::{Msg, tr};
 use marka_settings::Position;
 use marka_ui::theme::{ActiveTheme, Shape};
 
@@ -43,6 +44,18 @@ pub(crate) enum MenuEntry {
     Unpin,
     CloseAll,
     Separator,
+}
+
+impl MenuEntry {
+    fn fixed_label(&self) -> Option<&'static str> {
+        Some(tr(match self {
+            Self::NewWindow => Msg::DockNewWindow,
+            Self::Pin => Msg::DockPin,
+            Self::Unpin => Msg::DockUnpin,
+            Self::CloseAll => Msg::DockCloseAll,
+            _ => return None,
+        }))
+    }
 }
 
 /// Groups joined by separators: windows, launch rows, pin/close rows.
@@ -327,12 +340,8 @@ impl DockMenu {
                 };
                 (title, *workspace)
             }
-            MenuEntry::NewWindow => ("New Window".into(), None),
             MenuEntry::Action(a) => (a.name.clone().into(), None),
-            MenuEntry::Pin => ("Pin".into(), None),
-            MenuEntry::Unpin => ("Unpin".into(), None),
-            MenuEntry::CloseAll => ("Close All".into(), None),
-            MenuEntry::Separator => unreachable!(),
+            _ => (entry.fixed_label().unwrap_or_default().into(), None),
         };
         let muted = t.palette.muted_foreground;
         let entry = entry.clone();
@@ -537,6 +546,15 @@ mod tests {
             menu_margin(Position::Right, 540., display, menu, 70., 4.);
         assert_eq!(anchor, Anchor::RIGHT | Anchor::TOP);
         assert_eq!((top, right, left), (px(490.), px(74.), px(0.)));
+    }
+
+    #[test]
+    fn fixed_labels_spanish() {
+        marka_i18n::with_lang(marka_i18n::Lang::Es, || {
+            assert_eq!(MenuEntry::Pin.fixed_label(), Some("Anclar"));
+            assert_eq!(MenuEntry::CloseAll.fixed_label(), Some("Cerrar todo"));
+            assert_eq!(MenuEntry::Separator.fixed_label(), None);
+        });
     }
 
     #[test]

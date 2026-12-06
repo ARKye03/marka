@@ -73,3 +73,58 @@ cooler = "▸ Cooler"
 [test]
 count_one = "{n} item"
 count_other = "{n} items"
+
+[dock]
+new_window = "New Window"
+pin = "Pin"
+unpin = "Unpin"
+close_all = "Close All"
+unknown = "Unknown"
+
+[overview]
+untitled = "Untitled"
+
+[osd]
+charging = "Charging"
+on_battery = "On battery"
+low_battery = "Low battery"
+battery_critical = "Battery critical"
+caps_lock_on = "Caps Lock on"
+caps_lock_off = "Caps Lock off"
+mic_muted = "Microphone muted"
+mic_on = "Microphone on"
+
+[volume]
+muted = "Muted"
+no_output = "No output"
+not_running = "PipeWire/PulseAudio not running"
+output = "Output"
+input = "Input"
+apps = "Apps"
+allow_boost = "Allow above 100%"
+
+[caffeine]
+preset_min_15 = "15 min"
+preset_min_30 = "30 min"
+preset_hour_1 = "1 hour"
+preset_hour_2 = "2 hours"
+preset_indefinite = "Indefinitely"
+off_in_under_min = "Off in <1 min"
+off_in_min = "Off in {m} min"
+off_in_h = "Off in {h} h"
+off_in_h_min = "Off in {h} h {m} min"
+turn_off = "Turn off"
+
+[tray]
+loading = "Loading..."
+menu_unavailable = "Menu unavailable"
+none = "No tray apps"
+
+[notifications]
+title = "Notifications"
+empty = "No notifications"
+
+[colourpicker]
+unavailable = "Colour picker unavailable"
+copied = "Copied {value}"
+clipboard_unavailable = "Clipboard unavailable"

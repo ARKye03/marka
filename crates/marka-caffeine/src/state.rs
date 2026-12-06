@@ -1,5 +1,7 @@
 use std::time::{Duration, Instant};
 
+use marka_i18n::{Msg, tr, trf};
+
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub(crate) enum Preset {
     Min15,
@@ -19,13 +21,13 @@ impl Preset {
     ];
 
     pub(crate) fn label(self) -> &'static str {
-        match self {
-            Preset::Min15 => "15 min",
-            Preset::Min30 => "30 min",
-            Preset::Hour1 => "1 hour",
-            Preset::Hour2 => "2 hours",
-            Preset::Indefinite => "Indefinitely",
-        }
+        tr(match self {
+            Preset::Min15 => Msg::CaffeinePresetMin15,
+            Preset::Min30 => Msg::CaffeinePresetMin30,
+            Preset::Hour1 => Msg::CaffeinePresetHour1,
+            Preset::Hour2 => Msg::CaffeinePresetHour2,
+            Preset::Indefinite => Msg::CaffeinePresetIndefinite,
+        })
     }
 
     pub(crate) fn duration(self) -> Option<Duration> {
@@ -87,20 +89,20 @@ impl CaffeineState {
 
     pub(crate) fn label(&self, now: Instant) -> String {
         if !self.active {
-            return "Off".into();
+            return tr(Msg::QuickmenuOff).into();
         }
         let Some(until) = self.until else {
-            return "On".into();
+            return tr(Msg::QuickmenuOn).into();
         };
         let secs = until.saturating_duration_since(now).as_secs_f64();
         if secs < 60.0 {
-            return "Off in <1 min".into();
+            return tr(Msg::CaffeineOffInUnderMin).into();
         }
         let mins = (secs / 60.0).ceil() as u64;
         match (mins / 60, mins % 60) {
-            (0, m) => format!("Off in {m} min"),
-            (h, 0) => format!("Off in {h} h"),
-            (h, m) => format!("Off in {h} h {m} min"),
+            (0, m) => trf(Msg::CaffeineOffInMin, &[("m", &m)]),
+            (h, 0) => trf(Msg::CaffeineOffInH, &[("h", &h)]),
+            (h, m) => trf(Msg::CaffeineOffInHMin, &[("h", &h), ("m", &m)]),
         }
     }
 }
@@ -172,6 +174,23 @@ mod tests {
         assert_eq!(left(120 * MIN), "Off in 2 h");
         assert_eq!(left(65 * MIN), "Off in 1 h 5 min");
         assert_eq!(s.label(until + 5 * MIN), "Off in <1 min");
+    }
+
+    #[test]
+    fn labels_spanish() {
+        marka_i18n::with_lang(marka_i18n::Lang::Es, || {
+            let now = Instant::now();
+            assert_eq!(CaffeineState::default().label(now), "Desactivado");
+            let s = active(Preset::Min15, now);
+            let until = s.until().unwrap();
+            assert_eq!(s.label(until - 65 * MIN), "Se apaga en 1 h 5 min");
+            assert_eq!(
+                s.label(until - Duration::from_secs(59)),
+                "Se apaga en <1 min"
+            );
+            assert_eq!(Preset::Hour2.label(), "2 horas");
+            assert_eq!(Preset::Indefinite.label(), "Indefinidamente");
+        });
     }
 
     #[test]

@@ -8,6 +8,7 @@ gpui.workspace = true
 smol.workspace = true
 log.workspace = true
 marka-ui = { path = "../marka-ui" }
+marka-i18n = { path = "../marka-i18n" }
 marka-system = { path = "../marka-system" }
 marka-compositor = { path = "../marka-compositor" }
 marka-sound = { path = "../marka-sound" }
@@ -16,6 +17,7 @@ marka-volume = { path = "../marka-volume" }
 marka-audio = { path = "../marka-audio" }
 
 [dev-dependencies]
+marka-i18n = { path = "../marka-i18n", features = ["test-util"] }
 gpui = { workspace = true, features = ["test-support"] }
 marka-settings = { path = "../marka-settings" }
 tempfile.workspace = true

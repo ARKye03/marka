@@ -1,5 +1,6 @@
 use gpui::App;
 use marka_audio::{Origin, Target};
+use marka_i18n::{Msg, tr};
 use marka_ui::tile::{Tile, tile as ui_tile};
 
 use crate::format::{degraded, level_icon, tile_active, tile_status};
@@ -10,7 +11,7 @@ pub fn tile(cx: &App) -> Tile {
     ui_tile(
         "audio",
         level_icon(&snap),
-        "Audio".into(),
+        tr(Msg::QuickmenuAudio).into(),
         tile_status(&snap).into(),
         tile_active(&snap),
     )

@@ -7,6 +7,7 @@ use gpui::{
     prelude::*,
     px, size,
 };
+use marka_i18n::{Msg, tr};
 use marka_ui::pointer::{OUTSIDE, clear_stale_pointer};
 use marka_ui::theme::{self, ActiveTheme};
 use marka_ui::widgets::{icon, icon_button};
@@ -110,7 +111,7 @@ impl Render for CenterView {
             .flex_none()
             .items_center()
             .justify_between()
-            .child(div().text_sm().child("Notifications"))
+            .child(div().text_sm().child(tr(Msg::NotificationsTitle)))
             .when(!empty, |d| {
                 let store = store.clone();
                 d.child(icon_button(
@@ -137,7 +138,7 @@ impl Render for CenterView {
                         div()
                             .text_sm()
                             .text_color(p.muted_foreground)
-                            .child("No notifications"),
+                            .child(tr(Msg::NotificationsEmpty)),
                     )
             })
             .when(!empty, |d| {

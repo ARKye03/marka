@@ -7,8 +7,10 @@ edition.workspace = true
 gpui.workspace = true
 log.workspace = true
 marka-ui = { path = "../marka-ui" }
+marka-i18n = { path = "../marka-i18n" }
 marka-system = { path = "../marka-system" }
 
 [dev-dependencies]
+marka-i18n = { path = "../marka-i18n", features = ["test-util"] }
 gpui = { workspace = true, features = ["test-support"] }
 marka-settings = { path = "../marka-settings" }

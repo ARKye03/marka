@@ -7,6 +7,7 @@ use marka_capture::desktop::{Desktop, Note};
 use marka_capture::frame::Frame;
 use marka_capture::wayland::Capturer;
 use marka_compositor::{Compositor, Output};
+use marka_i18n::{Msg, tr, trf};
 use marka_system::{Clipboard, bounded};
 use marka_ui::commands::register_window;
 
@@ -79,7 +80,7 @@ pub fn toggle(cx: &mut App) {
                 Err(e) => notify(
                     cx,
                     Note {
-                        summary: "Colour picker unavailable".into(),
+                        summary: tr(Msg::ColourpickerUnavailable).into(),
                         body: e,
                         image: None,
                         file_actions: false,
@@ -120,11 +121,7 @@ pub(crate) fn copy(cx: &mut App, value: String) {
             .is_ok(),
             None => false,
         };
-        let (summary, body) = if copied {
-            (format!("Copied {value}"), String::new())
-        } else {
-            ("Clipboard unavailable".into(), value)
-        };
+        let (summary, body) = copy_note(copied, value);
         let note = Note {
             summary,
             body,
@@ -134,6 +131,17 @@ pub(crate) fn copy(cx: &mut App, value: String) {
         cx.update(|cx| notify(cx, note));
     })
     .detach();
+}
+
+fn copy_note(copied: bool, value: String) -> (String, String) {
+    if copied {
+        (
+            trf(Msg::ColourpickerCopied, &[("value", &value)]),
+            String::new(),
+        )
+    } else {
+        (tr(Msg::ColourpickerClipboardUnavailable).into(), value)
+    }
 }
 
 fn notify(cx: &mut App, note: Note) {
@@ -167,6 +175,20 @@ pub(crate) fn render_image(frame: &Frame) -> Option<RenderImage> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn copy_note_spanish() {
+        marka_i18n::with_lang(marka_i18n::Lang::Es, || {
+            assert_eq!(
+                copy_note(true, "#fff".into()),
+                ("Copiado #fff".into(), String::new())
+            );
+            assert_eq!(
+                copy_note(false, "#fff".into()),
+                ("Portapapeles no disponible".into(), "#fff".into())
+            );
+        });
+    }
 
     #[test]
     fn second_open_while_pending_is_ignored() {
