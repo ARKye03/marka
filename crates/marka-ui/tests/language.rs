@@ -1,6 +1,6 @@
 use marka_i18n::Lang;
 use marka_settings::Language;
-use marka_ui::settings_store::{init, update};
+use marka_ui::settings_store::{init, init_language, update};
 
 #[gpui::test]
 fn language_change_refreshes(cx: &mut gpui::TestAppContext) {
@@ -12,6 +12,7 @@ fn language_change_refreshes(cx: &mut gpui::TestAppContext) {
             dir.path().join("settings.toml"),
             dir.path().join("dock.json"),
         );
+        init_language(cx);
     });
     assert_eq!(marka_i18n::current(), Lang::En);
     cx.update(|cx| update(cx, |s| s.language = Language::Es));

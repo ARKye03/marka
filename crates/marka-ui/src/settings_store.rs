@@ -35,15 +35,19 @@ impl SettingsStore {
 }
 
 pub fn init(cx: &mut App, path: PathBuf, pins_path: PathBuf) {
-    let loaded = Settings::load(&path);
-    let mut language = loaded.language;
-    marka_i18n::set(marka_i18n::system(language.choice()));
     cx.set_global(SettingsStore::in_memory(
-        loaded,
+        Settings::load(&path),
         path,
         load_pins(&pins_path),
         pins_path,
     ));
+}
+
+/// Applies the configured language and keeps it in sync with later changes, refreshing windows.
+/// Separate from `init` so tests never resolve `Auto` from the real environment.
+pub fn init_language(cx: &mut App) {
+    let mut language = settings(cx).language;
+    marka_i18n::set(marka_i18n::system(language.choice()));
     cx.observe_global::<SettingsStore>(move |cx| {
         let now = settings(cx).language;
         if now != language {

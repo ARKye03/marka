@@ -91,6 +91,7 @@ fn run_shell() -> ExitCode {
                 Err(e) => log::error!("settings: migration failed: {e}"),
             }
             settings_store::init(cx, config, pins);
+            settings_store::init_language(cx);
             let settings = settings_store::settings(cx).clone();
             apply(cx, &find_in(&discover(), &settings.theme), settings.mode);
             marka_volume::init(cx);
