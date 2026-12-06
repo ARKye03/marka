@@ -1,10 +1,10 @@
-use marka_hyprland::{ClientRect, WORKSPACE_COUNT};
+use marka_compositor::{WORKSPACE_COUNT, Window};
 
 pub(crate) const MAX_CARDS: usize = 4;
 
 #[derive(Debug, Default, Clone)]
 pub(crate) struct Column {
-    pub windows: Vec<ClientRect>,
+    pub windows: Vec<Window>,
     pub more: usize,
 }
 
@@ -22,7 +22,7 @@ pub(crate) enum Dir {
     Down,
 }
 
-pub(crate) fn columns(clients: &[ClientRect]) -> [Column; WORKSPACE_COUNT] {
+pub(crate) fn columns(clients: &[Window]) -> [Column; WORKSPACE_COUNT] {
     let mut cols: [Column; WORKSPACE_COUNT] = Default::default();
     for c in clients {
         if let Some(i) = usize::try_from(c.workspace - 1)
@@ -43,13 +43,13 @@ pub(crate) fn columns(clients: &[ClientRect]) -> [Column; WORKSPACE_COUNT] {
 pub(crate) fn initial(
     cols: &[Column; WORKSPACE_COUNT],
     focused_ws: i32,
-    active_addr: Option<&str>,
+    active_id: Option<&str>,
 ) -> Sel {
-    let card = active_addr.and_then(|a| {
+    let card = active_id.and_then(|a| {
         cols.iter().enumerate().find_map(|(c, col)| {
             col.windows
                 .iter()
-                .position(|w| w.addr == a)
+                .position(|w| w.id == a)
                 .map(|i| Sel::Card(c, i))
         })
     });
@@ -109,9 +109,10 @@ pub(crate) fn drop_target(addr_ws: i32, target_col: usize) -> Option<i32> {
 mod tests {
     use super::*;
 
-    fn rect(addr: &str, ws: i32, focus_history: i32) -> ClientRect {
-        ClientRect {
-            addr: addr.into(),
+    fn rect(id: &str, ws: i32, focus_history: i32) -> Window {
+        Window {
+            id: id.into(),
+            order: 0,
             class: "app".into(),
             initial_class: "app".into(),
             title: "t".into(),
@@ -121,11 +122,11 @@ mod tests {
             floating: false,
             hidden: false,
             focus_history,
-            stable_id: 0,
+            identifier: None,
         }
     }
 
-    fn cols_of(clients: &[ClientRect]) -> [Column; WORKSPACE_COUNT] {
+    fn cols_of(clients: &[Window]) -> [Column; WORKSPACE_COUNT] {
         columns(clients)
     }
 

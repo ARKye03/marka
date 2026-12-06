@@ -16,7 +16,8 @@ use gpui::{
 use marka_apps::Matcher;
 use marka_capture::wayland::Capturer;
 use marka_capture_ui::thumbnail::render_image;
-use marka_hyprland::{ClientRect, Event, Hypr, WORKSPACE_COUNT, dsp, line_event, parse_event};
+use marka_compositor::{Action, Change, Compositor, Kind, WORKSPACE_COUNT, Window as CompWindow};
+use marka_hyprland::ClientRect;
 use marka_runner::AppIndex;
 use marka_ui::theme::{ActiveTheme, WORKSPACE_ICONS};
 use marka_ui::widgets::icon;
@@ -52,7 +53,7 @@ pub(crate) fn bind_keys(cx: &mut App) {
 
 #[derive(Clone)]
 pub(crate) struct DraggedCard {
-    pub addr: String,
+    pub id: String,
     pub ws: i32,
 }
 
@@ -88,16 +89,16 @@ impl Render for DragPreview {
     }
 }
 
-pub(crate) type Sink = Rc<dyn Fn(String)>;
+pub(crate) type Sink = Rc<dyn Fn(Action)>;
 
-fn hypr_sink(hypr: Option<Arc<Hypr>>) -> Sink {
-    Rc::new(move |lua| {
-        let Some(hypr) = hypr.clone() else {
+fn comp_sink(comp: Option<Compositor>) -> Sink {
+    Rc::new(move |action| {
+        let Some(comp) = comp.clone() else {
             return;
         };
         smol::spawn(async move {
-            if let Err(e) = hypr.dispatch(&lua).await {
-                log::error!("dispatch `{lua}`: {e}");
+            if let Err(e) = comp.dispatch(&action).await {
+                log::error!("dispatch {action:?}: {e}");
             }
         })
         .detach();
@@ -105,13 +106,10 @@ fn hypr_sink(hypr: Option<Arc<Hypr>>) -> Sink {
 }
 
 pub(crate) fn open(cx: &mut App) -> gpui::Result<WindowHandle<Overview>> {
-    let hypr = match Hypr::from_env() {
-        Ok(h) => Some(Arc::new(h)),
-        Err(e) => {
-            log::error!("hyprland unavailable: {e}");
-            None
-        }
-    };
+    let comp = Compositor::detect();
+    if comp.is_none() {
+        log::error!("no compositor detected");
+    }
     cx.open_window(
         WindowOptions {
             titlebar: None,
@@ -133,8 +131,8 @@ pub(crate) fn open(cx: &mut App) -> gpui::Result<WindowHandle<Overview>> {
             ..Default::default()
         },
         move |window, cx| {
-            let sink = hypr_sink(hypr.clone());
-            cx.new(|cx| Overview::new(hypr, sink, window, cx))
+            let sink = comp_sink(comp.clone());
+            cx.new(|cx| Overview::new(comp, sink, window, cx))
         },
     )
 }
@@ -159,7 +157,7 @@ pub(crate) struct Overview {
 
 impl Overview {
     pub(crate) fn new(
-        hypr: Option<Arc<Hypr>>,
+        comp: Option<Compositor>,
         sink: Sink,
         window: &mut Window,
         cx: &mut Context<Self>,
@@ -171,16 +169,21 @@ impl Overview {
             None => Matcher::new(&[]),
         };
         let mut tasks = Vec::new();
-        let capture_enabled = hypr.is_some();
-        if let Some(hypr) = hypr {
+        let capture_enabled = comp.as_ref().is_some_and(|c| c.kind() == Kind::Hyprland);
+        if let Some(comp) = comp {
             let (tx, rx) = smol::channel::unbounded::<()>();
-            let watcher = hypr.clone();
+            let watcher = comp.clone();
             tasks.push(cx.background_spawn(async move {
                 watcher
-                    .watch_lines(move |line| {
-                        let workspace =
-                            matches!(line.and_then(parse_event), Some(Event::Workspace(_)));
-                        if workspace || line_event(line).is_some() {
+                    .watch(move |c| {
+                        if matches!(
+                            c,
+                            Change::Connected
+                                | Change::Workspace(_)
+                                | Change::Windows
+                                | Change::ActiveWindow(_)
+                                | Change::WindowTitle { .. }
+                        ) {
                             let _ = tx.send_blocking(());
                         }
                     })
@@ -188,10 +191,10 @@ impl Overview {
             }));
             tasks.push(cx.spawn(async move |this, cx| {
                 loop {
-                    let h = hypr.clone();
+                    let c = comp.clone();
                     let fetched = cx
                         .background_executor()
-                        .spawn(async move { data::fetch(&h).await })
+                        .spawn(async move { data::fetch(&c).await })
                         .await;
                     match fetched {
                         Ok(snapshot) => {
@@ -230,7 +233,7 @@ impl Overview {
     }
 
     pub(crate) fn set_snapshot(&mut self, snapshot: Snapshot, cx: &mut Context<Self>) {
-        self.cols = model::columns(&snapshot.clients);
+        self.cols = model::columns(&snapshot.windows);
         self.focused_ws = snapshot.focused_ws;
         self.sel = if self.loaded {
             model::clamp(&self.cols, self.sel)
@@ -238,12 +241,12 @@ impl Overview {
             model::initial(
                 &self.cols,
                 snapshot.focused_ws,
-                snapshot.active_addr.as_deref(),
+                snapshot.active_id.as_deref(),
             )
         };
         self.loaded = true;
 
-        self.live = snapshot.clients.iter().map(|c| c.addr.clone()).collect();
+        self.live = snapshot.windows.iter().map(|w| w.id.clone()).collect();
         let dropped = cx.default_global::<Thumbs>().retain(&self.live);
         self.to_drop.extend(dropped);
         self.captured.retain(|a| self.live.contains(a));
@@ -254,21 +257,21 @@ impl Overview {
     }
 
     fn capture_shown(&mut self, cx: &mut Context<Self>) {
-        let shown: Vec<ClientRect> = self
+        let shown: Vec<CompWindow> = self
             .cols
             .iter()
             .flat_map(|c| c.windows.iter().cloned())
-            .filter(|w| self.captured.insert(w.addr.clone()))
+            .filter(|w| self.captured.insert(w.id.clone()))
             .collect();
-        for client in shown {
+        for window in shown {
             let permits = self.permits.clone();
             self.captures.push(cx.spawn(async move |this, cx| {
                 let _permit = permits.acquire_arc().await;
-                let addr = client.addr.clone();
-                let frame = match Capturer::toplevel(client, false).await {
+                let id = window.id.clone();
+                let frame = match Capturer::toplevel(client_rect(window), false).await {
                     Ok(f) => f,
                     Err(e) => {
-                        log::debug!("overview: capture {addr}: {e}");
+                        log::debug!("overview: capture {id}: {e}");
                         return;
                     }
                 };
@@ -279,7 +282,7 @@ impl Overview {
                     )
                     .await;
                 if let Some(image) = image {
-                    let _ = this.update(cx, |v, cx| v.thumb_ready(addr, Arc::new(image), cx));
+                    let _ = this.update(cx, |v, cx| v.thumb_ready(id, Arc::new(image), cx));
                 }
             }));
         }
@@ -288,15 +291,15 @@ impl Overview {
     /// A picture that lands after its window is gone is discarded.
     pub(crate) fn thumb_ready(
         &mut self,
-        addr: String,
+        id: String,
         image: Arc<RenderImage>,
         cx: &mut Context<Self>,
     ) {
-        if !self.live.contains(&addr) {
+        if !self.live.contains(&id) {
             self.to_drop.push(image);
             return;
         }
-        if let Some(old) = cx.default_global::<Thumbs>().put(addr, image) {
+        if let Some(old) = cx.default_global::<Thumbs>().put(id, image) {
             self.to_drop.push(old);
         }
         cx.notify();
@@ -309,10 +312,10 @@ impl Overview {
 
     fn activate(&mut self, sel: Sel, window: &mut Window) {
         match sel {
-            Sel::Header(c) => (self.sink)(dsp::focus_workspace(c as i32 + 1)),
+            Sel::Header(c) => (self.sink)(Action::FocusWorkspace(c as i32 + 1)),
             Sel::Card(c, i) => {
                 if let Some(w) = self.cols[c].windows.get(i) {
-                    (self.sink)(dsp::focus_window(&w.addr));
+                    (self.sink)(Action::FocusWindow(w.id.clone()));
                 }
             }
         }
@@ -321,12 +324,32 @@ impl Overview {
 
     pub(crate) fn drop_card(&mut self, dragged: &DraggedCard, target_col: usize) {
         if let Some(n) = model::drop_target(dragged.ws, target_col) {
-            (self.sink)(dsp::move_window_to(&dragged.addr, n));
+            (self.sink)(Action::MoveWindow {
+                id: dragged.id.clone(),
+                slot: n,
+            });
         }
     }
 
-    fn app_icon(&self, w: &ClientRect) -> Option<PathBuf> {
+    fn app_icon(&self, w: &CompWindow) -> Option<PathBuf> {
         self.matcher.lookup(&w.class, &w.class)?.icon.clone()
+    }
+}
+
+// Capture still takes Hyprland's type until it moves to marka-compositor.
+fn client_rect(w: CompWindow) -> ClientRect {
+    ClientRect {
+        addr: w.id,
+        class: w.class,
+        initial_class: w.initial_class,
+        title: w.title,
+        workspace: w.workspace,
+        at: w.at,
+        size: w.size,
+        floating: w.floating,
+        hidden: w.hidden,
+        focus_history: w.focus_history,
+        stable_id: w.order,
     }
 }
 
@@ -365,7 +388,7 @@ impl<T: InteractiveElement> DebugSelector for T {
     }
 }
 
-fn card_title(w: &ClientRect) -> &str {
+fn card_title(w: &CompWindow) -> &str {
     [&w.title, &w.class]
         .into_iter()
         .map(|s| s.as_str())
@@ -423,10 +446,10 @@ impl Render for Overview {
             let cards = col.windows.iter().enumerate().map(|(i, w)| {
                 let selected = self.sel == Sel::Card(c, i);
                 let dragged = DraggedCard {
-                    addr: w.addr.clone(),
+                    id: w.id.clone(),
                     ws: w.workspace,
                 };
-                let thumb = cx.try_global::<Thumbs>().and_then(|t| t.get(&w.addr));
+                let thumb = cx.try_global::<Thumbs>().and_then(|t| t.get(&w.id));
                 let title = card_title(w).to_owned();
                 let icon_path = self.app_icon(w);
                 let ratio = if w.size.1 > 0 {
@@ -566,9 +589,10 @@ mod tests {
         Arc::new(gpui::RenderImage::new(vec![image::Frame::new(buf)]))
     }
 
-    fn rect(addr: &str, ws: i32, focus_history: i32) -> ClientRect {
-        ClientRect {
-            addr: addr.into(),
+    fn rect(id: &str, ws: i32, focus_history: i32) -> CompWindow {
+        CompWindow {
+            id: id.into(),
+            order: 0,
             class: "app".into(),
             initial_class: "app".into(),
             title: "title".into(),
@@ -578,15 +602,15 @@ mod tests {
             floating: false,
             hidden: false,
             focus_history,
-            stable_id: 0,
+            identifier: None,
         }
     }
 
     fn snapshot(active: Option<&str>) -> Snapshot {
         Snapshot {
-            clients: vec![rect("a", 1, 0), rect("b", 3, 1)],
+            windows: vec![rect("a", 1, 0), rect("b", 3, 1)],
             focused_ws: 1,
-            active_addr: active.map(str::to_owned),
+            active_id: active.map(str::to_owned),
         }
     }
 
@@ -596,7 +620,7 @@ mod tests {
     ) -> (
         gpui::Entity<Overview>,
         &'a mut gpui::VisualTestContext,
-        Rc<RefCell<Vec<String>>>,
+        Rc<RefCell<Vec<Action>>>,
     ) {
         cx.update(|cx| {
             settings_store::init(cx, dir.join("settings.toml"), dir.join("dock.json"));
@@ -606,7 +630,7 @@ mod tests {
         });
         let sent = Rc::new(RefCell::new(Vec::new()));
         let log = sent.clone();
-        let sink: Sink = Rc::new(move |lua| log.borrow_mut().push(lua));
+        let sink: Sink = Rc::new(move |a| log.borrow_mut().push(a));
         let (view, cx) = cx.add_window_view(|window, cx| Overview::new(None, sink, window, cx));
         (view, cx, sent)
     }
@@ -631,7 +655,7 @@ mod tests {
         assert_eq!(view.read_with(cx, |v, _| v.sel), Sel::Header(0));
         cx.dispatch_action(MoveRight);
         cx.dispatch_action(Activate);
-        assert_eq!(*sent.borrow(), [dsp::focus_workspace(2)]);
+        assert_eq!(*sent.borrow(), [Action::FocusWorkspace(2)]);
     }
 
     #[gpui::test]
@@ -640,13 +664,19 @@ mod tests {
         let (view, cx, sent) = open_view(cx, dir.path());
         view.update(cx, |v, cx| v.set_snapshot(snapshot(None), cx));
         let card = DraggedCard {
-            addr: "b".into(),
+            id: "b".into(),
             ws: 3,
         };
         view.update(cx, |v, _| v.drop_card(&card, 2));
         assert!(sent.borrow().is_empty());
         view.update(cx, |v, _| v.drop_card(&card, 4));
-        assert_eq!(*sent.borrow(), [dsp::move_window_to("b", 5)]);
+        assert_eq!(
+            *sent.borrow(),
+            [Action::MoveWindow {
+                id: "b".into(),
+                slot: 5
+            }]
+        );
         assert_eq!(cx.update(|_, cx| cx.windows().len()), 1);
     }
 
@@ -667,7 +697,7 @@ mod tests {
         assert!(has(cx, "a") && has(cx, "b"));
 
         let only_a = Snapshot {
-            clients: vec![rect("a", 1, 0)],
+            windows: vec![rect("a", 1, 0)],
             ..snapshot(None)
         };
         view.update(cx, |v, cx| v.set_snapshot(only_a, cx));
@@ -689,7 +719,7 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let (view, cx, sent) = open_view(cx, dir.path());
         let snap = Snapshot {
-            clients: vec![rect("a", 1, 0), rect("b", 3, 1), rect("c", 3, 2)],
+            windows: vec![rect("a", 1, 0), rect("b", 3, 1), rect("c", 3, 2)],
             ..snapshot(None)
         };
         view.update(cx, |v, cx| v.set_snapshot(snap, cx));
@@ -702,7 +732,13 @@ mod tests {
         );
         cx.simulate_mouse_move(to, MouseButton::Left, Default::default());
         cx.simulate_mouse_up(to, MouseButton::Left, Default::default());
-        assert_eq!(*sent.borrow(), [dsp::move_window_to("a", 3)]);
+        assert_eq!(
+            *sent.borrow(),
+            [Action::MoveWindow {
+                id: "a".into(),
+                slot: 3
+            }]
+        );
         assert_eq!(cx.update(|_, cx| cx.windows().len()), 1);
     }
 
@@ -728,6 +764,6 @@ mod tests {
         let (view, cx, sent) = open_view(cx, dir.path());
         view.update(cx, |v, cx| v.set_snapshot(snapshot(Some("a")), cx));
         cx.dispatch_action(Activate);
-        assert_eq!(*sent.borrow(), [dsp::focus_window("a")]);
+        assert_eq!(*sent.borrow(), [Action::FocusWindow("a".into())]);
     }
 }

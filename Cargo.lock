@@ -4427,6 +4427,7 @@ dependencies = [
  "marka-apps",
  "marka-capture",
  "marka-capture-ui",
+ "marka-compositor",
  "marka-hyprland",
  "marka-runner",
  "marka-settings",
