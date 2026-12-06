@@ -7,7 +7,7 @@ use marka_capture::frame::Frame;
 use marka_capture::options::Mode;
 use marka_capture::wayland::{CaptureError, Capturer};
 use marka_capture::windows::{Candidate, candidates};
-use marka_hyprland::{Hypr, MonitorInfo, parse_client_rects, parse_monitors};
+use marka_compositor::{Compositor, Output};
 use marka_system::bounded;
 
 use crate::overlay::{self, Overlay};
@@ -15,13 +15,13 @@ use crate::services::state;
 use crate::{actions, thumbnail};
 
 pub(crate) const REPAINT: Duration = Duration::from_millis(50);
-const HYPR_LIMIT: Duration = Duration::from_secs(1);
+const COMP_LIMIT: Duration = Duration::from_secs(1);
 
 pub struct Scene {
     pub frame: Frame,
     pub image: Arc<RenderImage>,
-    pub monitor: Option<MonitorInfo>,
-    /// `None` when Hyprland is unreachable: window mode is then disabled.
+    pub monitor: Option<Output>,
+    /// `None` when the compositor is unreachable: window mode is then disabled.
     pub windows: Option<Vec<Candidate>>,
 }
 
@@ -32,15 +32,15 @@ pub fn prepare(cx: &mut App) -> Task<Result<Scene, CaptureError>> {
         if hid {
             cx.background_executor().timer(REPAINT).await;
         }
-        let hypr = Hypr::from_env().ok();
-        let monitor = match &hypr {
-            Some(h) => focused_monitor(h).await,
+        let comp = Compositor::detect();
+        let monitor = match &comp {
+            Some(c) => focused_output(c).await,
             None => None,
         };
         let name = monitor.as_ref().map(|m| m.name.clone());
         let (frame, windows) = smol::future::zip(Capturer::output(name, cursor), async {
-            match (&hypr, &monitor) {
-                (Some(h), Some(m)) => windows(h, m).await,
+            match (&comp, &monitor) {
+                (Some(c), Some(m)) => windows(c, m).await,
                 _ => None,
             }
         })
@@ -61,31 +61,25 @@ pub fn prepare(cx: &mut App) -> Task<Result<Scene, CaptureError>> {
     })
 }
 
-pub(crate) async fn focused() -> Option<MonitorInfo> {
-    focused_monitor(&Hypr::from_env().ok()?).await
+pub(crate) async fn focused() -> Option<Output> {
+    focused_output(&Compositor::detect()?).await
 }
 
-async fn focused_monitor(hypr: &Hypr) -> Option<MonitorInfo> {
-    let json = bounded(HYPR_LIMIT, hypr.request("j/monitors"))
+async fn focused_output(comp: &Compositor) -> Option<Output> {
+    bounded(COMP_LIMIT, comp.outputs())
         .await
-        .inspect_err(|e| log::warn!("capture: monitors: {e}"))
-        .ok()?;
-    parse_monitors(&json)
-        .inspect_err(|e| log::warn!("capture: monitors: {e}"))
+        .inspect_err(|e| log::warn!("capture: outputs: {e}"))
         .ok()?
         .into_iter()
-        .find(|m| m.focused)
+        .find(|o| o.focused)
 }
 
-async fn windows(hypr: &Hypr, monitor: &MonitorInfo) -> Option<Vec<Candidate>> {
-    let json = bounded(HYPR_LIMIT, hypr.request("j/clients"))
+async fn windows(comp: &Compositor, output: &Output) -> Option<Vec<Candidate>> {
+    let clients = bounded(COMP_LIMIT, comp.windows())
         .await
-        .inspect_err(|e| log::warn!("capture: clients: {e}"))
+        .inspect_err(|e| log::warn!("capture: windows: {e}"))
         .ok()?;
-    let clients = parse_client_rects(&json)
-        .inspect_err(|e| log::warn!("capture: clients: {e}"))
-        .ok()?;
-    Some(candidates(&clients, monitor))
+    Some(candidates(&clients, output))
 }
 
 pub fn open(cx: &mut App, mode: Option<Mode>, delay: Option<u32>) {

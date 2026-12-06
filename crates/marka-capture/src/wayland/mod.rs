@@ -2,7 +2,7 @@ use std::fmt;
 use std::thread;
 use std::time::{Duration, Instant};
 
-use marka_hyprland::ClientRect;
+use marka_compositor::Window;
 use rustix::event::{PollFd, PollFlags, Timespec, poll};
 use rustix::io::Errno;
 use wayland_client::backend::WaylandError;
@@ -63,7 +63,7 @@ impl Capturer {
     }
 
     /// `NoProtocol` when the ext toplevel source manager or list is missing; the caller then crops.
-    pub async fn toplevel(client: ClientRect, cursor: bool) -> Result<Frame, CaptureError> {
+    pub async fn toplevel(client: Window, cursor: bool) -> Result<Frame, CaptureError> {
         run(move |deadline| capture_toplevel(client, cursor, deadline)).await
     }
 
@@ -123,7 +123,7 @@ fn capture_output(
 }
 
 fn capture_toplevel(
-    client: ClientRect,
+    client: Window,
     cursor: bool,
     deadline: Instant,
 ) -> Result<Frame, CaptureError> {

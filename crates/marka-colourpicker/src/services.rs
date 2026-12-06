@@ -6,13 +6,13 @@ use image::{ImageBuffer, Rgba};
 use marka_capture::desktop::{Desktop, Note};
 use marka_capture::frame::Frame;
 use marka_capture::wayland::Capturer;
-use marka_hyprland::{Hypr, MonitorInfo, parse_monitors};
+use marka_compositor::{Compositor, Output};
 use marka_system::{Clipboard, bounded};
 use marka_ui::commands::register_window;
 
 use crate::overlay::{self, Overlay};
 
-const HYPR_LIMIT: Duration = Duration::from_secs(1);
+const COMP_LIMIT: Duration = Duration::from_secs(1);
 const CAPTURE_LIMIT: Duration = Duration::from_secs(5);
 const DBUS_LIMIT: Duration = Duration::from_secs(5);
 
@@ -148,17 +148,14 @@ fn notify(cx: &mut App, note: Note) {
     .detach();
 }
 
-async fn focused() -> Option<MonitorInfo> {
-    let hypr = Hypr::from_env().ok()?;
-    let json = bounded(HYPR_LIMIT, hypr.request("j/monitors"))
+async fn focused() -> Option<Output> {
+    let comp = Compositor::detect()?;
+    bounded(COMP_LIMIT, comp.outputs())
         .await
-        .inspect_err(|e| log::warn!("colourpicker: monitors: {e}"))
-        .ok()?;
-    parse_monitors(&json)
-        .inspect_err(|e| log::warn!("colourpicker: monitors: {e}"))
+        .inspect_err(|e| log::warn!("colourpicker: outputs: {e}"))
         .ok()?
         .into_iter()
-        .find(|m| m.focused)
+        .find(|o| o.focused)
 }
 
 /// GPUI renders `RenderImage` as BGRA, so the packed frame bytes go in unswapped.

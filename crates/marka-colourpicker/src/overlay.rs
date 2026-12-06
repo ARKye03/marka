@@ -11,7 +11,7 @@ use gpui::{
     px, rgb, size,
 };
 use marka_capture::frame::Frame;
-use marka_hyprland::MonitorInfo;
+use marka_compositor::Output;
 use marka_ui::settings_store::settings;
 use marka_ui::theme::{ActiveTheme, Theme};
 
@@ -37,7 +37,7 @@ pub(crate) fn open(
     cx: &mut App,
     frame: Frame,
     image: Arc<RenderImage>,
-    monitor: Option<&MonitorInfo>,
+    monitor: Option<&Output>,
 ) -> gpui::Result<WindowHandle<Overlay>> {
     // All four anchors let the compositor set the real size; this is only the initial request.
     let requested = monitor

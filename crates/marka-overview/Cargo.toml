@@ -12,7 +12,6 @@ marka-apps = { path = "../marka-apps" }
 marka-capture = { path = "../marka-capture" }
 marka-capture-ui = { path = "../marka-capture-ui" }
 marka-compositor = { path = "../marka-compositor" }
-marka-hyprland = { path = "../marka-hyprland" }
 marka-runner = { path = "../marka-runner" }
 marka-ui = { path = "../marka-ui" }
 

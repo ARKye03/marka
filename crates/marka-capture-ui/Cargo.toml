@@ -16,7 +16,7 @@ marka-capture = { path = "../marka-capture" }
 marka-ui = { path = "../marka-ui" }
 marka-ipc = { path = "../marka-ipc" }
 marka-system = { path = "../marka-system" }
-marka-hyprland = { path = "../marka-hyprland" }
+marka-compositor = { path = "../marka-compositor" }
 
 [dev-dependencies]
 gpui = { workspace = true, features = ["test-support"] }

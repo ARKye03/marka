@@ -1,10 +1,10 @@
-use marka_hyprland::{ClientRect, MonitorInfo};
+use marka_compositor::{Output, Window};
 
 use crate::geom::Rect;
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct Candidate {
-    pub client: ClientRect,
+    pub client: Window,
     pub rect: Rect,
 }
 
@@ -16,7 +16,7 @@ pub struct ToplevelMeta {
 }
 
 /// Topmost first: floating before tiled, then most recently focused.
-pub fn candidates(clients: &[ClientRect], mon: &MonitorInfo) -> Vec<Candidate> {
+pub fn candidates(clients: &[Window], mon: &Output) -> Vec<Candidate> {
     let mut out: Vec<Candidate> = clients
         .iter()
         .filter(|c| !c.hidden && c.workspace == mon.active_workspace)
@@ -38,9 +38,10 @@ pub fn hit(c: &[Candidate], p: (f32, f32)) -> Option<usize> {
     c.iter().position(|c| c.rect.contains(p))
 }
 
-pub fn match_toplevel(c: &ClientRect, metas: &[ToplevelMeta]) -> Option<usize> {
-    let id = format!("{:x}", c.stable_id);
-    if let Some(i) = metas.iter().position(|m| m.identifier == id) {
+pub fn match_toplevel(c: &Window, metas: &[ToplevelMeta]) -> Option<usize> {
+    if let Some(id) = &c.identifier
+        && let Some(i) = metas.iter().position(|m| &m.identifier == id)
+    {
         return Some(i);
     }
     let mut same = metas
@@ -57,9 +58,10 @@ pub fn match_toplevel(c: &ClientRect, metas: &[ToplevelMeta]) -> Option<usize> {
 mod tests {
     use super::*;
 
-    fn client(addr: &str, at: (i32, i32), floating: bool, fh: i32) -> ClientRect {
-        ClientRect {
-            addr: addr.into(),
+    fn client(id: &str, at: (i32, i32), floating: bool, fh: i32) -> Window {
+        Window {
+            id: id.into(),
+            order: 0x10,
             class: "app".into(),
             initial_class: "app".into(),
             title: "t".into(),
@@ -69,12 +71,12 @@ mod tests {
             floating,
             hidden: false,
             focus_history: fh,
-            stable_id: 0x10,
+            identifier: Some("10".into()),
         }
     }
 
-    fn mon(x: i32, y: i32) -> MonitorInfo {
-        MonitorInfo {
+    fn mon(x: i32, y: i32) -> Output {
+        Output {
             name: "DP-1".into(),
             x,
             y,
@@ -95,7 +97,7 @@ mod tests {
         let shown = client("s", (2000, 50), false, 0);
         let c = candidates(&[hidden, other, shown], &mon(1920, 0));
         assert_eq!(c.len(), 1);
-        assert_eq!(c[0].client.addr, "s");
+        assert_eq!(c[0].client.id, "s");
         assert_eq!((c[0].rect.x, c[0].rect.y), (80.0, 50.0));
     }
 
@@ -110,7 +112,7 @@ mod tests {
             &mon(0, 0),
         );
         let i = hit(&c, (50.0, 50.0)).unwrap();
-        assert_eq!(c[i].client.addr, "float1");
+        assert_eq!(c[i].client.id, "float1");
         assert_eq!(hit(&c, (500.0, 500.0)), None);
     }
 

@@ -17,7 +17,6 @@ use marka_apps::Matcher;
 use marka_capture::wayland::Capturer;
 use marka_capture_ui::thumbnail::render_image;
 use marka_compositor::{Action, Change, Compositor, Kind, WORKSPACE_COUNT, Window as CompWindow};
-use marka_hyprland::ClientRect;
 use marka_runner::AppIndex;
 use marka_ui::theme::{ActiveTheme, WORKSPACE_ICONS};
 use marka_ui::widgets::icon;
@@ -268,7 +267,7 @@ impl Overview {
             self.captures.push(cx.spawn(async move |this, cx| {
                 let _permit = permits.acquire_arc().await;
                 let id = window.id.clone();
-                let frame = match Capturer::toplevel(client_rect(window), false).await {
+                let frame = match Capturer::toplevel(window, false).await {
                     Ok(f) => f,
                     Err(e) => {
                         log::debug!("overview: capture {id}: {e}");
@@ -333,23 +332,6 @@ impl Overview {
 
     fn app_icon(&self, w: &CompWindow) -> Option<PathBuf> {
         self.matcher.lookup(&w.class, &w.class)?.icon.clone()
-    }
-}
-
-// Capture still takes Hyprland's type until it moves to marka-compositor.
-fn client_rect(w: CompWindow) -> ClientRect {
-    ClientRect {
-        addr: w.id,
-        class: w.class,
-        initial_class: w.initial_class,
-        title: w.title,
-        workspace: w.workspace,
-        at: w.at,
-        size: w.size,
-        floating: w.floating,
-        hidden: w.hidden,
-        focus_history: w.focus_history,
-        stable_id: w.order,
     }
 }
 

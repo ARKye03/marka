@@ -13,7 +13,7 @@ use marka_capture::geom::{self, Drag, Handle, Rect, handle_at, to_buffer, to_glo
 use marka_capture::options::{self, Mode, Options};
 use marka_capture::record::Target;
 use marka_capture::wayland::{CaptureError, Capturer};
-use marka_hyprland::{ClientRect, MonitorInfo};
+use marka_compositor::{Output, Window as CompWindow};
 use marka_ui::theme::{ActiveTheme, Theme};
 
 use crate::freeze::{self, Scene};
@@ -41,8 +41,8 @@ pub enum Pending {
     Shot {
         mode: Mode,
         region: Option<Rect>,
-        window: Option<ClientRect>,
-        monitor: Option<MonitorInfo>,
+        window: Option<Box<CompWindow>>,
+        monitor: Option<Output>,
         logical_w: f32,
     },
     Record(Target),
@@ -287,7 +287,7 @@ impl Overlay {
                 Pending::Shot {
                     mode: self.mode,
                     region: Some(c.rect),
-                    window: Some(c.client.clone()),
+                    window: Some(Box::new(c.client.clone())),
                     monitor,
                     logical_w,
                 }
@@ -567,7 +567,17 @@ pub(crate) fn run(cx: &mut App, pending: Pending, frozen: Option<Frame>) {
             let cursor = state(cx).read(cx).options.show_cursor;
             cx.spawn(async move |cx| {
                 let name = monitor.map(|m| m.name);
-                match grab(mode, region, window, name, logical_w, frozen, cursor).await {
+                match grab(
+                    mode,
+                    region,
+                    window.map(|w| *w),
+                    name,
+                    logical_w,
+                    frozen,
+                    cursor,
+                )
+                .await
+                {
                     Ok(frame) => cx.update(|cx| shot::finish(frame, cx)),
                     Err(e) => cx.update(|cx| freeze::fail(cx, &e)),
                 }
@@ -580,7 +590,7 @@ pub(crate) fn run(cx: &mut App, pending: Pending, frozen: Option<Frame>) {
 async fn grab(
     mode: Mode,
     region: Option<Rect>,
-    window: Option<ClientRect>,
+    window: Option<CompWindow>,
     output: Option<String>,
     logical_w: f32,
     frozen: Option<Frame>,
@@ -629,8 +639,8 @@ mod tests {
     use crate::services::{Capture, State};
     use crate::thumbnail::render_image;
 
-    fn monitor() -> MonitorInfo {
-        MonitorInfo {
+    fn monitor() -> Output {
+        Output {
             name: "T-1".into(),
             x: 1920,
             y: 0,

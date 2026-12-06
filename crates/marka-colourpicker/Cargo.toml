@@ -13,7 +13,7 @@ image = { version = "0.25", default-features = false }
 marka-capture = { path = "../marka-capture" }
 marka-settings = { path = "../marka-settings" }
 marka-ui = { path = "../marka-ui" }
-marka-hyprland = { path = "../marka-hyprland" }
+marka-compositor = { path = "../marka-compositor" }
 marka-system = { path = "../marka-system" }
 
 [dev-dependencies]

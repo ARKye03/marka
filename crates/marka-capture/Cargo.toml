@@ -13,7 +13,7 @@ serde_json.workspace = true
 chrono.workspace = true
 png = "0.18"
 marka-settings = { path = "../marka-settings" }
-marka-hyprland = { path = "../marka-hyprland" }
+marka-compositor = { path = "../marka-compositor" }
 wayland-client = "0.31"
 wayland-protocols = { version = "0.32", features = ["client", "staging"] }
 wayland-protocols-wlr = { version = "0.3", features = ["client"] }
