@@ -6,9 +6,7 @@ use smol::io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader};
 use smol::net::unix::UnixStream;
 use smol::stream::StreamExt;
 
-use crate::{
-    Event, HyprState, parse_active_window, parse_active_workspace, parse_event, parse_workspaces,
-};
+use crate::{HyprState, parse_active_window, parse_active_workspace, parse_workspaces};
 
 const MAX_BACKOFF: Duration = Duration::from_secs(30);
 
@@ -80,18 +78,6 @@ impl Hypr {
             state.active_title = title;
         }
         Ok(state)
-    }
-
-    pub async fn watch(&self, mut on_event: impl FnMut(Event)) {
-        self.watch_lines(|line| match line {
-            None => on_event(Event::OccupancyChanged),
-            Some(l) => {
-                if let Some(ev) = parse_event(l) {
-                    on_event(ev);
-                }
-            }
-        })
-        .await
     }
 
     pub async fn watch_lines(&self, mut on_line: impl FnMut(Option<&str>)) {

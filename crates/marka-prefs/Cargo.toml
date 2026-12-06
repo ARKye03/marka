@@ -8,6 +8,7 @@ ashpd = { version = "0.13", default-features = false, features = ["async-io", "f
 gpui.workspace = true
 log.workspace = true
 url = "2"
+marka-compositor = { path = "../marka-compositor" }
 marka-system = { path = "../marka-system" }
 marka-quickmenu = { path = "../marka-quickmenu" }
 marka-ui = { path = "../marka-ui" }

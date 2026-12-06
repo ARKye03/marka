@@ -73,14 +73,6 @@ pub fn parse_client_event(line: &str) -> Option<ClientEvent> {
     }
 }
 
-/// `None` is a (re)connect: state may have drifted, so refetch.
-pub fn line_event(line: Option<&str>) -> Option<ClientEvent> {
-    match line {
-        None => Some(ClientEvent::Refetch),
-        Some(l) => parse_client_event(l),
-    }
-}
-
 pub fn normalize_addr(addr: &str) -> &str {
     addr.strip_prefix("0x").unwrap_or(addr)
 }
@@ -208,14 +200,5 @@ mod tests {
             Some(ClientEvent::Focused(None))
         );
         assert_eq!(parse_client_event("workspacev2>>1,1"), None);
-    }
-    #[test]
-    fn connect_triggers_refetch() {
-        assert_eq!(line_event(None), Some(ClientEvent::Refetch));
-        assert_eq!(
-            line_event(Some("closewindow>>abc")),
-            Some(ClientEvent::Refetch)
-        );
-        assert_eq!(line_event(Some("workspacev2>>1,1")), None);
     }
 }

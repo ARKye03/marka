@@ -4,6 +4,7 @@ use gpui::{
     App, AppContext as _, Context, Entity, IntoElement, Render, SharedString, Window, div,
     prelude::*, px,
 };
+use marka_compositor::{Compositor, Kind};
 use marka_settings::hypr::{self, Bind, Hyprland};
 use marka_ui::input::TextInput;
 use marka_ui::settings_store;
@@ -51,6 +52,7 @@ pub(crate) struct Row {
 
 pub(crate) struct BindsPage {
     lua: PathBuf,
+    hyprland: bool,
     pub rows: Vec<Row>,
     gesture: bool,
     started: bool,
@@ -59,14 +61,15 @@ pub(crate) struct BindsPage {
 
 impl Default for BindsPage {
     fn default() -> Self {
-        Self::with_path(hypr::lua_path())
+        Self::with_path(hypr::lua_path(), Compositor::detect().map(|c| c.kind()))
     }
 }
 
 impl BindsPage {
-    pub(crate) fn with_path(lua: PathBuf) -> Self {
+    pub(crate) fn with_path(lua: PathBuf, kind: Option<Kind>) -> Self {
         Self {
             lua,
+            hyprland: kind == Some(Kind::Hyprland),
             rows: vec![],
             gesture: true,
             started: false,
@@ -75,7 +78,7 @@ impl BindsPage {
     }
 
     pub(crate) fn start(&mut self, cx: &mut Context<Self>) {
-        if self.started {
+        if self.started || !self.hyprland {
             return;
         }
         self.started = true;
@@ -119,6 +122,9 @@ impl BindsPage {
     }
 
     fn apply(&mut self, cx: &mut Context<Self>) {
+        if !self.hyprland {
+            return;
+        }
         let backup = marka_settings::state_dir().join("backup/marka.lua");
         let h = self.collect(cx);
         self.status = Some(match apply(cx, h, &self.lua, &backup) {
@@ -235,6 +241,12 @@ impl Render for BindsPage {
                     ),
             );
         }
+        if !self.hyprland {
+            return div().child(label(
+                &t,
+                "Keybinds are managed in your compositor config. See docs/fht-compositor.md.",
+            ));
+        }
         let gesture = this.clone();
         div()
             .flex()
@@ -281,6 +293,7 @@ impl Render for BindsPage {
 #[cfg(test)]
 mod tests {
     use gpui::TestAppContext;
+    use marka_compositor::Kind;
     use marka_settings::Settings;
 
     use super::*;
@@ -345,7 +358,7 @@ mod tests {
         .unwrap();
         let page = cx.update(|cx| {
             init(cx, d.path());
-            cx.new(|_| BindsPage::with_path(lua.clone()))
+            cx.new(|_| BindsPage::with_path(lua.clone(), Some(Kind::Hyprland)))
         });
         page.update(cx, |p, cx| {
             p.start(cx);
@@ -372,5 +385,21 @@ mod tests {
             p.remove(0, cx);
             assert_eq!(p.rows.len(), 1);
         });
+    }
+
+    #[gpui::test]
+    fn binds_page_inert_without_hyprland(cx: &mut TestAppContext) {
+        let d = tempfile::tempdir().unwrap();
+        let lua = d.path().join("hypr/marka.lua");
+        let page = cx.update(|cx| {
+            init(cx, d.path());
+            cx.new(|_| BindsPage::with_path(lua.clone(), Some(Kind::Fht)))
+        });
+        page.update(cx, |p, cx| {
+            p.start(cx);
+            p.apply(cx);
+            assert!(p.rows.is_empty());
+        });
+        assert!(!lua.exists());
     }
 }

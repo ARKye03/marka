@@ -1,5 +1,7 @@
 # Hyprland
 
+Using fht-compositor? See [fht-compositor.md](fht-compositor.md).
+
 ## Keybinds page
 
 Settings → Keybinds manages `~/.config/hypr/marka.lua` (keep `require("marka")` in `hyprland.lua`).

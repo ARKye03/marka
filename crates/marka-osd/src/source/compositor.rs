@@ -1,7 +1,7 @@
 use std::time::Duration;
 
 use gpui::{App, AppContext as _, AsyncApp};
-use marka_hyprland::{Hypr, KeyboardInfo, main_keyboard, parse_devices, parse_layout_event};
+use marka_compositor::{Change, Compositor, KeyboardInfo, Kind, main_keyboard};
 use marka_system::bounded;
 
 use crate::show;
@@ -9,69 +9,62 @@ use crate::state::{LayoutTracker, Osd};
 
 const REQUEST_LIMIT: Duration = Duration::from_secs(2);
 
-pub(crate) async fn keyboards(hypr: &Hypr) -> Result<Vec<KeyboardInfo>, String> {
-    let json = bounded(REQUEST_LIMIT, hypr.request("j/devices")).await?;
-    parse_devices(&json).map_err(|e| e.to_string())
+pub(crate) async fn keyboards(comp: &Compositor) -> Result<Vec<KeyboardInfo>, String> {
+    bounded(REQUEST_LIMIT, comp.keyboards()).await
 }
 
-pub(crate) fn spawn(cx: &mut App) {
-    let hypr = match Hypr::from_env() {
-        Ok(h) => h,
-        Err(e) => return log::info!("osd: no Hyprland: {e}"),
+pub(crate) fn spawn(comp: Option<Compositor>, cx: &mut App) {
+    let comp = match comp {
+        Some(c) if c.kind() == Kind::Hyprland => c,
+        _ => return log::info!("osd: no keyboard layout source on this compositor"),
     };
-    // `None` marks a (re)connect.
-    let (tx, rx) = smol::channel::unbounded::<Option<String>>();
-    let watcher = hypr.clone();
+    let (tx, rx) = smol::channel::unbounded::<Change>();
+    let watcher = comp.clone();
     cx.background_spawn(async move {
         watcher
-            .watch_lines(move |line| {
-                let _ = tx.try_send(line.map(str::to_owned));
+            .watch(move |change| {
+                let _ = tx.try_send(change);
             })
             .await
     })
     .detach();
     cx.spawn(async move |cx| {
         let mut tracker = LayoutTracker::default();
-        while let Ok(msg) = rx.recv().await {
-            match msg {
-                None => {
-                    let name = keyboards(&hypr)
+        while let Ok(change) = rx.recv().await {
+            match change {
+                Change::Connected => {
+                    let name = keyboards(&comp)
                         .await
                         .ok()
                         .and_then(|kbs| main_keyboard(&kbs).map(|k| k.active_keymap.clone()));
                     tracker.rebaseline(name);
                 }
-                Some(line) => {
-                    let Some(change) = parse_layout_event(&line) else {
-                        continue;
-                    };
-                    if !tracker.observe(&change.layout) {
+                Change::Layout { keyboard, layout } => {
+                    if !tracker.observe(&layout) {
                         continue;
                     }
-                    let code = keyboards(&hypr)
+                    let code = keyboards(&comp)
                         .await
                         .ok()
                         .and_then(|kbs| {
                             kbs.iter()
-                                .find(|k| k.name == change.keyboard)
+                                .find(|k| k.name == keyboard)
                                 .or_else(|| main_keyboard(&kbs))
                                 .map(KeyboardInfo::code)
                         })
                         .unwrap_or_default();
-                    let osd = Osd::Layout {
-                        name: change.layout,
-                        code,
-                    };
+                    let osd = Osd::Layout { name: layout, code };
                     cx.update(|cx| show(osd, cx));
                 }
+                _ => {}
             }
         }
     })
     .detach();
 }
 
-pub(crate) async fn show_caps_lock(hypr: &Hypr, cx: &mut AsyncApp) {
-    match keyboards(hypr).await {
+pub(crate) async fn show_caps_lock(comp: &Compositor, cx: &mut AsyncApp) {
+    match keyboards(comp).await {
         Ok(kbs) => match main_keyboard(&kbs) {
             Some(kb) => {
                 let osd = Osd::CapsLock(kb.caps_lock);

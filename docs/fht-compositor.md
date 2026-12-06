@@ -1,0 +1,50 @@
+# fht-compositor
+
+Marka detects fht through `FHTC_SOCKET_PATH` and talks to its IPC socket. Settings → Keybinds is hidden there: binds live in `~/.config/fht/compositor.toml`.
+
+## Keybinds
+
+Add under `[keybinds]`:
+
+```toml
+Super-Space = { action = "run-command", arg = "marka -t runner" }
+Super-x = { action = "run-command", arg = "marka -t powermenu" }
+Super-v = { action = "run-command", arg = "marka toggle clipboard" }
+Super-p = { action = "run-command", arg = "marka -t colourpicker" }
+Super-l = { action = "run-command", arg = "marka-lock" }
+Print = { action = "run-command", arg = "marka capture" }
+Super-Print = { action = "run-command", arg = "marka capture screen" }
+Super-Shift-Print = { action = "run-command", arg = "marka capture region --record" }
+Super-Ctrl-Print = { action = "run-command", arg = "marka capture stop" }
+XF86AudioRaiseVolume = { action = "run-command", arg = "marka volume up", allow-while-locked = true, repeat = true }
+XF86AudioLowerVolume = { action = "run-command", arg = "marka volume down", allow-while-locked = true, repeat = true }
+XF86AudioMute = { action = "run-command", arg = "marka volume mute", allow-while-locked = true }
+XF86AudioMicMute = { action = "run-command", arg = "marka mic mute", allow-while-locked = true }
+XF86MonBrightnessUp = { action = "run-command", arg = "marka brightness up", allow-while-locked = true, repeat = true }
+XF86MonBrightnessDown = { action = "run-command", arg = "marka brightness down", allow-while-locked = true, repeat = true }
+```
+
+- Overview: `marka -t overview` on any bind (no swipe gesture, see gaps).
+- Same commands and daemons as [hyprland.md](hyprland.md) (`just install`, systemd units, lock, idle).
+
+## Layer rules
+
+Blur or opacity for every Marka surface:
+
+```toml
+[[layer-rules]]
+match-namespace = ["^marka\\."]
+blur = true
+opacity = 0.9
+```
+
+Namespaces are listed at the end of [hyprland.md](hyprland.md).
+
+## Known gaps
+
+- No keyboard layout or Caps Lock OSD (`marka osd capslock` returns an error).
+- No screen-off on idle (`marka-idle` logs and continues).
+- No overview swipe gesture; the keybind works.
+- No per-layer open/close animations.
+- Window capture uses the wlr screencopy crop path.
+- Overview shows icons only; single monitor assumed; bar scroll skips empty workspaces.

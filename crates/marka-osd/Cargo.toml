@@ -9,7 +9,7 @@ smol.workspace = true
 log.workspace = true
 marka-ui = { path = "../marka-ui" }
 marka-system = { path = "../marka-system" }
-marka-hyprland = { path = "../marka-hyprland" }
+marka-compositor = { path = "../marka-compositor" }
 marka-sound = { path = "../marka-sound" }
 marka-notifd = { path = "../marka-notifd" }
 marka-volume = { path = "../marka-volume" }

@@ -4,7 +4,7 @@ mod state;
 mod view;
 
 use gpui::{App, Global, Task, WindowHandle};
-use marka_hyprland::Hypr;
+use marka_compositor::{Compositor, Kind};
 use marka_sound::Player;
 use marka_ui::commands::{self, OsdOp, Request, Topic};
 
@@ -17,27 +17,30 @@ pub(crate) struct Service {
     window: Option<WindowHandle<OsdView>>,
     hide: Option<Task<()>>,
     player: Option<Player>,
+    comp: Option<Compositor>,
 }
 
 impl Global for Service {}
 
 impl Service {
-    pub(crate) fn new(player: Option<Player>) -> Self {
+    pub(crate) fn new(player: Option<Player>, comp: Option<Compositor>) -> Self {
         Self {
             state: OsdState::default(),
             window: None,
             hide: None,
             player,
+            comp,
         }
     }
 }
 
 pub fn init(cx: &mut App) {
-    cx.set_global(Service::new(Some(Player::default())));
+    let comp = Compositor::detect();
+    cx.set_global(Service::new(Some(Player::default()), comp.clone()));
     brightness::init(cx);
     source::backlight::spawn(cx);
     source::battery::spawn(cx);
-    source::hyprland::spawn(cx);
+    source::compositor::spawn(comp, cx);
     source::audio::spawn(cx);
     commands::register(cx, Topic::Osd, Box::new(handle));
 }
@@ -46,20 +49,14 @@ fn handle(req: &Request, cx: &mut App) -> Result<(), String> {
     let Request::Osd(OsdOp::CapsLock) = req else {
         return Err("not an osd request".into());
     };
-    if Hypr::from_env().is_err() {
-        return Err("hyprland unavailable".into());
-    }
-    capslock(cx);
-    Ok(())
-}
-
-pub fn capslock(cx: &mut App) {
-    let hypr = match Hypr::from_env() {
-        Ok(h) => h,
-        Err(e) => return log::warn!("osd: caps lock: {e}"),
+    let comp = match cx.global::<Service>().comp.clone() {
+        Some(c) if c.kind() == Kind::Hyprland => c,
+        Some(_) => return Err("keyboard state unavailable on this compositor".into()),
+        None => return Err("no compositor detected".into()),
     };
-    cx.spawn(async move |cx| source::hyprland::show_caps_lock(&hypr, cx).await)
+    cx.spawn(async move |cx| source::compositor::show_caps_lock(&comp, cx).await)
         .detach();
+    Ok(())
 }
 
 pub fn show(osd: Osd, cx: &mut App) {
@@ -127,7 +124,7 @@ mod tests {
         cx.update(|cx| {
             settings_store::init(cx, path, dir.path().join("dock.json"));
             marka_ui::theme::apply(cx, builtin(), Mode::Dark);
-            cx.set_global(Service::new(None));
+            cx.set_global(Service::new(None, None));
         });
         fn secs(cx: &mut TestAppContext, n: u64) {
             cx.executor().advance_clock(Duration::from_secs(n));
