@@ -61,6 +61,7 @@ mod tests {
         ClientRect {
             addr: addr.into(),
             class: "app".into(),
+            initial_class: "app".into(),
             title: "t".into(),
             workspace: 1,
             at,

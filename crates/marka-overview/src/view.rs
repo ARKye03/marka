@@ -570,6 +570,7 @@ mod tests {
         ClientRect {
             addr: addr.into(),
             class: "app".into(),
+            initial_class: "app".into(),
             title: "title".into(),
             workspace: ws,
             at: (0, 0),

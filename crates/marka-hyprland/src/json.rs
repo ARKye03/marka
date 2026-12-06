@@ -77,6 +77,7 @@ pub fn parse_monitors(json: &str) -> serde_json::Result<Vec<MonitorInfo>> {
 pub struct ClientRect {
     pub addr: String,
     pub class: String,
+    pub initial_class: String,
     pub title: String,
     pub workspace: i32,
     pub at: (i32, i32),
@@ -101,6 +102,8 @@ struct RawClientRect {
     #[serde(default, deserialize_with = "null_as_empty")]
     class: String,
     #[serde(default, deserialize_with = "null_as_empty")]
+    initial_class: String,
+    #[serde(default, deserialize_with = "null_as_empty")]
     title: String,
     workspace: ActiveWorkspace,
     #[serde(rename = "focusHistoryID")]
@@ -118,6 +121,7 @@ pub fn parse_client_rects(json: &str) -> serde_json::Result<Vec<ClientRect>> {
             Ok(ClientRect {
                 addr: normalize_addr(&c.address).to_owned(),
                 class: c.class,
+                initial_class: c.initial_class,
                 title: c.title,
                 workspace: c.workspace.id,
                 at: c.at,
@@ -347,7 +351,7 @@ mod tests {
     fn client_rects_json() {
         let json = r#"[
             {"address":"0xabc","mapped":true,"hidden":false,"at":[100,50],"size":[800,600],
-             "workspace":{"id":3,"name":"3"},"floating":true,"class":"foot","title":"term",
+             "workspace":{"id":3,"name":"3"},"floating":true,"class":"foot","initialClass":"Foot","title":"term",
              "focusHistoryID":1,"stableId":"18000004"},
             {"address":"0x2","mapped":true,"hidden":true,"at":[0,0],"size":[10,10],
              "workspace":{"id":3,"name":"3"},"floating":false,"class":null,"title":"",
@@ -362,6 +366,7 @@ mod tests {
             ClientRect {
                 addr: "abc".into(),
                 class: "foot".into(),
+                initial_class: "Foot".into(),
                 title: "term".into(),
                 workspace: 3,
                 at: (100, 50),
@@ -372,7 +377,9 @@ mod tests {
                 stable_id: 0x18000004,
             }
         );
-        assert!(c[1].hidden && !c[1].floating && c[1].class.is_empty());
+        assert!(
+            c[1].hidden && !c[1].floating && c[1].class.is_empty() && c[1].initial_class.is_empty()
+        );
     }
     #[test]
     fn clients_missing_or_null_strings() {
