@@ -117,7 +117,11 @@ impl Mirror {
                     None => vec![Change::Windows],
                     Some(old) => {
                         let new = &self.windows[&id];
-                        if old.workspace_id != new.workspace_id || old.tiled != new.tiled {
+                        if old.workspace_id != new.workspace_id
+                            || old.tiled != new.tiled
+                            || old.app_id != new.app_id
+                            || old.foreign_handle != new.foreign_handle
+                        {
                             vec![Change::Windows]
                         } else if old.title != new.title {
                             vec![Change::WindowTitle {
@@ -147,10 +151,17 @@ impl Mirror {
                 self.workspaces.remove(&id);
                 vec![Change::Windows]
             }
-            Event::ActiveWorkspaceChanged(id) => slot_of(&self.space, id)
-                .map(Change::Workspace)
-                .into_iter()
-                .collect(),
+            Event::ActiveWorkspaceChanged(id) => {
+                for m in self.space.monitors.values_mut() {
+                    if let Some(idx) = m.workspaces.iter().position(|&w| w == id) {
+                        m.active_workspace_idx = idx;
+                    }
+                }
+                slot_of(&self.space, id)
+                    .map(Change::Workspace)
+                    .into_iter()
+                    .collect()
+            }
             Event::Space(space) => {
                 self.space = space;
                 active_monitor(&self.space)
@@ -294,6 +305,46 @@ mod tests {
             m.apply(Event::WindowChanged(window(5, "a", 8))),
             [Change::Windows]
         );
+    }
+
+    #[test]
+    fn mirror_active_workspace_updates_space() {
+        let mut m = Mirror::default();
+        m.apply(Event::Space(space()));
+        m.apply(Event::ActiveWorkspaceChanged(14));
+        let o = wire::Output {
+            name: "eDP-1".into(),
+            position: (0, 0),
+            size: (1, 1),
+            scale: 1,
+        };
+        assert_eq!(to_output(&o, &m.space).active_workspace, 5);
+        let occupied = occ(&[5, 8]);
+        let acts = |m: &Mirror| {
+            wire::action_json(
+                &crate::Action::FocusRelative { up: true },
+                &m.space,
+                occupied,
+            )
+        };
+        assert!(acts(&m)[0].contains(r#""workspace-idx":7"#));
+        m.apply(Event::ActiveWorkspaceChanged(17));
+        assert!(acts(&m)[0].contains(r#""workspace-idx":4"#));
+    }
+
+    #[test]
+    fn mirror_app_id_change_emits_windows() {
+        let mut m = Mirror::default();
+        let mut w = window(5, "a", 7);
+        w.app_id = None;
+        m.apply(Event::WindowChanged(w));
+        assert_eq!(
+            m.apply(Event::WindowChanged(window(5, "a", 7))),
+            [Change::Windows]
+        );
+        let mut h = window(5, "a", 7);
+        h.foreign_handle = Some("zzz".into());
+        assert_eq!(m.apply(Event::WindowChanged(h)), [Change::Windows]);
     }
 
     #[test]
