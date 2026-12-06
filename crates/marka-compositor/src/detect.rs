@@ -1,18 +1,6 @@
-use std::path::{Path, PathBuf};
-
-use marka_hyprland::Hypr;
+use std::path::Path;
 
 use crate::Kind;
-
-pub fn detect() -> Option<Kind> {
-    let hypr = Hypr::from_env().ok();
-    let fht = std::env::var_os("FHTC_SOCKET_PATH").map(PathBuf::from);
-    pick(
-        hypr.as_ref().map(Hypr::request_socket),
-        fht.as_deref(),
-        Path::exists,
-    )
-}
 
 // Stale HYPRLAND_INSTANCE_SIGNATURE leaks into other sessions, so Hyprland must prove its socket exists.
 pub(crate) fn pick(
