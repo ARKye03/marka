@@ -1,6 +1,8 @@
 mod bar;
 mod detect;
 #[allow(dead_code)]
+mod fht;
+#[allow(dead_code)]
 mod hypr;
 mod model;
 
