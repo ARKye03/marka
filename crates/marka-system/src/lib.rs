@@ -6,6 +6,7 @@ pub mod logind;
 pub mod profiles;
 pub mod rfkill;
 pub mod uptime;
+pub mod uwsm;
 pub mod wallpaper;
 
 mod bounded;
