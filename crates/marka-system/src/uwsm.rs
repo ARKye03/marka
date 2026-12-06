@@ -197,18 +197,27 @@ where
         .await
 }
 
+// Slices/Vecs, not arrays: fixed-size arrays serialize as D-Bus structs.
+fn session_args() -> (&'static [&'static str], &'static [&'static str]) {
+    (&["active"], &["wayland-wm@*.service"])
+}
+
+fn enable_args(unit: &str) -> (Vec<&str>, bool, bool) {
+    (vec![unit], false, true)
+}
+
+fn disable_args(unit: &str) -> (Vec<&str>, bool) {
+    (vec![unit], false)
+}
+
+async fn wm_units_active(conn: &Connection) -> zbus::Result<bool> {
+    let reply = manager(conn, "ListUnitsByPatterns", &session_args()).await?;
+    Ok(!reply.body().deserialize::<Vec<UnitRow>>()?.is_empty())
+}
+
 pub async fn session_active(conn: &Connection) -> bool {
-    let units = async {
-        let reply = manager(
-            conn,
-            "ListUnitsByPatterns",
-            &(["active"], ["wayland-wm@*.service"]),
-        )
-        .await?;
-        reply.body().deserialize::<Vec<UnitRow>>()
-    };
-    match units.await {
-        Ok(units) => !units.is_empty(),
+    match wm_units_active(conn).await {
+        Ok(active) => active,
         Err(e) => {
             log::debug!("uwsm session detection failed: {e}");
             false
@@ -227,9 +236,9 @@ pub async fn unit_enabled(conn: &Connection, unit: &str) -> zbus::Result<bool> {
 
 pub async fn set_unit_enabled(conn: &Connection, unit: &str, on: bool) -> zbus::Result<()> {
     if on {
-        manager(conn, "EnableUnitFiles", &([unit], false, true)).await?;
+        manager(conn, "EnableUnitFiles", &enable_args(unit)).await?;
     } else {
-        manager(conn, "DisableUnitFiles", &([unit], false)).await?;
+        manager(conn, "DisableUnitFiles", &disable_args(unit)).await?;
     }
     manager(conn, "Reload", &()).await?;
     Ok(())
@@ -263,11 +272,22 @@ mod tests {
     }
 
     #[test]
+    fn method_args_are_arrays_not_structs() {
+        use zbus::zvariant::DynamicType;
+        let sig = |a: &dyn DynamicType| a.signature().to_string();
+        assert_eq!(sig(&session_args()), "(asas)");
+        assert_eq!(sig(&enable_args("u")), "(asbb)");
+        assert_eq!(sig(&disable_args("u")), "(asb)");
+    }
+
+    #[test]
     #[ignore = "needs a systemd user session bus"]
     fn live_session_active_answers() {
         smol::block_on(async {
             let conn = zbus::Connection::session().await.unwrap();
-            println!("session_active: {}", session_active(&conn).await);
+            let r = wm_units_active(&conn).await;
+            println!("wm_units_active: {r:?}");
+            assert!(r.is_ok());
         })
     }
 
