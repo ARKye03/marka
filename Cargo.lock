@@ -4126,7 +4126,7 @@ dependencies = [
  "log",
  "marka-caffeine",
  "marka-capture-ui",
- "marka-hyprland",
+ "marka-compositor",
  "marka-network",
  "marka-notifications",
  "marka-quickmenu",

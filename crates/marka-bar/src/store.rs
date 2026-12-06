@@ -1,93 +1,83 @@
 use std::sync::Arc;
 
 use gpui::{AppContext as _, AsyncApp, Context, Task, WeakEntity};
-use marka_hyprland::{Event, Hypr, HyprState, WorkspaceInfo, parse_workspaces};
+use marka_compositor::{Action, BarState, Change, Compositor};
 use smol::channel::{Receiver, unbounded};
 
-pub struct HyprStore {
-    pub state: HyprState,
-    hypr: Option<Arc<Hypr>>,
+pub struct CompositorStore {
+    pub state: BarState,
+    comp: Option<Arc<Compositor>>,
     _tasks: Vec<Task<()>>,
 }
 
-impl HyprStore {
+impl CompositorStore {
     pub fn new(cx: &mut Context<Self>) -> Self {
-        let hypr = match Hypr::from_env() {
-            Ok(h) => Some(Arc::new(h)),
-            Err(e) => {
-                log::error!("hyprland unavailable: {e}");
-                None
-            }
-        };
+        let comp = Compositor::detect().map(Arc::new);
+        if comp.is_none() {
+            log::error!("no compositor detected");
+        }
         let mut tasks = Vec::new();
-        if let Some(hypr) = &hypr {
+        if let Some(comp) = &comp {
             let (tx, rx) = unbounded();
-            let watcher = hypr.clone();
+            let watcher = comp.clone();
             tasks.push(cx.background_spawn(async move {
                 watcher
-                    .watch(move |ev| {
-                        let _ = tx.send_blocking(ev);
+                    .watch(move |c| {
+                        let _ = tx.send_blocking(c);
                     })
                     .await
             }));
-            let hypr = hypr.clone();
-            tasks.push(cx.spawn(async move |this, cx| run(this, hypr, rx, cx).await));
+            let comp = comp.clone();
+            tasks.push(cx.spawn(async move |this, cx| run(this, comp, rx, cx).await));
         }
         Self {
-            state: HyprState::default(),
-            hypr,
+            state: BarState::default(),
+            comp,
             _tasks: tasks,
         }
     }
 
-    pub fn dispatch(&self, lua: String, cx: &mut Context<Self>) {
-        let Some(hypr) = self.hypr.clone() else {
+    pub fn dispatch(&self, a: Action, cx: &mut Context<Self>) {
+        let Some(comp) = self.comp.clone() else {
             return;
         };
         cx.background_spawn(async move {
-            if let Err(e) = hypr.dispatch(&lua).await {
-                log::error!("dispatch `{lua}`: {e}");
+            if let Err(e) = comp.dispatch(&a).await {
+                log::error!("dispatch {a:?}: {e}");
             }
         })
         .detach();
     }
 }
 
-/// Seeds from a snapshot, then replays queued events on top of it in order.
-async fn run(this: WeakEntity<HyprStore>, hypr: Arc<Hypr>, rx: Receiver<Event>, cx: &mut AsyncApp) {
-    let h = hypr.clone();
-    match cx
-        .background_executor()
-        .spawn(async move { h.snapshot().await })
-        .await
-    {
-        Ok(seed) => {
-            let updated = this.update(cx, |store, cx| {
-                if store.state != seed {
-                    store.state = seed;
-                    cx.notify();
-                }
-            });
-            if updated.is_err() {
-                return;
-            }
-        }
-        Err(e) => log::error!("hyprland snapshot failed: {e}"),
+/// Seeds from a snapshot, then replays queued changes on top of it in order.
+async fn run(
+    this: WeakEntity<CompositorStore>,
+    comp: Arc<Compositor>,
+    rx: Receiver<Change>,
+    cx: &mut AsyncApp,
+) {
+    if !reseed(&this, &comp, cx).await {
+        return;
     }
 
     while let Ok(first) = rx.recv().await {
         let mut batch = vec![first];
-        while let Ok(ev) = rx.try_recv() {
-            batch.push(ev);
+        while let Ok(c) = rx.try_recv() {
+            batch.push(c);
         }
         let Ok(fx) = this.update(cx, |store, _| store.state.apply_batch(&batch)) else {
             return;
         };
         let mut changed = fx.changed;
-        if fx.refetch_workspaces
-            && let Some(ws) = fetch_workspaces(&hypr, cx).await
+        if batch.contains(&Change::Connected) {
+            if !reseed(&this, &comp, cx).await {
+                return;
+            }
+        } else if fx.refetch
+            && let Some(occ) = fetch_occupancy(&comp, cx).await
         {
-            let Ok(c) = this.update(cx, |store, _| store.state.set_occupancy(&ws)) else {
+            let Ok(c) = this.update(cx, |store, _| store.state.set_occupied(occ)) else {
                 return;
             };
             changed |= c;
@@ -98,20 +88,46 @@ async fn run(this: WeakEntity<HyprStore>, hypr: Arc<Hypr>, rx: Receiver<Event>, 
     }
 }
 
-async fn fetch_workspaces(hypr: &Arc<Hypr>, cx: &AsyncApp) -> Option<Vec<WorkspaceInfo>> {
-    let h = hypr.clone();
-    let reply = cx
+/// Returns false once the store is gone.
+async fn reseed(
+    this: &WeakEntity<CompositorStore>,
+    comp: &Arc<Compositor>,
+    cx: &mut AsyncApp,
+) -> bool {
+    let c = comp.clone();
+    match cx
         .background_executor()
-        .spawn(async move { h.request("j/workspaces").await })
-        .await;
-    match reply.map(|r| parse_workspaces(&r)) {
-        Ok(Ok(ws)) => Some(ws),
-        Ok(Err(e)) => {
-            log::error!("parse j/workspaces: {e}");
-            None
-        }
+        .spawn(async move { c.bar_state().await })
+        .await
+    {
+        Ok(seed) => this
+            .update(cx, |store, cx| {
+                if store.state != seed {
+                    store.state = seed;
+                    cx.notify();
+                }
+            })
+            .is_ok(),
         Err(e) => {
-            log::error!("request j/workspaces: {e}");
+            log::error!("bar state failed: {e}");
+            true
+        }
+    }
+}
+
+async fn fetch_occupancy(
+    comp: &Arc<Compositor>,
+    cx: &AsyncApp,
+) -> Option<[bool; marka_compositor::WORKSPACE_COUNT]> {
+    let c = comp.clone();
+    match cx
+        .background_executor()
+        .spawn(async move { c.occupancy().await })
+        .await
+    {
+        Ok(occ) => Some(occ),
+        Err(e) => {
+            log::error!("occupancy failed: {e}");
             None
         }
     }

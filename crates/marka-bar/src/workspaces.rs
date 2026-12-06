@@ -4,13 +4,13 @@ use gpui::{
     Animation, AnimationExt, App, Context, Entity, ExternalPaths, IntoElement, MouseButton, Render,
     ScrollDelta, Window, div, ease_out_quint, prelude::*, px,
 };
-use marka_hyprland::{WORKSPACE_COUNT, dsp};
+use marka_compositor::{Action, WORKSPACE_COUNT};
 use marka_ui::{
     theme::{ActiveTheme, Shape, UNDERLINE_H, WORKSPACE_ICONS, WS_ITEM_GAP, WS_ITEM_W},
     widgets::icon,
 };
 
-use crate::store::HyprStore;
+use crate::store::CompositorStore;
 
 /// How far the underline reaches past its item on each side.
 const UNDERLINE_OVERHANG: f32 = 5.0;
@@ -59,12 +59,12 @@ fn scroll_up(delta: &ScrollDelta) -> Option<bool> {
     }
 }
 
-fn send(store: &Entity<HyprStore>, lua: String, cx: &mut App) {
-    store.update(cx, |s, cx| s.dispatch(lua, cx));
+fn send(store: &Entity<CompositorStore>, a: Action, cx: &mut App) {
+    store.update(cx, |s, cx| s.dispatch(a, cx));
 }
 
 pub struct Workspaces {
-    store: Entity<HyprStore>,
+    store: Entity<CompositorStore>,
     focused: Option<usize>,
     from_x: f32,
     to_x: f32,
@@ -74,7 +74,7 @@ pub struct Workspaces {
 }
 
 impl Workspaces {
-    pub fn new(store: Entity<HyprStore>, cx: &mut Context<Self>) -> Self {
+    pub fn new(store: Entity<CompositorStore>, cx: &mut Context<Self>) -> Self {
         cx.observe(&store, |this, store, cx| {
             this.retarget(store.read(cx).state.focused_index());
             this.drag_sent = None;
@@ -138,14 +138,28 @@ impl Render for Workspaces {
                 .child(icon(WORKSPACE_ICONS[i], color))
                 .on_mouse_down(MouseButton::Left, move |_, _, cx| {
                     if n != focused_ws {
-                        send(&left, dsp::focus_workspace(n), cx);
+                        send(&left, Action::FocusWorkspace(n), cx);
                     }
                 })
                 .on_mouse_down(MouseButton::Middle, move |_, _, cx| {
-                    send(&middle, dsp::move_window(n, false), cx)
+                    send(
+                        &middle,
+                        Action::MoveFocused {
+                            slot: n,
+                            follow: false,
+                        },
+                        cx,
+                    )
                 })
                 .on_mouse_down(MouseButton::Right, move |_, _, cx| {
-                    send(&right, dsp::move_window(n, true), cx)
+                    send(
+                        &right,
+                        Action::MoveFocused {
+                            slot: n,
+                            follow: true,
+                        },
+                        cx,
+                    )
                 })
         });
 
@@ -172,12 +186,12 @@ impl Render for Workspaces {
                         return;
                     }
                     this.drag_sent = Some(i);
-                    send(&drag_store, dsp::focus_workspace(i as i32 + 1), cx);
+                    send(&drag_store, Action::FocusWorkspace(i as i32 + 1), cx);
                 },
             ))
             .on_scroll(move |ev, _, cx| {
                 if let Some(up) = scroll_up(&ev.delta) {
-                    send(&store, dsp::focus_relative(up), cx);
+                    send(&store, Action::FocusRelative { up }, cx);
                 }
             });
 

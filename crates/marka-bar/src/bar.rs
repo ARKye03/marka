@@ -15,14 +15,14 @@ use marka_ui::{
 
 use crate::{
     clock::Clock,
-    store::HyprStore,
+    store::CompositorStore,
     workspaces::{Workspaces, workspace_pad_x},
 };
 
 const TITLE_MAX_W: f32 = 160.;
 
 pub struct Bar {
-    store: Entity<HyprStore>,
+    store: Entity<CompositorStore>,
     workspaces: Entity<Workspaces>,
     clock: Entity<Clock>,
     network: Entity<Indicator>,
@@ -31,7 +31,7 @@ pub struct Bar {
 
 impl Bar {
     pub fn new(cx: &mut Context<Self>) -> Self {
-        let store = cx.new(HyprStore::new);
+        let store = cx.new(CompositorStore::new);
         cx.observe(&store, |_, _, cx| cx.notify()).detach();
         let workspaces = cx.new(|cx| Workspaces::new(store.clone(), cx));
         let clock = cx.new(Clock::new);
