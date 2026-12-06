@@ -57,11 +57,31 @@ pub fn tr(m: Msg) -> &'static str {
 }
 
 pub fn trf(m: Msg, args: &[(&str, &dyn Display)]) -> String {
-    let mut s = tr(m).to_string();
-    for (name, value) in args {
-        s = s.replace(&format!("{{{name}}}"), &value.to_string());
+    let mut rest = tr(m);
+    let mut out = String::with_capacity(rest.len());
+    while let Some(i) = rest.find('{') {
+        out.push_str(&rest[..i]);
+        let after = &rest[i + 1..];
+        match after.find('}') {
+            Some(j) => match args.iter().find(|(n, _)| *n == &after[..j]) {
+                Some((_, v)) => {
+                    use std::fmt::Write;
+                    let _ = write!(out, "{v}");
+                    rest = &after[j + 1..];
+                }
+                None => {
+                    out.push('{');
+                    rest = after;
+                }
+            },
+            None => {
+                out.push('{');
+                rest = after;
+            }
+        }
     }
-    s
+    out.push_str(rest);
+    out
 }
 
 pub fn plural(n: u64, one: Msg, other: Msg) -> Msg {
@@ -174,14 +194,25 @@ mod tests {
     static GLOBAL: Mutex<()> = Mutex::new(());
 
     fn env<'a>(pairs: &'a [(&'a str, &'a str)]) -> impl Fn(&str) -> Option<String> + 'a {
-        move |k| pairs.iter().find(|(n, _)| *n == k).map(|(_, v)| v.to_string())
+        move |k| {
+            pairs
+                .iter()
+                .find(|(n, _)| *n == k)
+                .map(|(_, v)| v.to_string())
+        }
     }
 
     #[test]
     fn resolve_precedence() {
         let r = |c, e: &[(&str, &str)], conf| resolve(c, env(e), conf);
-        assert_eq!(r(None, &[("LC_ALL", ""), ("LANG", "es_AR.UTF-8")], None), Lang::Es);
-        assert_eq!(r(None, &[("LC_ALL", "C"), ("LANG", "es_ES.UTF-8")], None), Lang::En);
+        assert_eq!(
+            r(None, &[("LC_ALL", ""), ("LANG", "es_AR.UTF-8")], None),
+            Lang::Es
+        );
+        assert_eq!(
+            r(None, &[("LC_ALL", "C"), ("LANG", "es_ES.UTF-8")], None),
+            Lang::En
+        );
         assert_eq!(r(None, &[], Some("LANG=\"es_MX.UTF-8\"\n")), Lang::Es);
         assert_eq!(r(None, &[("LANG", "est_EE")], None), Lang::En);
         assert_eq!(r(Some(Lang::En), &[("LANG", "es")], None), Lang::En);
@@ -210,13 +241,34 @@ mod tests {
 
     #[test]
     fn plural_zero_is_other() {
-        assert_eq!(plural(0, Msg::TestCountOne, Msg::TestCountOther), Msg::TestCountOther);
-        assert_eq!(plural(1, Msg::TestCountOne, Msg::TestCountOther), Msg::TestCountOne);
+        assert_eq!(
+            plural(0, Msg::TestCountOne, Msg::TestCountOther),
+            Msg::TestCountOther
+        );
+        assert_eq!(
+            plural(1, Msg::TestCountOne, Msg::TestCountOther),
+            Msg::TestCountOne
+        );
         with_lang(Lang::En, || {
             assert_eq!(trf(Msg::TestCountOther, &[("n", &0)]), "0 items");
         });
         with_lang(Lang::Es, || {
             assert_eq!(trf(Msg::TestCountOther, &[("n", &0)]), "0 elementos");
+        });
+    }
+
+    #[test]
+    fn trf_substitutes_once() {
+        with_lang(Lang::En, || {
+            let s = trf(
+                Msg::DateWeekdayDayMonth,
+                &[("weekday", &"{month}"), ("month", &"X"), ("day", &1)],
+            );
+            assert_eq!(s, "{month}, X 1");
+            assert_eq!(
+                trf(Msg::DateWeekdayDayMonth, &[("day", &1)]),
+                "{weekday}, {month} 1"
+            );
         });
     }
 
