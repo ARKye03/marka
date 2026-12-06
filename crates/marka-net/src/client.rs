@@ -383,8 +383,9 @@ impl Client {
         let wait = async {
             while let Some(signal) = states.next().await {
                 let Ok(args) = signal.args() else { continue };
-                if let Some(done) = outcome(*args.new_state(), *args.reason()) {
-                    return Ok(done);
+                let reason = *args.reason();
+                if let Some(done) = outcome(*args.new_state(), reason) {
+                    return Ok((done, reason));
                 }
             }
             Err(NetError::NoNm)
@@ -395,16 +396,17 @@ impl Client {
         };
         let result = smol::future::or(wait, timeout).await;
 
-        if !matches!(result, Ok(Outcome::Connected))
+        if !matches!(result, Ok((Outcome::Connected, _)))
             && let Some(added) = added
             && let Err(e) = self.delete_profile(added.as_str()).await
         {
             log::warn!("couldn't remove the profile for {name}: {e}");
         }
-        match result? {
+        let (outcome, reason) = result?;
+        match outcome {
             Outcome::Connected => Ok(()),
             Outcome::WrongPassword => Err(NetError::WrongPassword(name)),
-            Outcome::Failed(msg) => Err(NetError::Failed(msg)),
+            Outcome::Failed(_) => Err(NetError::ConnectFailed(reason)),
         }
     }
 

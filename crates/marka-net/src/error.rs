@@ -20,23 +20,51 @@ pub enum NetError {
     InvalidPassword,
     WrongPassword(String),
     Unsupported(String),
+    ConnectFailed(u32),
     Failed(String),
 }
 
 impl fmt::Display for NetError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
-            NetError::NoNm => f.write_str(tr(Msg::NetNoNm)),
-            NetError::NoWifi => f.write_str(tr(Msg::NetNoWifi)),
-            NetError::NoRfkill => f.write_str(tr(Msg::NetNoRfkill)),
-            NetError::Denied => f.write_str(tr(Msg::NetDenied)),
-            NetError::Timeout => f.write_str(tr(Msg::NetTimeout)),
-            NetError::NotFound(n) => f.write_str(&trf(Msg::NetNotFound, &[("name", n)])),
-            NetError::NeedsPassword(n) => f.write_str(&trf(Msg::NetNeedsPassword, &[("name", n)])),
-            NetError::InvalidPassword => f.write_str(tr(Msg::NetInvalidPassword)),
-            NetError::WrongPassword(n) => f.write_str(&trf(Msg::NetWrongPassword, &[("name", n)])),
-            NetError::Unsupported(n) => f.write_str(&trf(Msg::NetUnsupported, &[("name", n)])),
+            NetError::NoNm => f.write_str("NetworkManager isn't running"),
+            NetError::NoWifi => f.write_str("No Wi-Fi adapter"),
+            NetError::NoRfkill => f.write_str("Airplane mode unavailable"),
+            NetError::Denied => f.write_str("Not allowed (polkit)"),
+            NetError::Timeout => f.write_str("NetworkManager didn't answer"),
+            NetError::NotFound(n) => write!(f, "\"{n}\" is not in range"),
+            NetError::NeedsPassword(n) => write!(f, "\"{n}\" needs a password"),
+            NetError::InvalidPassword => {
+                f.write_str("Password must be 8–63 characters or 64 hex digits")
+            }
+            NetError::WrongPassword(n) => write!(f, "Wrong password for \"{n}\""),
+            NetError::Unsupported(n) => write!(f, "\"{n}\" uses unsupported security"),
+            NetError::ConnectFailed(r) => f.write_str(&reason_text(*r)),
             NetError::Failed(msg) => f.write_str(msg),
+        }
+    }
+}
+
+impl NetError {
+    /// Text for the user in the current language; `Display` stays English for logs and the CLI.
+    pub fn message(&self) -> String {
+        match self {
+            NetError::NoNm => tr(Msg::NetNoNm).into(),
+            NetError::NoWifi => tr(Msg::NetNoWifi).into(),
+            NetError::NoRfkill => tr(Msg::NetNoRfkill).into(),
+            NetError::Denied => tr(Msg::NetDenied).into(),
+            NetError::Timeout => tr(Msg::NetTimeout).into(),
+            NetError::NotFound(n) => trf(Msg::NetNotFound, &[("name", n)]),
+            NetError::NeedsPassword(n) => trf(Msg::NetNeedsPassword, &[("name", n)]),
+            NetError::InvalidPassword => tr(Msg::NetInvalidPassword).into(),
+            NetError::WrongPassword(n) => trf(Msg::NetWrongPassword, &[("name", n)]),
+            NetError::Unsupported(n) => trf(Msg::NetUnsupported, &[("name", n)]),
+            NetError::ConnectFailed(r) => match r {
+                5 | 6 | 15 | 16 | 17 => tr(Msg::NetReasonIp).into(),
+                53 => tr(Msg::NetReasonNotFound).into(),
+                r => trf(Msg::NetReasonFailed, &[("reason", r)]),
+            },
+            NetError::Failed(msg) => msg.clone(),
         }
     }
 }
@@ -80,9 +108,9 @@ pub fn outcome(new_state: u32, reason: u32) -> Option<Outcome> {
 
 pub fn reason_text(reason: u32) -> String {
     match reason {
-        5 | 6 | 15 | 16 | 17 => tr(Msg::NetReasonIp).into(),
-        53 => tr(Msg::NetReasonNotFound).into(),
-        r => trf(Msg::NetReasonFailed, &[("reason", &r)]),
+        5 | 6 | 15 | 16 | 17 => "Couldn't get an IP address".into(),
+        53 => "Network not found".into(),
+        r => format!("Connection failed (reason {r})"),
     }
 }
 
@@ -178,13 +206,21 @@ mod tests {
     #[test]
     fn spanish() {
         marka_i18n::with_lang(marka_i18n::Lang::Es, || {
-            assert_eq!(NetError::Timeout.to_string(), "NetworkManager no respondió");
+            assert_eq!(NetError::Timeout.message(), "NetworkManager no respondió");
             assert_eq!(
-                NetError::WrongPassword("Home".into()).to_string(),
+                NetError::WrongPassword("Home".into()).message(),
                 "Contraseña incorrecta para \"Home\""
             );
-            assert_eq!(reason_text(53), "Red no encontrada");
-            assert_eq!(reason_text(99), "Falló la conexión (motivo 99)");
+            assert_eq!(NetError::ConnectFailed(53).message(), "Red no encontrada");
+            assert_eq!(
+                NetError::ConnectFailed(99).message(),
+                "Falló la conexión (motivo 99)"
+            );
+            assert_eq!(
+                NetError::Timeout.to_string(),
+                "NetworkManager didn't answer"
+            );
+            assert_eq!(NetError::ConnectFailed(53).to_string(), "Network not found");
         });
     }
 

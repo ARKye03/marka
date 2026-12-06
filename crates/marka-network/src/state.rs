@@ -90,11 +90,11 @@ impl NetState {
                 }
             }
             Err(e @ NetError::WrongPassword(_)) => {
-                self.error = Some(e.to_string());
+                self.error = Some(e.message());
                 self.prompt = busy;
             }
             Err(NetError::NeedsPassword(_)) => self.prompt = busy,
-            Err(e) => self.error = Some(e.to_string()),
+            Err(e) => self.error = Some(e.message()),
         }
     }
 
@@ -129,7 +129,7 @@ pub fn click_action(net: &Network, busy: bool) -> Click {
             Security::Open | Security::Owe => Click::Run(connect()),
             Security::Psk | Security::Sae => Click::Prompt(net.ssid.clone()),
             Security::Enterprise | Security::Wep => {
-                Click::Error(NetError::Unsupported(net.name.clone()).to_string())
+                Click::Error(NetError::Unsupported(net.name.clone()).message())
             }
         }
     }

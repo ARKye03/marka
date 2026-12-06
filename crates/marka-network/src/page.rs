@@ -139,7 +139,7 @@ impl NetworkPage {
             return;
         };
         match Secret::new(self.input.read(cx).content().to_owned()) {
-            Err(e) => self.set_error(e.to_string(), cx),
+            Err(e) => self.set_error(e.message(), cx),
             Ok(psk) => {
                 self.input.update(cx, |i, cx| i.reset(window, cx));
                 window.focus(&self.parent_focus, cx);
