@@ -17,7 +17,7 @@ use crate::State;
 use crate::nav::{Section, grouped};
 use crate::pages::{
     self, binds::BindsPage, clipboard::ClipPage, idle::IdlePage, lock::LockPage,
-    wallpaper::WallPage,
+    session::SessionPage, wallpaper::WallPage,
 };
 
 actions!(settings, [Close]);
@@ -67,6 +67,7 @@ pub(crate) struct SettingsView {
     binds: Entity<BindsPage>,
     lock: Entity<LockPage>,
     idle: Entity<IdlePage>,
+    session: Entity<SessionPage>,
     _subscriptions: [Subscription; 2],
     _live: Option<Subscription>,
 }
@@ -103,6 +104,7 @@ impl SettingsView {
             binds: cx.new(|_| BindsPage::default()),
             lock: cx.new(LockPage::new),
             idle: cx.new(IdlePage::new),
+            session: cx.new(SessionPage::new),
             _subscriptions: [on_slider, on_settings],
             _live: marka_quickmenu::observe_live(cx, |_, cx| cx.notify()),
         }
@@ -126,7 +128,10 @@ impl SettingsView {
                     .text_color(p.muted_foreground)
                     .child(group.label()),
             );
-            for section in sections {
+            for section in sections
+                .into_iter()
+                .filter(|s| *s != Section::Session || marka_system::uwsm::installed())
+            {
                 let active = section == self.section;
                 let fg = if active {
                     p.primary_foreground
@@ -167,6 +172,7 @@ impl SettingsView {
             Section::Wallpaper => self.wall.update(cx, |page, cx| page.start(cx)),
             Section::Clipboard => self.clip.update(cx, |page, cx| page.start(cx)),
             Section::Binds => self.binds.update(cx, |page, cx| page.start(cx)),
+            Section::Session => self.session.update(cx, |page, cx| page.start(cx)),
             _ => {}
         }
         cx.notify();
@@ -182,6 +188,7 @@ impl SettingsView {
             &self.binds,
             &self.lock,
             &self.idle,
+            &self.session,
             t,
             cx,
         )

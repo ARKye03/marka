@@ -27,11 +27,12 @@ pub(crate) enum Section {
     Sound,
     Notifications,
     Binds,
+    Session,
     Clipboard,
 }
 
 impl Section {
-    pub(crate) const ALL: [Section; 11] = [
+    pub(crate) const ALL: [Section; 12] = [
         Section::Appearance,
         Section::Wallpaper,
         Section::Dock,
@@ -42,6 +43,7 @@ impl Section {
         Section::Sound,
         Section::Notifications,
         Section::Binds,
+        Section::Session,
         Section::Clipboard,
     ];
 
@@ -57,6 +59,7 @@ impl Section {
             Section::Sound => "Sound",
             Section::Notifications => "Notifications",
             Section::Binds => "Keybinds",
+            Section::Session => "Session",
             Section::Clipboard => "Clipboard",
         }
     }
@@ -73,6 +76,7 @@ impl Section {
             Section::Sound => "icons/volume.svg",
             Section::Notifications => "icons/bell.svg",
             Section::Binds => "icons/keyboard.svg",
+            Section::Session => "icons/power.svg",
             Section::Clipboard => "icons/clipboard.svg",
         }
     }
@@ -86,7 +90,8 @@ impl Section {
             | Section::Picker
             | Section::Sound
             | Section::Notifications
-            | Section::Binds => Group::System,
+            | Section::Binds
+            | Section::Session => Group::System,
             Section::Clipboard => Group::Services,
         }
     }
@@ -117,7 +122,16 @@ mod tests {
                 (Group::Personalize, vec![Appearance, Wallpaper, Dock]),
                 (
                     Group::System,
-                    vec![Display, Lock, Idle, Picker, Sound, Notifications, Binds]
+                    vec![
+                        Display,
+                        Lock,
+                        Idle,
+                        Picker,
+                        Sound,
+                        Notifications,
+                        Binds,
+                        Session
+                    ]
                 ),
                 (Group::Services, vec![Clipboard]),
             ]

@@ -7,6 +7,7 @@ pub(crate) mod idle;
 pub(crate) mod lock;
 pub(crate) mod notifications;
 pub(crate) mod picker;
+pub(crate) mod session;
 pub(crate) mod sound;
 pub(crate) mod wallpaper;
 
@@ -19,6 +20,7 @@ use self::binds::BindsPage;
 use self::clipboard::ClipPage;
 use self::idle::IdlePage;
 use self::lock::LockPage;
+use self::session::SessionPage;
 use self::wallpaper::WallPage;
 
 use crate::nav::Section;
@@ -33,6 +35,7 @@ pub(crate) fn render(
     binds: &Entity<BindsPage>,
     lock: &Entity<LockPage>,
     idle: &Entity<IdlePage>,
+    session: &Entity<SessionPage>,
     t: &Theme,
     cx: &App,
 ) -> AnyElement {
@@ -48,6 +51,7 @@ pub(crate) fn render(
         Section::Wallpaper => wall.clone().into_any_element(),
         Section::Clipboard => clip.clone().into_any_element(),
         Section::Binds => binds.clone().into_any_element(),
+        Section::Session => session.clone().into_any_element(),
     }
 }
 
