@@ -151,12 +151,16 @@ impl Launcher {
     }
 
     pub(crate) async fn launch_pid(&self, app: &AppEntry, mode: UwsmLaunch) -> io::Result<u32> {
+        let mut service = false;
         let result = match self {
             Launcher::Systemd { conn, uwsm } => {
                 let mode = if *uwsm { mode } else { UwsmLaunch::Off };
                 if mode == UwsmLaunch::Service {
                     match launch_service("uwsm", app).await {
-                        Ok(child) => Ok(child),
+                        Ok(child) => {
+                            service = true;
+                            Ok(child)
+                        }
                         Err(e) => {
                             log::warn!("uwsm app for {}: {e}; using a scope", app.id);
                             launch_in_scope(conn, app, true).await
@@ -170,9 +174,15 @@ impl Launcher {
         };
         let child = result.inspect_err(|e| log::warn!("launching {}: {e}", app.id))?;
         let pid = child.id();
+        let id = app.id.clone();
         smol::spawn(async move {
             let mut child = child;
-            let _ = child.status().await;
+            match child.status().await {
+                Ok(status) if service && !status.success() => {
+                    log::warn!("uwsm app for {id} exited with {status}");
+                }
+                _ => {}
+            }
         })
         .detach();
         Ok(pid)
