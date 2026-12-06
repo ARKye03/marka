@@ -1,6 +1,6 @@
 # fht-compositor
 
-Marka detects fht through `FHTC_SOCKET_PATH` and talks to its IPC socket. Settings → Keybinds is hidden there: binds live in `~/.config/fht/compositor.toml`.
+Marka detects fht through `FHTC_SOCKET_PATH` and talks to its IPC socket. Settings → Keybinds only shows a note there: binds live in `~/.config/fht/compositor.toml`.
 
 ## Keybinds
 
@@ -24,7 +24,7 @@ XF86MonBrightnessUp = { action = "run-command", arg = "marka brightness up", all
 XF86MonBrightnessDown = { action = "run-command", arg = "marka brightness down", allow-while-locked = true, repeat = true }
 ```
 
-- Overview: `marka -t overview` on any bind (no swipe gesture, see gaps).
+- Overview: bind `marka -t overview` to a key of your choice (no swipe gesture, see gaps).
 - Same commands and daemons as [hyprland.md](hyprland.md) (`just install`, systemd units, lock, idle).
 
 ## Layer rules
