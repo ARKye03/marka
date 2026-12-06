@@ -1,5 +1,6 @@
 use std::collections::HashMap;
 
+use marka_i18n::{Msg, tr, trf};
 use smol::stream::{Stream, StreamExt};
 use zbus::Connection;
 use zbus::zvariant::OwnedValue;
@@ -28,9 +29,9 @@ impl Profile {
 
     pub fn label(self) -> &'static str {
         match self {
-            Profile::PowerSaver => "Saver",
-            Profile::Balanced => "Balanced",
-            Profile::Performance => "Performance",
+            Profile::PowerSaver => tr(Msg::SystemProfileSaver),
+            Profile::Balanced => tr(Msg::SystemProfileBalanced),
+            Profile::Performance => tr(Msg::SystemProfilePerformance),
         }
     }
 
@@ -47,15 +48,16 @@ impl Profile {
 pub struct ProfilesInfo {
     pub available: Vec<Profile>,
     pub active: Option<Profile>,
+    /// The raw `PerformanceDegraded` reason; render it with `degraded_message`.
     pub degraded: Option<String>,
 }
 
 pub fn degraded_message(reason: &str) -> Option<String> {
     match reason {
         "" => None,
-        "lap-detected" => Some("Performance limited: on lap".into()),
-        "high-operating-temperature" => Some("Performance limited: too hot".into()),
-        other => Some(format!("Performance limited: {other}")),
+        "lap-detected" => Some(tr(Msg::SystemDegradedLap).into()),
+        "high-operating-temperature" => Some(tr(Msg::SystemDegradedHot).into()),
+        other => Some(trf(Msg::SystemDegradedOther, &[("reason", &other)])),
     }
 }
 
@@ -102,7 +104,7 @@ impl PowerProfiles {
                 .filter(|pr| ids.iter().any(|id| id == pr.id()))
                 .collect(),
             active: Profile::from_id(&p.active_profile().await?),
-            degraded: degraded_message(&p.performance_degraded().await?),
+            degraded: Some(p.performance_degraded().await?).filter(|r| !r.is_empty()),
         })
     }
 
@@ -136,6 +138,21 @@ mod tests {
             degraded_message("high-operating-temperature").as_deref(),
             Some("Performance limited: too hot")
         );
+    }
+
+    #[test]
+    fn spanish() {
+        marka_i18n::with_lang(marka_i18n::Lang::Es, || {
+            assert_eq!(Profile::Balanced.label(), "Equilibrado");
+            assert_eq!(
+                degraded_message("high-operating-temperature").as_deref(),
+                Some("Rendimiento limitado: temperatura alta")
+            );
+            assert_eq!(
+                degraded_message("x").as_deref(),
+                Some("Rendimiento limitado: x")
+            );
+        });
     }
 
     #[test]

@@ -5,7 +5,7 @@ use gpui::{
 };
 use marka_gamma::Status;
 use marka_i18n::{Msg, tr};
-use marka_system::{ChargeState, battery_line};
+use marka_system::{ChargeState, battery_line, degraded_message};
 use marka_ui::{
     commands,
     segmented::segmented,
@@ -218,14 +218,18 @@ fn hardware(menu: &QuickMenu, cx: &mut Context<QuickMenu>) -> Option<impl IntoEl
                 .child(segmented(&t, "profiles", items, p.active, |pr, _, cx| {
                     services::set_profile(pr, cx)
                 }));
-            let degraded = p.degraded.filter(|_| v.degraded).map(|text| {
-                div()
-                    .h(px(DEGRADED_H))
-                    .text_xs()
-                    .text_color(t.palette.muted_foreground)
-                    .truncate()
-                    .child(text)
-            });
+            let degraded = p
+                .degraded
+                .filter(|_| v.degraded)
+                .and_then(|r| degraded_message(&r))
+                .map(|text| {
+                    div()
+                        .h(px(DEGRADED_H))
+                        .text_xs()
+                        .text_color(t.palette.muted_foreground)
+                        .truncate()
+                        .child(text)
+                });
             (Some(row), degraded)
         }
         None => (None, None),

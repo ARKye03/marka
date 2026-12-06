@@ -5,6 +5,7 @@ use gpui::{
     FocusHandle, Focusable, IntoElement, KeyBinding, Render, Subscription, Transformation, Window,
     actions, div, percentage, prelude::*, px,
 };
+use marka_i18n::{Msg, tr};
 use marka_net::{ConnState, Network, Secret, Security, Snapshot};
 use marka_ui::{
     input::TextInput,
@@ -38,13 +39,13 @@ pub enum Body {
 
 pub fn body_state(s: &Snapshot, scanning: bool) -> Body {
     if !s.nm {
-        return Body::Message("NetworkManager isn't running");
+        return Body::Message(tr(Msg::NetNoNm));
     }
     let Some(wifi) = &s.wifi else {
-        return Body::Message("No Wi-Fi adapter");
+        return Body::Message(tr(Msg::NetNoWifi));
     };
     if s.airplane == Some(true) {
-        Body::Message("Airplane mode is on")
+        Body::Message(tr(Msg::NetworkAirplaneOn))
     } else if !wifi.enabled {
         Body::WifiOff
     } else if !wifi.networks.is_empty() {
@@ -58,13 +59,13 @@ pub fn body_state(s: &Snapshot, scanning: bool) -> Body {
 
 pub fn row_status(n: &Network) -> &'static str {
     match n.state {
-        ConnState::Connected => "Connected",
-        ConnState::Connecting => "Connecting…",
-        ConnState::Idle if n.saved.is_some() => "Saved",
+        ConnState::Connected => tr(Msg::NetworkConnected),
+        ConnState::Connecting => tr(Msg::NetworkConnecting),
+        ConnState::Idle if n.saved.is_some() => tr(Msg::NetworkSaved),
         ConnState::Idle => match n.security {
-            Security::Enterprise | Security::Wep => "Unsupported",
-            Security::Open | Security::Owe => "Open",
-            Security::Psk | Security::Sae => "Secured",
+            Security::Enterprise | Security::Wep => tr(Msg::NetworkUnsupported),
+            Security::Open | Security::Owe => tr(Msg::NetworkOpen),
+            Security::Psk | Security::Sae => tr(Msg::NetworkSecured),
         },
     }
 }
@@ -80,7 +81,7 @@ impl NetworkPage {
     /// The state outlives the menu window, so a reopened page starts clean.
     pub fn new(parent_focus: FocusHandle, cx: &mut Context<Self>) -> Self {
         let input = cx.new(|cx| {
-            let mut input = TextInput::new("Password", cx);
+            let mut input = TextInput::new(tr(Msg::NetworkPassword), cx);
             input.set_masked(true, cx);
             input
         });
@@ -230,7 +231,12 @@ impl NetworkPage {
                     .flex()
                     .items_center()
                     .gap(px(t.shape.gap))
-                    .child(div().text_sm().text_color(p.destructive).child("Forget?"))
+                    .child(
+                        div()
+                            .text_sm()
+                            .text_color(p.destructive)
+                            .child(tr(Msg::NetworkForgetQ)),
+                    )
                     .child(icon_button(
                         t,
                         ("forget-no", i),
@@ -302,7 +308,7 @@ impl NetworkPage {
                     .cursor_pointer()
                     .hover(|s| s.bg(p.foreground.opacity(0.12)))
                     .on_click(cx.listener(|this, _, window, cx| this.submit(window, cx)))
-                    .child("Connect"),
+                    .child(tr(Msg::NetworkConnect)),
             )
             .child(icon_button(
                 t,
@@ -384,9 +390,9 @@ impl Render for NetworkPage {
 
         let body = match body_state(&snapshot, scanning) {
             Body::Message(text) => message(&t, text).into_any_element(),
-            Body::Searching => message(&t, "Searching…").into_any_element(),
-            Body::Empty => message(&t, "No networks found").into_any_element(),
-            Body::WifiOff => message(&t, "Wi-Fi is off")
+            Body::Searching => message(&t, tr(Msg::NetworkSearching)).into_any_element(),
+            Body::Empty => message(&t, tr(Msg::NetworkNoneFound)).into_any_element(),
+            Body::WifiOff => message(&t, tr(Msg::NetworkWifiOff))
                 .flex_col()
                 .gap(px(t.shape.gap))
                 .child(
@@ -396,7 +402,7 @@ impl Render for NetworkPage {
                         .cursor_pointer()
                         .hover(|s| s.bg(p.foreground.opacity(0.12)))
                         .on_click(|_, _, cx| run(Action::SetWifi(true), cx))
-                        .child("Turn on"),
+                        .child(tr(Msg::NetworkTurnOn)),
                 )
                 .into_any_element(),
             Body::List => {
@@ -435,24 +441,29 @@ impl Render for NetworkPage {
                     .child(e)
             }))
             .children(snapshot.wired.as_ref().map(|w| {
-                let state = if w.connected {
-                    "Connected"
+                let state = tr(if w.connected {
+                    Msg::NetworkConnected
                 } else {
-                    "Disconnected"
-                };
+                    Msg::NetworkDisconnected
+                });
                 info_row(
                     &t,
                     "icons/ethernet.svg",
-                    "Wired",
+                    tr(Msg::NetworkWired),
                     format!("{} · {state}", w.iface),
                 )
             }))
             .children(snapshot.vpns.iter().map(|v| {
                 let state = match v.state {
-                    marka_net::VpnState::Connected => "Connected",
-                    marka_net::VpnState::Connecting => "Connecting…",
+                    marka_net::VpnState::Connected => tr(Msg::NetworkConnected),
+                    marka_net::VpnState::Connecting => tr(Msg::NetworkConnecting),
                 };
-                info_row(&t, "icons/vpn.svg", "VPN", format!("{} · {state}", v.name))
+                info_row(
+                    &t,
+                    "icons/vpn.svg",
+                    tr(Msg::NetworkVpn),
+                    format!("{} · {state}", v.name),
+                )
             }))
             .child(div().flex_none().h(px(t.shape.border_width)).bg(p.border))
             .child(body)
@@ -584,6 +595,18 @@ mod tests {
             ..snap(None)
         };
         assert_eq!(body_state(&s, false), Body::Message("No Wi-Fi adapter"));
+    }
+
+    #[test]
+    fn spanish() {
+        marka_i18n::with_lang(marka_i18n::Lang::Es, || {
+            let n = net("x", Security::Psk, true, ConnState::Connected);
+            assert_eq!(row_status(&n), "Conectada");
+            assert_eq!(
+                body_state(&snap(None), false),
+                Body::Message("No hay adaptador Wi-Fi")
+            );
+        });
     }
 
     #[test]

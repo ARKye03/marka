@@ -1,5 +1,6 @@
 use gpui::{App, KeyBinding, actions};
 use marka_bluez::{PromptKind, PromptReply};
+use marka_i18n::{Msg, trf};
 
 actions!(bluetooth_prompt, [Submit]);
 
@@ -35,11 +36,26 @@ pub(crate) fn reply_for(kind: &PromptKind, text: &str) -> Option<PromptReply> {
 
 pub(crate) fn prompt_text(kind: &PromptKind, alias: &str) -> String {
     match kind {
-        PromptKind::Confirm { passkey } => format!("Does {alias} show {passkey:06}?"),
-        PromptKind::EnterPin => format!("Enter the PIN for {alias}"),
-        PromptKind::EnterPasskey => format!("Enter the passkey shown on {alias}"),
-        PromptKind::DisplayPin { pin } => format!("Type {pin} on {alias}"),
-        PromptKind::DisplayPasskey { passkey, .. } => format!("Type {passkey:06} on {alias}"),
+        PromptKind::Confirm { passkey } => {
+            let code = format!("{passkey:06}");
+            trf(
+                Msg::BluetoothPromptConfirm,
+                &[("alias", &alias), ("code", &code)],
+            )
+        }
+        PromptKind::EnterPin => trf(Msg::BluetoothPromptPin, &[("alias", &alias)]),
+        PromptKind::EnterPasskey => trf(Msg::BluetoothPromptPasskey, &[("alias", &alias)]),
+        PromptKind::DisplayPin { pin } => trf(
+            Msg::BluetoothPromptType,
+            &[("alias", &alias), ("code", pin)],
+        ),
+        PromptKind::DisplayPasskey { passkey, .. } => {
+            let code = format!("{passkey:06}");
+            trf(
+                Msg::BluetoothPromptType,
+                &[("alias", &alias), ("code", &code)],
+            )
+        }
     }
 }
 
@@ -109,6 +125,14 @@ mod tests {
             entered: 0,
         };
         assert_eq!(reply_for(&k, "1"), None);
+    }
+
+    #[test]
+    fn prompt_text_spanish() {
+        marka_i18n::with_lang(marka_i18n::Lang::Es, || {
+            let kind = PromptKind::Confirm { passkey: 42 };
+            assert_eq!(prompt_text(&kind, "Pixel 8"), "¿Ves 000042 en Pixel 8?");
+        });
     }
 
     #[test]

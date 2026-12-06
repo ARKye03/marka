@@ -1,3 +1,4 @@
+use marka_i18n::{Msg, trf};
 use smol::stream::{Stream, StreamExt};
 use zbus::Connection;
 
@@ -34,9 +35,9 @@ pub struct BatteryInfo {
 fn format_duration(secs: i64) -> String {
     let minutes = (secs.saturating_add(30) / 60).max(1);
     match (minutes / 60, minutes % 60) {
-        (0, m) => format!("{m} min"),
-        (h, 0) => format!("{h} h"),
-        (h, m) => format!("{h} h {m} min"),
+        (0, m) => trf(Msg::SystemDurationMin, &[("m", &m)]),
+        (h, 0) => trf(Msg::SystemDurationH, &[("h", &h)]),
+        (h, m) => trf(Msg::SystemDurationHMin, &[("h", &h), ("m", &m)]),
     }
 }
 
@@ -44,16 +45,18 @@ pub fn battery_line(b: &BatteryInfo) -> String {
     let pct = format!("{}%", b.percent.round() as i64);
     match b.state {
         ChargeState::Discharging if b.time_to_empty > 0 => {
-            format!("{pct} · {} left", format_duration(b.time_to_empty))
+            let time = format_duration(b.time_to_empty);
+            trf(Msg::SystemBatteryLeft, &[("pct", &pct), ("time", &time)])
         }
         ChargeState::Charging if b.time_to_full > 0 => {
-            format!(
-                "{pct} · charging, full in {}",
-                format_duration(b.time_to_full)
+            let time = format_duration(b.time_to_full);
+            trf(
+                Msg::SystemBatteryCharging,
+                &[("pct", &pct), ("time", &time)],
             )
         }
-        ChargeState::Full => format!("{pct} · fully charged"),
-        ChargeState::NotCharging => format!("{pct} · not charging"),
+        ChargeState::Full => trf(Msg::SystemBatteryFull, &[("pct", &pct)]),
+        ChargeState::NotCharging => trf(Msg::SystemBatteryNotCharging, &[("pct", &pct)]),
         _ => pct,
     }
 }
@@ -167,6 +170,24 @@ mod tests {
             time_to_empty: tte,
             time_to_full: ttf,
         }
+    }
+
+    #[test]
+    fn lines_spanish() {
+        marka_i18n::with_lang(marka_i18n::Lang::Es, || {
+            assert_eq!(
+                battery_line(&b(ChargeState::Discharging, 83.4, 9600, 0)),
+                "83% · quedan 2 h 40 min"
+            );
+            assert_eq!(
+                battery_line(&b(ChargeState::Charging, 60.0, 0, 2700)),
+                "60% · cargando, completa en 45 min"
+            );
+            assert_eq!(
+                battery_line(&b(ChargeState::Full, 100.0, 0, 0)),
+                "100% · carga completa"
+            );
+        });
     }
 
     #[test]

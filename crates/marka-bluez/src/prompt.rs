@@ -1,3 +1,6 @@
+use std::fmt::Display;
+
+use marka_i18n::{Msg, trf};
 use smol::channel::Sender;
 use zbus::zvariant::{ObjectPath, OwnedObjectPath};
 
@@ -121,13 +124,15 @@ pub enum AgentEvent {
 }
 
 pub fn ask_body(req: &AgentRequest, alias: &str) -> String {
+    let alias: (&str, &dyn Display) = ("alias", &alias);
     match req {
         AgentRequest::Confirmation { passkey } => {
-            format!("{alias} wants to pair. Passkey {passkey:06}")
+            let passkey = format!("{passkey:06}");
+            trf(Msg::BluezWantsPairPasskey, &[alias, ("passkey", &passkey)])
         }
-        AgentRequest::AuthorizeService { .. } => format!("{alias} wants to use a service"),
-        AgentRequest::Authorization => format!("{alias} wants to connect"),
-        _ => format!("{alias} wants to pair"),
+        AgentRequest::AuthorizeService { .. } => trf(Msg::BluezWantsService, &[alias]),
+        AgentRequest::Authorization => trf(Msg::BluezWantsConnect, &[alias]),
+        _ => trf(Msg::BluezWantsPair, &[alias]),
     }
 }
 
@@ -272,6 +277,20 @@ mod tests {
         );
         prompt.answer(PromptReply::Pin("1234".into()));
         assert_eq!(rx.try_recv().unwrap(), PromptReply::Pin("1234".into()));
+    }
+
+    #[test]
+    fn ask_body_spanish() {
+        marka_i18n::with_lang(marka_i18n::Lang::Es, || {
+            assert_eq!(
+                ask_body(&AgentRequest::Confirmation { passkey: 42 }, "Buds"),
+                "Buds quiere emparejarse. Clave 000042"
+            );
+            assert_eq!(
+                ask_body(&AgentRequest::Authorization, "Buds"),
+                "Buds quiere conectarse"
+            );
+        });
     }
 
     #[test]

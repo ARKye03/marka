@@ -1,5 +1,7 @@
 use std::time::Duration;
 
+use marka_i18n::{Msg, trf};
+
 pub const PROC_UPTIME: &str = "/proc/uptime";
 
 pub fn uptime(proc_uptime: &str) -> Option<Duration> {
@@ -11,9 +13,9 @@ pub fn format_uptime(d: Duration) -> String {
     let mins = d.as_secs() / 60;
     let (days, hours, mins) = (mins / 1440, mins / 60 % 24, mins % 60);
     match (days, hours) {
-        (0, 0) => format!("up {mins} min"),
-        (0, _) => format!("up {hours} h {mins} min"),
-        _ => format!("up {days} d {hours} h"),
+        (0, 0) => trf(Msg::SystemUptimeMin, &[("m", &mins)]),
+        (0, _) => trf(Msg::SystemUptimeHMin, &[("h", &hours), ("m", &mins)]),
+        _ => trf(Msg::SystemUptimeDH, &[("d", &days), ("h", &hours)]),
     }
 }
 
@@ -35,5 +37,19 @@ mod tests {
         assert_eq!(format_uptime(Duration::from_secs(11520)), "up 3 h 12 min");
         assert_eq!(format_uptime(Duration::from_secs(720)), "up 12 min");
         assert_eq!(format_uptime(Duration::from_secs(187_200)), "up 2 d 4 h");
+    }
+
+    #[test]
+    fn formats_spanish() {
+        marka_i18n::with_lang(marka_i18n::Lang::Es, || {
+            assert_eq!(
+                format_uptime(Duration::from_secs(11520)),
+                "activo 3 h 12 min"
+            );
+            assert_eq!(
+                format_uptime(Duration::from_secs(187_200)),
+                "activo 2 d 4 h"
+            );
+        });
     }
 }

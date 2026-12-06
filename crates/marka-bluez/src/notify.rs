@@ -2,6 +2,7 @@ use std::collections::HashMap;
 use std::future::Future;
 use std::time::Duration;
 
+use marka_i18n::{Msg, tr};
 use marka_system::bounded;
 use smol::stream::StreamExt;
 use zbus::Connection;
@@ -96,9 +97,9 @@ impl Notifier {
                 "Marka",
                 0,
                 "bluetooth",
-                "Bluetooth",
+                tr(Msg::QuickmenuBluetooth),
                 body,
-                &["allow", "Allow", "deny", "Deny"],
+                &["allow", tr(Msg::BluezAllow), "deny", tr(Msg::BluezDeny)],
                 HashMap::new(),
                 0,
             ),

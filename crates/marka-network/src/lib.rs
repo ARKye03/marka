@@ -6,6 +6,7 @@ pub mod state;
 use std::sync::Arc;
 
 use gpui::{App, AppContext as _, Entity, Global};
+use marka_i18n::{Msg, tr};
 use marka_net::Client;
 use marka_ui::tile::{Tile, tile as ui_tile};
 
@@ -55,7 +56,7 @@ pub fn tile(cx: &mut App) -> Tile {
     ui_tile(
         "wifi",
         view.icon,
-        "Wi-Fi".into(),
+        tr(Msg::QuickmenuWifi).into(),
         view.status.into(),
         active,
     )

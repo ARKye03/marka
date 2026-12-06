@@ -8,6 +8,8 @@ log.workspace = true
 notify = "9.0.0"
 smol.workspace = true
 zbus.workspace = true
+marka-i18n = { path = "../marka-i18n" }
 
 [dev-dependencies]
+marka-i18n = { path = "../marka-i18n", features = ["test-util"] }
 tempfile.workspace = true

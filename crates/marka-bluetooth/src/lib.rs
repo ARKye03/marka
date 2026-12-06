@@ -8,6 +8,7 @@ use std::sync::Arc;
 
 use gpui::{App, AppContext as _, AsyncApp, Entity, Global, Task};
 use marka_bluez::{AgentEvent, AgentOptions, Bluez, Notifier, watch_blocked};
+use marka_i18n::{Msg, tr};
 use marka_ui::tile::{Tile, tile as ui_tile};
 use smol::stream::StreamExt;
 use zbus::Connection;
@@ -114,7 +115,7 @@ pub fn tile(cx: &mut App) -> Tile {
     ui_tile(
         "bluetooth",
         "icons/bluetooth.svg",
-        "Bluetooth".into(),
+        tr(Msg::QuickmenuBluetooth).into(),
         view.status.into(),
         view.active,
     )

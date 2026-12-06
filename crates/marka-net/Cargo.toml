@@ -19,6 +19,8 @@ clap = { version = "4", features = ["derive"] }
 env_logger.workspace = true
 zeroize = "1"
 marka-system = { path = "../marka-system" }
+marka-i18n = { path = "../marka-i18n" }
 
 [dev-dependencies]
+marka-i18n = { path = "../marka-i18n", features = ["test-util"] }
 tempfile.workspace = true

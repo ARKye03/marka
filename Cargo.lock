@@ -4146,6 +4146,7 @@ dependencies = [
  "gpui",
  "log",
  "marka-bluez",
+ "marka-i18n",
  "marka-settings",
  "marka-ui",
  "smol",
@@ -4159,6 +4160,7 @@ dependencies = [
  "clap",
  "env_logger",
  "log",
+ "marka-i18n",
  "marka-system",
  "serde",
  "serde_json",
@@ -4357,6 +4359,7 @@ dependencies = [
  "clap",
  "env_logger",
  "log",
+ "marka-i18n",
  "marka-system",
  "serde",
  "serde_json",
@@ -4372,6 +4375,7 @@ version = "0.1.0"
 dependencies = [
  "gpui",
  "log",
+ "marka-i18n",
  "marka-net",
  "marka-settings",
  "marka-ui",
@@ -4564,6 +4568,7 @@ name = "marka-system"
 version = "0.1.0"
 dependencies = [
  "log",
+ "marka-i18n",
  "notify",
  "smol",
  "tempfile",

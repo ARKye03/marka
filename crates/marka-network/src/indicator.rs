@@ -1,4 +1,5 @@
 use gpui::{Context, IntoElement, Render, SharedString, Subscription, Window, div, prelude::*, px};
+use marka_i18n::{Msg, tr};
 use marka_net::{Snapshot, VpnState};
 use marka_ui::{
     theme::ActiveTheme,
@@ -31,7 +32,7 @@ pub fn indicator_tip(s: &Snapshot) -> String {
     } else if let Some(w) = s.wired.as_ref().filter(|w| w.connected) {
         w.iface.clone()
     } else {
-        "Disconnected".into()
+        tr(Msg::NetworkDisconnected).into()
     }
 }
 

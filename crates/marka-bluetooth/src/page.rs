@@ -7,6 +7,7 @@ use gpui::{
     percentage, prelude::*, px,
 };
 use marka_bluez::{Bt, Device, Discovery, PromptKind};
+use marka_i18n::{Msg, tr, trf};
 use marka_ui::{
     input::{Changed, TextInput},
     popover::{menu_item, popover},
@@ -71,7 +72,7 @@ impl BluetoothPage {
             confirm_forget: None,
             on_back: Rc::new(on_back),
             focus,
-            input: cx.new(|cx| TextInput::new("Code", cx)),
+            input: cx.new(|cx| TextInput::new(tr(Msg::BluetoothCode), cx)),
             input_sub: None,
             focused_for: None,
             _sub: cx.observe(&state, |this, _, cx| this.sync(cx)),
@@ -192,7 +193,7 @@ impl BluetoothPage {
                     back(window, cx);
                 }),
             ))
-            .child(div().flex_1().text_sm().child("Bluetooth"))
+            .child(div().flex_1().text_sm().child(tr(Msg::QuickmenuBluetooth)))
             .child(
                 icon_button_state(t, "bt-scan", "icons/bt-scan.svg", discovering, !usable)
                     .when(usable, |b| {
@@ -220,7 +221,7 @@ impl BluetoothPage {
                 .text_sm()
                 .text_color(p.destructive)
                 .truncate()
-                .child(format!("Forget {}?", d.alias))
+                .child(trf(Msg::BluetoothForgetQ, &[("alias", &d.alias)]))
         } else {
             div().text_sm().truncate().child(d.alias.clone())
         };
@@ -268,7 +269,7 @@ impl BluetoothPage {
                         .flex_none()
                         .text_xs()
                         .text_color(p.primary)
-                        .child("Connected"),
+                        .child(tr(Msg::BluetoothConnected)),
                 );
             }
             if busy.is_some() {
@@ -350,13 +351,16 @@ impl BluetoothPage {
         let text = match kind {
             PromptKind::DisplayPasskey { passkey, entered } => {
                 let (done, rest) = split_entered(*passkey, *entered);
+                let sentence = prompt_text(kind, alias);
+                let code = format!("{passkey:06}");
+                let (before, after) = sentence.split_once(&code).unwrap_or((&sentence, ""));
                 div()
                     .flex()
                     .flex_wrap()
-                    .child("Type ")
+                    .child(before.to_owned())
                     .child(div().text_color(p.primary).child(done))
                     .child(rest)
-                    .child(format!(" on {alias}"))
+                    .child(after.to_owned())
             }
             _ => div().child(prompt_text(kind, alias)),
         };
@@ -367,7 +371,7 @@ impl BluetoothPage {
                 .cursor_pointer()
                 .hover(|s| s.bg(p.foreground.opacity(0.12)))
                 .on_click(cx.listener(|this, _, window, cx| this.cancel(window, cx)))
-                .child("Cancel"),
+                .child(tr(Msg::PowermenuCancel)),
         );
         if kind.needs_reply() {
             buttons = buttons.child(
@@ -380,7 +384,7 @@ impl BluetoothPage {
                             .hover(|s| s.bg(p.foreground.opacity(0.12)))
                             .on_click(cx.listener(|this, _, window, cx| this.submit(window, cx)))
                     })
-                    .child("Pair"),
+                    .child(tr(Msg::BluetoothPair)),
             );
         }
         div()
@@ -418,7 +422,11 @@ impl BluetoothPage {
             menu_item(
                 t,
                 ("bt-trust", i),
-                if trusted { "Untrust" } else { "Trust" },
+                tr(if trusted {
+                    Msg::BluetoothUntrust
+                } else {
+                    Msg::BluetoothTrust
+                }),
                 false,
                 cx.listener(move |this, _, _, cx| {
                     this.menu_for = None;
@@ -430,7 +438,7 @@ impl BluetoothPage {
             menu_item(
                 t,
                 ("bt-forget", i),
-                "Forget",
+                tr(Msg::BluetoothForget),
                 false,
                 cx.listener(move |this, _, _, cx| {
                     this.menu_for = None;
@@ -513,14 +521,16 @@ impl Render for BluetoothPage {
             self.focused_for = drawn;
         }
         let card = prompt.map(|(device, kind)| {
-            let alias = bt.device(&device).map_or("device", |d| d.alias.as_str());
+            let alias = bt
+                .device(&device)
+                .map_or(tr(Msg::BluetoothDevice), |d| d.alias.as_str());
             self.card(&kind, alias, &t, cx)
         });
         let body = match page {
-            PageState::Down => message(&t, "Bluetooth service not running").into_any_element(),
-            PageState::NoAdapter => message(&t, "No Bluetooth adapter").into_any_element(),
-            PageState::Blocked => message(&t, "Bluetooth is blocked").into_any_element(),
-            PageState::Off => message(&t, "Bluetooth is off")
+            PageState::Down => message(&t, tr(Msg::BluetoothDown)).into_any_element(),
+            PageState::NoAdapter => message(&t, tr(Msg::BluetoothNoAdapter)).into_any_element(),
+            PageState::Blocked => message(&t, tr(Msg::BluetoothIsBlocked)).into_any_element(),
+            PageState::Off => message(&t, tr(Msg::BluetoothIsOff))
                 .flex_col()
                 .gap(px(t.shape.gap))
                 .child(
@@ -530,7 +540,7 @@ impl Render for BluetoothPage {
                         .cursor_pointer()
                         .hover(|s| s.bg(p.foreground.opacity(0.12)))
                         .on_click(|_, _, cx| toggle_power(cx))
-                        .child("Turn on"),
+                        .child(tr(Msg::BluetoothTurnOn)),
                 )
                 .into_any_element(),
             PageState::On => {
@@ -543,7 +553,10 @@ impl Render for BluetoothPage {
                     .flex_col()
                     .gap(px(t.shape.padding));
                 let mut i = 0;
-                for (label, devices) in [("Paired", bt.paired()), ("New", bt.discovered())] {
+                for (label, devices) in [
+                    (tr(Msg::BluetoothPaired), bt.paired()),
+                    (tr(Msg::BluetoothNew), bt.discovered()),
+                ] {
                     if devices.is_empty() {
                         continue;
                     }

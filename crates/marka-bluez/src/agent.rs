@@ -1,6 +1,7 @@
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 
+use marka_i18n::{Msg, tr};
 use smol::channel::{Receiver, Sender};
 use zbus::Connection;
 use zbus::zvariant::{ObjectPath, OwnedObjectPath};
@@ -197,7 +198,7 @@ async fn device_alias(conn: &Connection, device: &ObjectPath<'_>) -> String {
         Some(proxy) => proxy.alias().await.ok(),
         None => None,
     }
-    .unwrap_or_else(|| "A device".into())
+    .unwrap_or_else(|| tr(Msg::BluezDevice).into())
 }
 
 #[zbus::interface(name = "org.bluez.Agent1")]

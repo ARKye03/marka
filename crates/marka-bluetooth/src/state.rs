@@ -1,6 +1,7 @@
 use std::collections::HashMap;
 
 use marka_bluez::{Bt, Device, Model, PowerState, Prompt, PromptReply, is_blocked};
+use marka_i18n::{Msg, tr, trf};
 use zbus::zvariant::OwnedObjectPath;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -15,11 +16,11 @@ pub enum Op {
 impl Op {
     pub fn failure_text(self) -> &'static str {
         match self {
-            Op::Connect => "Couldn't connect",
-            Op::Disconnect => "Couldn't disconnect",
-            Op::Pair => "Pairing failed",
-            Op::Trust => "Couldn't change trust",
-            Op::Forget => "Couldn't forget",
+            Op::Connect => tr(Msg::BluetoothFailConnect),
+            Op::Disconnect => tr(Msg::BluetoothFailDisconnect),
+            Op::Pair => tr(Msg::BluetoothFailPair),
+            Op::Trust => tr(Msg::BluetoothFailTrust),
+            Op::Forget => tr(Msg::BluetoothFailForget),
         }
     }
 }
@@ -90,10 +91,10 @@ pub fn tile_view(s: &BtState) -> TileView {
     };
     let bt = s.bt();
     let Bt::Ready { adapter, .. } = &bt else {
-        return view("Unavailable", false, true);
+        return view(tr(Msg::QuickmenuUnavailable), false, true);
     };
     if s.blocked() {
-        return view("Blocked", false, true);
+        return view(tr(Msg::BluetoothBlocked), false, true);
     }
     let transitioning = matches!(
         adapter.power,
@@ -103,13 +104,17 @@ pub fn tile_view(s: &BtState) -> TileView {
         return view("…", false, true);
     }
     if !adapter.powered {
-        return view("Off", false, false);
+        return view(tr(Msg::QuickmenuOff), false, false);
     }
     let connected = bt.connected();
     match connected.as_slice() {
-        [] => view("On", true, false),
+        [] => view(tr(Msg::QuickmenuOn), true, false),
         [one] => view(&one.alias, true, false),
-        many => view(&format!("{} devices", many.len()), true, false),
+        many => view(
+            &trf(Msg::BluetoothDevices, &[("n", &many.len())]),
+            true,
+            false,
+        ),
     }
 }
 
@@ -288,6 +293,16 @@ mod tests {
         for d in [dev(true, true), dev(true, false), dev(false, false)] {
             assert_eq!(row_click(&d, true, true), None);
         }
+    }
+
+    #[test]
+    fn failure_texts_spanish() {
+        marka_i18n::with_lang(marka_i18n::Lang::Es, || {
+            assert_eq!(Op::Connect.failure_text(), "No se pudo conectar");
+            assert_eq!(Op::Pair.failure_text(), "Error al emparejar");
+            let down = BtState::default();
+            assert_eq!(tile_view(&down).status, "No disponible");
+        });
     }
 
     #[test]

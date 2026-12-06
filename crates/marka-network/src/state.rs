@@ -1,5 +1,6 @@
 use std::time::{Duration, Instant};
 
+use marka_i18n::{Msg, tr};
 use marka_net::{ConnState, NetError, Network, Secret, Security, Snapshot, bucket};
 
 pub const SCAN_CAP: Duration = Duration::from_secs(15);
@@ -160,21 +161,21 @@ pub fn tile_view(s: &Snapshot, busy: bool) -> TileView {
     let Some(wifi) = s.wifi.as_ref().filter(|_| s.nm) else {
         return TileView {
             disabled: true,
-            ..view("Unavailable", false, "icons/wifi-off.svg")
+            ..view(tr(Msg::QuickmenuUnavailable), false, "icons/wifi-off.svg")
         };
     };
     let airplane = s.airplane == Some(true);
     let active = wifi.enabled && wifi.hw_enabled && !airplane;
     if airplane {
-        view("Airplane mode", active, "icons/airplane.svg")
+        view(tr(Msg::NetworkAirplaneMode), active, "icons/airplane.svg")
     } else if !wifi.enabled {
-        view("Off", active, "icons/wifi-off.svg")
+        view(tr(Msg::QuickmenuOff), active, "icons/wifi-off.svg")
     } else if busy || wifi.pending.is_some() {
-        view("Connecting…", active, "icons/wifi.svg")
+        view(tr(Msg::NetworkConnecting), active, "icons/wifi.svg")
     } else if let Some(n) = s.connected() {
         view(&n.name, active, signal_icon(n.strength))
     } else {
-        view("On", active, "icons/wifi.svg")
+        view(tr(Msg::QuickmenuOn), active, "icons/wifi.svg")
     }
 }
 
@@ -218,6 +219,21 @@ mod tests {
             ssid: ssid.as_bytes().to_vec(),
             psk: None,
         }
+    }
+
+    #[test]
+    fn tile_spanish() {
+        marka_i18n::with_lang(marka_i18n::Lang::Es, || {
+            assert_eq!(
+                tile_view(&Snapshot::default(), false).status,
+                "No disponible"
+            );
+            let airplane = Snapshot {
+                airplane: Some(true),
+                ..snap(Some(wifi(vec![])))
+            };
+            assert_eq!(tile_view(&airplane, false).status, "Modo avión");
+        });
     }
 
     #[test]

@@ -10,7 +10,9 @@ marka-bluez = { path = "../marka-bluez" }
 marka-ui = { path = "../marka-ui" }
 smol.workspace = true
 zbus.workspace = true
+marka-i18n = { path = "../marka-i18n" }
 
 [dev-dependencies]
+marka-i18n = { path = "../marka-i18n", features = ["test-util"] }
 gpui = { workspace = true, features = ["test-support"] }
 marka-settings = { path = "../marka-settings" }
