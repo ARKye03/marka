@@ -1,6 +1,7 @@
 use std::sync::Arc;
 
 use gpui::{AnyElement, Context, FontFeatures, IntoElement, div, prelude::*, px};
+use marka_i18n::{Msg, tr};
 use marka_ui::theme::ActiveTheme;
 
 use crate::page::Page;
@@ -20,7 +21,7 @@ pub(crate) fn page(menu: &QuickMenu, cx: &mut Context<QuickMenu>) -> Vec<AnyElem
             .flex()
             .flex_col()
             .gap(px(s.gap))
-            .child(dim("Color temperature"))
+            .child(dim(tr(Msg::QuickmenuColorTemperature)))
             .child(
                 div()
                     .text_3xl()
@@ -33,8 +34,8 @@ pub(crate) fn page(menu: &QuickMenu, cx: &mut Context<QuickMenu>) -> Vec<AnyElem
                 div()
                     .flex()
                     .justify_between()
-                    .child(dim("Warmer ◂"))
-                    .child(dim("▸ Cooler")),
+                    .child(dim(tr(Msg::QuickmenuWarmer)))
+                    .child(dim(tr(Msg::QuickmenuCooler))),
             )
             .into_any_element(),
     ]

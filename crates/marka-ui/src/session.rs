@@ -1,3 +1,5 @@
+use marka_i18n::{Msg, tr, trf};
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Action {
     Lock,
@@ -14,14 +16,14 @@ impl Action {
     }
 
     pub fn label(self) -> &'static str {
-        match self {
-            Action::Lock => "Lock",
-            Action::Shutdown => "Shut down",
-            Action::Restart => "Restart",
-            Action::Suspend => "Suspend",
-            Action::Hibernate => "Hibernate",
-            Action::Logout => "Log out",
-        }
+        tr(match self {
+            Action::Lock => Msg::SessionLock,
+            Action::Shutdown => Msg::SessionShutdown,
+            Action::Restart => Msg::SessionRestart,
+            Action::Suspend => Msg::SessionSuspend,
+            Action::Hibernate => Msg::SessionHibernate,
+            Action::Logout => Msg::SessionLogOut,
+        })
     }
 
     pub fn icon(self) -> &'static str {
@@ -47,7 +49,7 @@ impl Action {
     }
 
     pub fn confirm_prompt(self) -> String {
-        format!("{}?", self.label())
+        trf(Msg::SessionConfirm, &[("action", &self.label())])
     }
 }
 
@@ -98,6 +100,17 @@ mod tests {
             menu_actions(true),
             vec![Lock, Shutdown, Restart, Suspend, Hibernate, Logout]
         );
+    }
+
+    #[test]
+    fn labels_follow_language() {
+        use marka_i18n::{Lang, with_lang};
+        assert_eq!(Action::Logout.label(), "Log out");
+        assert_eq!(Action::Logout.confirm_prompt(), "Log out?");
+        with_lang(Lang::Es, || {
+            assert_eq!(Action::Logout.label(), "Cerrar sesión");
+            assert_eq!(Action::Logout.confirm_prompt(), "¿Cerrar sesión?");
+        });
     }
 
     #[test]

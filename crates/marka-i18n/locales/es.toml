@@ -39,6 +39,37 @@ weekday_short_4 = "vie"
 weekday_short_5 = "sáb"
 weekday_short_6 = "dom"
 
+[session]
+lock = "Bloquear"
+shutdown = "Apagar"
+restart = "Reiniciar"
+suspend = "Suspender"
+hibernate = "Hibernar"
+log_out = "Cerrar sesión"
+confirm = "¿{action}?"
+
+[powermenu]
+cancel = "Cancelar"
+
+[quickmenu]
+wifi = "Wi-Fi"
+bluetooth = "Bluetooth"
+audio = "Audio"
+night_light = "Luz nocturna"
+dnd = "No molestar"
+clipboard = "Portapapeles"
+dnd_on = "No molestar"
+dnd_off = "Activadas"
+on = "Activado"
+off = "Desactivado"
+error = "Error"
+paused = "En pausa"
+unavailable = "No disponible"
+not_running = "Detenido"
+color_temperature = "Temperatura de color"
+warmer = "Más cálido ◂"
+cooler = "▸ Más frío"
+
 [test]
 count_one = "{n} elemento"
 count_other = "{n} elementos"

@@ -4,6 +4,7 @@ use gpui::{
     AnyElement, ClickEvent, Context, Div, Hsla, IntoElement, SharedString, div, img, prelude::*, px,
 };
 use marka_gamma::Status;
+use marka_i18n::{Msg, tr};
 use marka_system::{ChargeState, battery_line};
 use marka_ui::{
     commands,
@@ -83,7 +84,7 @@ fn tiles(cx: &mut Context<QuickMenu>) -> impl IntoElement {
     let dnd = tile(
         "dnd",
         "icons/dnd.svg",
-        "Don't Disturb".into(),
+        tr(Msg::QuickmenuDnd).into(),
         dnd_status(settings.dnd).into(),
         settings.dnd,
     )
@@ -94,7 +95,7 @@ fn tiles(cx: &mut Context<QuickMenu>) -> impl IntoElement {
     let night = tile(
         "night-light",
         "icons/night.svg",
-        "Night Light".into(),
+        tr(Msg::QuickmenuNightLight).into(),
         night_status(settings.night_light, gamma).into(),
         night_active(settings.night_light, gamma),
     )
@@ -108,7 +109,7 @@ fn tiles(cx: &mut Context<QuickMenu>) -> impl IntoElement {
     let clipboard = tile(
         "clipboard",
         "icons/clipboard.svg",
-        "Clipboard".into(),
+        tr(Msg::QuickmenuClipboard).into(),
         view.status.into(),
         view.active,
     )
@@ -142,15 +143,19 @@ fn tiles(cx: &mut Context<QuickMenu>) -> impl IntoElement {
 }
 
 fn dnd_status(dnd: bool) -> &'static str {
-    if dnd { "Don't disturb" } else { "Enabled" }
+    tr(if dnd {
+        Msg::QuickmenuDndOn
+    } else {
+        Msg::QuickmenuDndOff
+    })
 }
 
 /// Only `Unavailable` is final; `Starting` counts as usable so the tile doesn't flash.
 fn night_status(on: bool, gamma: Status) -> &'static str {
     match (on, gamma) {
-        (_, Status::Unavailable) => "Unavailable",
-        (true, _) => "On",
-        (false, _) => "Off",
+        (_, Status::Unavailable) => tr(Msg::QuickmenuUnavailable),
+        (true, _) => tr(Msg::QuickmenuOn),
+        (false, _) => tr(Msg::QuickmenuOff),
     }
 }
 
@@ -384,5 +389,13 @@ mod tests {
     fn dnd_status_text() {
         assert_eq!(dnd_status(true), "Don't disturb");
         assert_eq!(dnd_status(false), "Enabled");
+    }
+
+    #[test]
+    fn statuses_follow_language() {
+        marka_i18n::with_lang(marka_i18n::Lang::Es, || {
+            assert_eq!(dnd_status(true), "No molestar");
+            assert_eq!(night_status(false, Status::Ready), "Desactivado");
+        });
     }
 }

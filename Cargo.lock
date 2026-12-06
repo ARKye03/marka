@@ -4449,6 +4449,7 @@ version = "0.1.0"
 dependencies = [
  "gpui",
  "log",
+ "marka-i18n",
  "marka-system",
  "marka-ui",
  "zbus 5.19.0",
@@ -4479,6 +4480,7 @@ dependencies = [
  "log",
  "marka-bluetooth",
  "marka-gamma",
+ "marka-i18n",
  "marka-network",
  "marka-powermenu",
  "marka-settings",

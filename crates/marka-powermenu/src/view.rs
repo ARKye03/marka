@@ -10,6 +10,7 @@ use gpui::{
     prelude::*,
     px, size,
 };
+use marka_i18n::{Msg, tr};
 use marka_system::{format_uptime, uptime, uptime::PROC_UPTIME};
 use marka_ui::{
     session::{confirm_accepts, menu_actions},
@@ -183,10 +184,11 @@ impl PowerMenu {
                 .into_iter()
                 .enumerate()
                 .map(|(i, choice)| {
-                    let (id, icon, label) = match choice {
-                        ConfirmChoice::Cancel => ("cancel", "icons/close.svg", "Cancel"),
-                        ConfirmChoice::Confirm => ("confirm", "icons/check.svg", action.label()),
+                    let (id, icon) = match choice {
+                        ConfirmChoice::Cancel => ("cancel", "icons/close.svg"),
+                        ConfirmChoice::Confirm => ("confirm", "icons/check.svg"),
                     };
+                    let label = confirm_label(choice, action);
                     big_icon_button(
                         t,
                         id,
@@ -270,6 +272,13 @@ impl Render for PowerMenu {
     }
 }
 
+fn confirm_label(choice: ConfirmChoice, action: marka_ui::session::Action) -> &'static str {
+    match choice {
+        ConfirmChoice::Cancel => tr(Msg::PowermenuCancel),
+        ConfirmChoice::Confirm => action.label(),
+    }
+}
+
 fn close_window(window: &mut Window, cx: &mut App) {
     window.remove_window();
     cx.global_mut::<Services>().window = None;
@@ -279,6 +288,26 @@ fn close_window(window: &mut Window, cx: &mut App) {
 mod tests {
     use super::*;
     use marka_ui::theme::builtin;
+
+    #[test]
+    fn confirm_labels_follow_language() {
+        use marka_i18n::{Lang, with_lang};
+        use marka_ui::session::Action;
+        assert_eq!(
+            confirm_label(ConfirmChoice::Cancel, Action::Logout),
+            "Cancel"
+        );
+        with_lang(Lang::Es, || {
+            assert_eq!(
+                confirm_label(ConfirmChoice::Cancel, Action::Logout),
+                "Cancelar"
+            );
+            assert_eq!(
+                confirm_label(ConfirmChoice::Confirm, Action::Logout),
+                "Cerrar sesión"
+            );
+        });
+    }
 
     #[test]
     fn panel_size_for_five_buttons() {

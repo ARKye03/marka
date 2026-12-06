@@ -9,3 +9,7 @@ log.workspace = true
 marka-ui = { path = "../marka-ui" }
 marka-system = { path = "../marka-system" }
 zbus.workspace = true
+marka-i18n = { path = "../marka-i18n" }
+
+[dev-dependencies]
+marka-i18n = { path = "../marka-i18n", features = ["test-util"] }

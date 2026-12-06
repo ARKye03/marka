@@ -1,3 +1,4 @@
+use marka_i18n::{Msg, tr};
 use marka_system::{ClipState, ClipUi};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -10,12 +11,12 @@ pub(crate) struct TileView {
 pub(crate) fn tile_view(ui: &ClipUi) -> TileView {
     let (status, active, disabled) = match ui.state {
         _ if ui.busy => ("…", false, true),
-        _ if ui.failed => ("Error", false, false),
+        _ if ui.failed => (tr(Msg::QuickmenuError), false, false),
         None => ("…", false, true),
-        Some(ClipState::Recording) => ("On", true, false),
-        Some(ClipState::Paused) => ("Paused", false, false),
-        Some(ClipState::Unavailable) => ("Unavailable", false, true),
-        Some(ClipState::NotRunning) => ("Not running", false, false),
+        Some(ClipState::Recording) => (tr(Msg::QuickmenuOn), true, false),
+        Some(ClipState::Paused) => (tr(Msg::QuickmenuPaused), false, false),
+        Some(ClipState::Unavailable) => (tr(Msg::QuickmenuUnavailable), false, true),
+        Some(ClipState::NotRunning) => (tr(Msg::QuickmenuNotRunning), false, false),
     };
     TileView {
         status,
@@ -70,6 +71,16 @@ mod tests {
             };
             assert_eq!(tile_view(&ui), want, "{ui:?}");
         }
+    }
+
+    #[test]
+    fn tile_status_follows_language() {
+        marka_i18n::with_lang(marka_i18n::Lang::Es, || {
+            assert_eq!(
+                tile_view(&ui(Some(Paused), false, false)).status,
+                "En pausa"
+            );
+        });
     }
 
     #[test]

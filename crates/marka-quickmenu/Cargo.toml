@@ -15,3 +15,7 @@ marka-gamma = { path = "../marka-gamma" }
 marka-volume = { path = "../marka-volume" }
 marka-network = { path = "../marka-network" }
 marka-bluetooth = { path = "../marka-bluetooth" }
+marka-i18n = { path = "../marka-i18n" }
+
+[dev-dependencies]
+marka-i18n = { path = "../marka-i18n", features = ["test-util"] }

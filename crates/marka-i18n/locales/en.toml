@@ -39,6 +39,37 @@ weekday_short_4 = "Fri"
 weekday_short_5 = "Sat"
 weekday_short_6 = "Sun"
 
+[session]
+lock = "Lock"
+shutdown = "Shut down"
+restart = "Restart"
+suspend = "Suspend"
+hibernate = "Hibernate"
+log_out = "Log out"
+confirm = "{action}?"
+
+[powermenu]
+cancel = "Cancel"
+
+[quickmenu]
+wifi = "Wi-Fi"
+bluetooth = "Bluetooth"
+audio = "Audio"
+night_light = "Night Light"
+dnd = "Don't Disturb"
+clipboard = "Clipboard"
+dnd_on = "Don't disturb"
+dnd_off = "Enabled"
+on = "On"
+off = "Off"
+error = "Error"
+paused = "Paused"
+unavailable = "Unavailable"
+not_running = "Not running"
+color_temperature = "Color temperature"
+warmer = "Warmer ◂"
+cooler = "▸ Cooler"
+
 [test]
 count_one = "{n} item"
 count_other = "{n} items"
