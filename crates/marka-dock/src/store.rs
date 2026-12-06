@@ -1,13 +1,11 @@
 use std::collections::HashMap;
-use std::fmt::Display;
+use std::io;
 use std::sync::Arc;
 use std::time::Duration;
 
 use gpui::{App, AppContext as _, AsyncApp, Context, Subscription, Task, WeakEntity};
 use marka_apps::{AppEntry, Matcher};
-use marka_hyprland::{
-    ClientEvent, ClientInfo, Hypr, dsp, line_event, parse_active_window, parse_clients,
-};
+use marka_compositor::{Action, Change, Compositor, Window};
 use marka_runner::AppIndex;
 use marka_ui::settings_store::{self, SettingsStore};
 use smol::channel::{Receiver, unbounded};
@@ -17,20 +15,14 @@ use crate::model::{Click, DockItem, LaunchOrder, build_items, click_target, cycl
 
 const PENDING_TIMEOUT: Duration = Duration::from_secs(10);
 
-/// `connected` marks the synthetic event sent on each socket (re)connect.
-struct Msg {
-    connected: bool,
-    event: ClientEvent,
-}
-
 pub(crate) struct DockStore {
     pub(crate) items: Vec<DockItem>,
     pub(crate) focused: Option<String>,
     pending: HashMap<String, Task<()>>,
-    clients: Vec<ClientInfo>,
+    clients: Vec<Window>,
     matcher: Matcher,
     order: LaunchOrder,
-    hypr: Option<Arc<Hypr>>,
+    comp: Option<Arc<Compositor>>,
     seeding: bool,
     launch_fn: fn(&mut App, Arc<AppEntry>),
     _tasks: Vec<Task<()>>,
@@ -39,37 +31,31 @@ pub(crate) struct DockStore {
 
 impl DockStore {
     pub(crate) fn new(cx: &mut Context<Self>) -> Self {
-        let hypr = match Hypr::from_env() {
-            Ok(h) => Some(Arc::new(h)),
-            Err(e) => {
-                log::error!("dock: hyprland unavailable: {e}");
-                None
-            }
-        };
-        Self::build(hypr, marka_runner::launch_app, cx)
+        let comp = Compositor::detect().map(Arc::new);
+        if comp.is_none() {
+            log::error!("dock: no compositor detected");
+        }
+        Self::build(comp, marka_runner::launch_app, cx)
     }
 
     fn build(
-        hypr: Option<Arc<Hypr>>,
+        comp: Option<Arc<Compositor>>,
         launch_fn: fn(&mut App, Arc<AppEntry>),
         cx: &mut Context<Self>,
     ) -> Self {
         let mut tasks = Vec::new();
-        if let Some(hypr) = &hypr {
+        if let Some(comp) = &comp {
             let (tx, rx) = unbounded();
-            let watcher = hypr.clone();
+            let watcher = comp.clone();
             tasks.push(cx.background_spawn(async move {
                 watcher
-                    .watch_lines(move |line| {
-                        if let Some(event) = line_event(line) {
-                            let connected = line.is_none();
-                            let _ = tx.send_blocking(Msg { connected, event });
-                        }
+                    .watch(move |c| {
+                        let _ = tx.send_blocking(c);
                     })
                     .await
             }));
-            let hypr = hypr.clone();
-            tasks.push(cx.spawn(async move |this, cx| run(this, hypr, rx, cx).await));
+            let comp = comp.clone();
+            tasks.push(cx.spawn(async move |this, cx| run(this, comp, rx, cx).await));
         }
         let subscriptions = vec![
             cx.observe_global::<AppIndex>(|this, cx| this.on_index(cx)),
@@ -82,7 +68,7 @@ impl DockStore {
             clients: Vec::new(),
             matcher: Matcher::new(&[]),
             order: LaunchOrder::default(),
-            hypr,
+            comp,
             seeding: false,
             launch_fn,
             _tasks: tasks,
@@ -139,16 +125,16 @@ impl DockStore {
         }
     }
 
-    fn apply_focus(&mut self, addr: Option<String>) {
-        if let Some(a) = &addr {
+    fn apply_focus(&mut self, id: Option<String>) {
+        if let Some(a) = &id {
             for c in &mut self.clients {
-                c.focus_history = if &c.addr == a { 0 } else { c.focus_history + 1 };
+                c.focus_history = if &c.id == a { 0 } else { c.focus_history + 1 };
             }
         }
-        self.focused = addr;
+        self.focused = id;
     }
 
-    pub(crate) fn set_clients(&mut self, clients: Vec<ClientInfo>, cx: &mut Context<Self>) {
+    pub(crate) fn set_clients(&mut self, clients: Vec<Window>, cx: &mut Context<Self>) {
         let before = self.pending.len();
         let matcher = &self.matcher;
         self.pending.retain(|id, _| {
@@ -175,7 +161,7 @@ impl DockStore {
                     self.launch(entry, cx);
                 }
             }
-            Click::Focus(addr) => self.focus(&addr, cx),
+            Click::Focus(id) => self.focus(&id, cx),
         }
     }
 
@@ -206,13 +192,13 @@ impl DockStore {
             .items
             .get(ix)
             .and_then(|item| cycle(item, self.focused.as_deref(), forward));
-        if let Some(addr) = target {
-            self.focus(&addr, cx);
+        if let Some(id) = target {
+            self.focus(&id, cx);
         }
     }
 
-    pub(crate) fn focus(&self, addr: &str, cx: &mut Context<Self>) {
-        self.dispatch(dsp::focus_window(addr), cx);
+    pub(crate) fn focus(&self, id: &str, cx: &mut Context<Self>) {
+        self.dispatch(Action::FocusWindow(id.to_string()), cx);
     }
 
     pub(crate) fn close_all(&self, ix: usize, cx: &mut Context<Self>) {
@@ -220,7 +206,7 @@ impl DockStore {
             return;
         };
         for w in &item.windows {
-            self.dispatch(dsp::close_window(&w.addr), cx);
+            self.dispatch(Action::CloseWindow(w.id.clone()), cx);
         }
     }
 
@@ -257,13 +243,13 @@ impl DockStore {
         item.entry.as_ref().map(|e| e.id.as_str())
     }
 
-    fn dispatch(&self, lua: String, cx: &mut Context<Self>) {
-        let Some(hypr) = self.hypr.clone() else {
+    fn dispatch(&self, a: Action, cx: &mut Context<Self>) {
+        let Some(comp) = self.comp.clone() else {
             return;
         };
         cx.background_spawn(async move {
-            if let Err(e) = hypr.dispatch(&lua).await {
-                log::error!("dock: dispatch `{lua}`: {e}");
+            if let Err(e) = comp.dispatch(&a).await {
+                log::error!("dock: dispatch {a:?}: {e}");
             }
         })
         .detach();
@@ -296,41 +282,53 @@ fn move_id(list: &mut Vec<String>, id: &str, target: &str) {
     }
 }
 
-/// Each batch applies focus changes locally and issues at most one `j/clients` request.
-async fn run(this: WeakEntity<DockStore>, hypr: Arc<Hypr>, rx: Receiver<Msg>, cx: &mut AsyncApp) {
+/// Each batch applies focus changes locally and issues at most one `windows()` request.
+async fn run(
+    this: WeakEntity<DockStore>,
+    comp: Arc<Compositor>,
+    rx: Receiver<Change>,
+    cx: &mut AsyncApp,
+) {
     while let Ok(first) = rx.recv().await {
         let mut batch = vec![first];
-        while let Ok(msg) = rx.try_recv() {
-            batch.push(msg);
+        while let Ok(c) = rx.try_recv() {
+            batch.push(c);
         }
-        let connected = batch.iter().any(|m| m.connected);
-        let refetch = batch.iter().any(|m| m.event == ClientEvent::Refetch);
+        let connected = batch.contains(&Change::Connected);
+        let refetch = connected
+            || batch
+                .iter()
+                .any(|c| matches!(c, Change::Windows | Change::WindowTitle { .. }));
         let focus: Vec<Option<String>> = batch
             .into_iter()
-            .filter_map(|m| match m.event {
-                ClientEvent::Focused(addr) => Some(addr),
-                ClientEvent::Refetch => None,
+            .filter_map(|c| match c {
+                Change::ActiveWindow(id) => Some(id),
+                _ => None,
             })
             .collect();
 
-        // No activewindowv2 arrives on connect, so read the current focus once.
+        // No ActiveWindow arrives on connect, so read the current focus once.
         let active = if connected {
-            request(&hypr, "j/activewindow", parse_active_window, cx).await
+            let c = comp.clone();
+            fetch("bar_state", async move { c.bar_state().await }, cx)
+                .await
+                .map(|s| s.active_id)
         } else {
             None
         };
         let clients = if refetch {
-            request(&hypr, "j/clients", parse_clients, cx).await
+            let c = comp.clone();
+            fetch("windows", async move { c.windows().await }, cx).await
         } else {
             None
         };
 
         let alive = this.update(cx, |store, cx| {
-            for addr in focus {
-                store.apply_focus(addr);
+            for id in focus {
+                store.apply_focus(id);
             }
             if let Some(active) = active {
-                store.focused = active.map(|(addr, _)| addr);
+                store.focused = active;
             }
             match clients {
                 Some(clients) => store.set_clients(clients, cx),
@@ -343,23 +341,15 @@ async fn run(this: WeakEntity<DockStore>, hypr: Arc<Hypr>, rx: Receiver<Msg>, cx
     }
 }
 
-async fn request<T, E: Display>(
-    hypr: &Arc<Hypr>,
-    cmd: &'static str,
-    parse: fn(&str) -> Result<T, E>,
+async fn fetch<T: Send + 'static>(
+    what: &'static str,
+    req: impl Future<Output = io::Result<T>> + Send + 'static,
     cx: &AsyncApp,
 ) -> Option<T> {
-    let h = hypr.clone();
-    let reply = cx
-        .background_executor()
-        .spawn(async move { h.request(cmd).await })
-        .await;
-    match reply {
-        Ok(r) => parse(&r)
-            .inspect_err(|e| log::error!("dock: parse {cmd}: {e}"))
-            .ok(),
+    match cx.background_executor().spawn(req).await {
+        Ok(v) => Some(v),
         Err(e) => {
-            log::error!("dock: request {cmd}: {e}");
+            log::error!("dock: {what}: {e}");
             None
         }
     }
@@ -373,22 +363,15 @@ mod tests {
     use marka_apps::parse_entry;
 
     use super::*;
+    use crate::model::test_window;
 
     fn app(id: &str, exec: &str) -> Arc<AppEntry> {
         let src = format!("[Desktop Entry]\nType=Application\nName={id}\nExec={exec}\n");
         Arc::new(parse_entry(id, &src, "Hyprland").unwrap())
     }
 
-    fn client(addr: &str, class: &str) -> ClientInfo {
-        ClientInfo {
-            addr: addr.into(),
-            class: class.into(),
-            initial_class: class.into(),
-            title: String::new(),
-            workspace: 1,
-            focus_history: 0,
-            stable_id: 1,
-        }
+    fn client(id: &str, class: &str) -> Window {
+        test_window(id, class)
     }
 
     fn store(
@@ -452,7 +435,7 @@ mod tests {
         a.focus_history = 1;
         let mut b = client("b1", "b");
         b.focus_history = 0;
-        b.stable_id = 2;
+        b.order = 2;
         store.update(cx, |s, cx| s.set_clients(vec![a, b], cx));
         store.update(cx, |s, cx| {
             s.apply_focus(Some("a1".into()));

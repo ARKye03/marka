@@ -4266,7 +4266,7 @@ dependencies = [
  "gpui",
  "log",
  "marka-apps",
- "marka-hyprland",
+ "marka-compositor",
  "marka-runner",
  "marka-settings",
  "marka-ui",

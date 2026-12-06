@@ -3,7 +3,7 @@ use std::time::{Duration, Instant};
 
 use gpui::{SharedString, TouchPhase};
 use marka_apps::{AppEntry, Matcher};
-use marka_hyprland::ClientInfo;
+use marka_compositor::Window;
 
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub(crate) enum AppKey {
@@ -31,7 +31,7 @@ pub(crate) struct DockItem {
     pub(crate) entry: Option<Arc<AppEntry>>,
     pub(crate) name: SharedString,
     pub(crate) pinned: bool,
-    pub(crate) windows: Vec<ClientInfo>,
+    pub(crate) windows: Vec<Window>,
     pub(crate) focused: bool,
 }
 
@@ -41,7 +41,7 @@ pub(crate) enum Click {
     Focus(String),
 }
 
-fn key_for(client: &ClientInfo, matcher: &Matcher) -> (AppKey, Option<Arc<AppEntry>>) {
+fn key_for(client: &Window, matcher: &Matcher) -> (AppKey, Option<Arc<AppEntry>>) {
     match matcher.lookup(&client.class, &client.initial_class) {
         Some(entry) => (AppKey::Desktop(entry.id.clone()), Some(entry)),
         None => (AppKey::Class(client.class.to_lowercase()), None),
@@ -50,15 +50,15 @@ fn key_for(client: &ClientInfo, matcher: &Matcher) -> (AppKey, Option<Arc<AppEnt
 
 pub(crate) fn build_items(
     pinned: &[String],
-    clients: &[ClientInfo],
+    clients: &[Window],
     focused: Option<&str>,
     matcher: &Matcher,
     order: &mut LaunchOrder,
 ) -> Vec<DockItem> {
-    let mut sorted: Vec<&ClientInfo> = clients.iter().collect();
-    sorted.sort_by_key(|c| c.stable_id);
+    let mut sorted: Vec<&Window> = clients.iter().collect();
+    sorted.sort_by_key(|c| c.order);
 
-    let mut running: Vec<(AppKey, Option<Arc<AppEntry>>, &ClientInfo)> = sorted
+    let mut running: Vec<(AppKey, Option<Arc<AppEntry>>, &Window)> = sorted
         .into_iter()
         .map(|c| {
             let (key, entry) = key_for(c, matcher);
@@ -115,7 +115,7 @@ pub(crate) fn build_items(
         }
     }
     for item in &mut items {
-        item.focused = focused.is_some_and(|f| item.windows.iter().any(|w| w.addr == f));
+        item.focused = focused.is_some_and(|f| item.windows.iter().any(|w| w.id == f));
     }
 
     items
@@ -131,7 +131,7 @@ fn most_recent(item: &DockItem) -> Option<usize> {
 
 fn focused_index(item: &DockItem, focused: Option<&str>) -> Option<usize> {
     let f = focused?;
-    item.windows.iter().position(|w| w.addr == f)
+    item.windows.iter().position(|w| w.id == f)
 }
 
 pub(crate) fn click_target(item: &DockItem, focused: Option<&str>) -> Click {
@@ -139,8 +139,8 @@ pub(crate) fn click_target(item: &DockItem, focused: Option<&str>) -> Click {
         return Click::Launch;
     }
     match focused_index(item, focused) {
-        Some(i) => Click::Focus(item.windows[(i + 1) % item.windows.len()].addr.clone()),
-        None => Click::Focus(item.windows[most_recent(item).unwrap_or(0)].addr.clone()),
+        Some(i) => Click::Focus(item.windows[(i + 1) % item.windows.len()].id.clone()),
+        None => Click::Focus(item.windows[most_recent(item).unwrap_or(0)].id.clone()),
     }
 }
 
@@ -155,7 +155,7 @@ pub(crate) fn cycle(item: &DockItem, focused: Option<&str>, forward: bool) -> Op
     } else {
         (start + n - 1) % n
     };
-    Some(item.windows[next].addr.clone())
+    Some(item.windows[next].id.clone())
 }
 
 /// Touchpad pixels per window step. GPUI scales Wayland axis values by 3, so this
@@ -226,6 +226,24 @@ pub(crate) fn reorder(pins: &[String], from: usize, to: usize) -> Vec<String> {
 }
 
 #[cfg(test)]
+pub(crate) fn test_window(id: &str, class: &str) -> Window {
+    Window {
+        id: id.into(),
+        order: 1,
+        class: class.into(),
+        initial_class: class.into(),
+        title: String::new(),
+        workspace: 1,
+        at: (0, 0),
+        size: (0, 0),
+        floating: false,
+        hidden: false,
+        focus_history: 0,
+        identifier: None,
+    }
+}
+
+#[cfg(test)]
 mod tests {
     use super::*;
     use marka_apps::parse_entry;
@@ -235,15 +253,11 @@ mod tests {
         Arc::new(parse_entry(id, &src, "Hyprland").unwrap())
     }
 
-    fn client(addr: &str, class: &str, stable_id: u64, focus_history: i32) -> ClientInfo {
-        ClientInfo {
-            addr: addr.into(),
-            class: class.into(),
-            initial_class: class.into(),
-            title: String::new(),
-            workspace: 1,
+    fn client(id: &str, class: &str, order: u64, focus_history: i32) -> Window {
+        Window {
             focus_history,
-            stable_id,
+            order,
+            ..test_window(id, class)
         }
     }
 
@@ -259,7 +273,7 @@ mod tests {
         AppKey::Desktop(id.into())
     }
 
-    fn item_with(windows: Vec<ClientInfo>) -> DockItem {
+    fn item_with(windows: Vec<Window>) -> DockItem {
         DockItem {
             key: desktop("a"),
             entry: None,
@@ -369,11 +383,7 @@ mod tests {
                 panic!("expected focus");
             };
             for w in &mut item.windows {
-                w.focus_history = if w.addr == next {
-                    0
-                } else {
-                    w.focus_history + 1
-                };
+                w.focus_history = if w.id == next { 0 } else { w.focus_history + 1 };
             }
             visited.push(next.clone());
             focused = next;

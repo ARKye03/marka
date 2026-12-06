@@ -19,17 +19,6 @@ struct ActiveWorkspace {
     id: i32,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct ClientInfo {
-    pub addr: String,
-    pub class: String,
-    pub initial_class: String,
-    pub title: String,
-    pub workspace: i32,
-    pub focus_history: i32,
-    pub stable_id: u64,
-}
-
 #[derive(Debug, Clone, PartialEq)]
 pub struct MonitorInfo {
     pub name: String,
@@ -135,45 +124,8 @@ pub fn parse_client_rects(json: &str) -> serde_json::Result<Vec<ClientRect>> {
         .collect()
 }
 
-#[derive(Deserialize)]
-#[serde(rename_all = "camelCase")]
-struct RawClient {
-    address: String,
-    mapped: bool,
-    #[serde(default, deserialize_with = "null_as_empty")]
-    class: String,
-    #[serde(default, deserialize_with = "null_as_empty")]
-    initial_class: String,
-    #[serde(default, deserialize_with = "null_as_empty")]
-    title: String,
-    workspace: ActiveWorkspace,
-    #[serde(rename = "focusHistoryID")]
-    focus_history: i32,
-    stable_id: String,
-}
-
 fn null_as_empty<'de, D: Deserializer<'de>>(d: D) -> Result<String, D::Error> {
     Option::<String>::deserialize(d).map(Option::unwrap_or_default)
-}
-
-pub fn parse_clients(json: &str) -> serde_json::Result<Vec<ClientInfo>> {
-    let raw: Vec<RawClient> = serde_json::from_str(json)?;
-    raw.into_iter()
-        .filter(|c| c.mapped)
-        .map(|c| {
-            let stable_id = u64::from_str_radix(normalize_addr(&c.stable_id), 16)
-                .map_err(serde::de::Error::custom)?;
-            Ok(ClientInfo {
-                addr: normalize_addr(&c.address).to_owned(),
-                class: c.class,
-                initial_class: c.initial_class,
-                title: c.title,
-                workspace: c.workspace.id,
-                focus_history: c.focus_history,
-                stable_id,
-            })
-        })
-        .collect()
 }
 
 pub fn parse_workspaces(json: &str) -> serde_json::Result<Vec<WorkspaceInfo>> {
@@ -303,26 +255,6 @@ mod tests {
         assert_eq!(k.code(), "");
     }
     #[test]
-    fn clients_json() {
-        let json = r#"[
-            {"address":"0x5654eb146620","mapped":true,"class":"Alacritty","initialClass":"Alacritty","title":"term",
-             "workspace":{"id":3,"name":"3"},"focusHistoryID":1,"stableId":"18000004"},
-            {"address":"0x1","mapped":false,"class":"x","initialClass":"x","title":"",
-             "workspace":{"id":1,"name":"1"},"focusHistoryID":-1,"stableId":"18000005"}]"#;
-        assert_eq!(
-            parse_clients(json).unwrap(),
-            vec![ClientInfo {
-                addr: "5654eb146620".into(),
-                class: "Alacritty".into(),
-                initial_class: "Alacritty".into(),
-                title: "term".into(),
-                workspace: 3,
-                focus_history: 1,
-                stable_id: 0x18000004,
-            }]
-        );
-    }
-    #[test]
     fn monitors_json() {
         let json = r#"[
             {"id":0,"name":"DP-1","description":"x","make":"m","model":"m","serial":"s",
@@ -379,27 +311,6 @@ mod tests {
         );
         assert!(
             c[1].hidden && !c[1].floating && c[1].class.is_empty() && c[1].initial_class.is_empty()
-        );
-    }
-    #[test]
-    fn clients_missing_or_null_strings() {
-        let json = r#"[
-            {"address":"0x1","mapped":true,"initialClass":"x","workspace":{"id":1,"name":"1"},"focusHistoryID":0,"stableId":"1"},
-            {"address":"0x2","mapped":true,"class":null,"initialClass":null,"title":null,
-             "workspace":{"id":1,"name":"1"},"focusHistoryID":1,"stableId":"2"}]"#;
-        let clients = parse_clients(json).unwrap();
-        assert_eq!(clients.len(), 2);
-        assert_eq!(
-            (clients[0].class.as_str(), clients[0].title.as_str()),
-            ("", "")
-        );
-        assert_eq!(
-            (
-                clients[1].class.as_str(),
-                clients[1].initial_class.as_str(),
-                clients[1].title.as_str()
-            ),
-            ("", "", "")
         );
     }
 }

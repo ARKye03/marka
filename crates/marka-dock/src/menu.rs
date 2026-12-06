@@ -11,7 +11,6 @@ use gpui::{
     px, size,
 };
 use marka_apps::{AppAction, AppEntry};
-use marka_hyprland::ClientInfo;
 use marka_settings::Position;
 use marka_ui::theme::{ActiveTheme, Shape};
 
@@ -33,7 +32,7 @@ const LINE: f32 = 20.;
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) enum MenuEntry {
     Window {
-        addr: String,
+        id: String,
         title: SharedString,
         /// `None` for special workspaces (negative ids).
         workspace: Option<i32>,
@@ -48,12 +47,12 @@ pub(crate) enum MenuEntry {
 
 /// Groups joined by separators: windows, launch rows, pin/close rows.
 pub(crate) fn menu_entries(item: &DockItem) -> Vec<MenuEntry> {
-    let mut windows: Vec<&ClientInfo> = item.windows.iter().collect();
-    windows.sort_by_key(|w| w.stable_id);
+    let mut windows: Vec<&marka_compositor::Window> = item.windows.iter().collect();
+    windows.sort_by_key(|w| w.order);
     let windows: Vec<MenuEntry> = windows
         .into_iter()
         .map(|w| MenuEntry::Window {
-            addr: w.addr.clone(),
+            id: w.id.clone(),
             title: w.title.clone().into(),
             workspace: (w.workspace >= 0).then_some(w.workspace),
         })
@@ -270,7 +269,7 @@ impl DockMenu {
     /// Resolves by key, not index: items may have changed since the menu opened.
     fn run(&mut self, entry: &MenuEntry, window: &mut Window, cx: &mut Context<Self>) {
         match entry {
-            MenuEntry::Window { addr, .. } => self.store.update(cx, |s, cx| s.focus(addr, cx)),
+            MenuEntry::Window { id, .. } => self.store.update(cx, |s, cx| s.focus(id, cx)),
             MenuEntry::NewWindow => {
                 if let Some(app) = self.entry.clone() {
                     self.store.update(cx, |s, cx| s.launch(app, cx));
@@ -409,7 +408,7 @@ mod tests {
     use marka_apps::{AppEntry, parse_entry};
 
     use super::*;
-    use crate::model::AppKey;
+    use crate::model::{AppKey, test_window};
 
     fn app_with_action() -> Arc<AppEntry> {
         let src = "[Desktop Entry]\nType=Application\nName=App\nExec=app\nActions=private;\n\n\
@@ -419,19 +418,20 @@ mod tests {
         Arc::new(entry)
     }
 
-    fn window(addr: &str, stable_id: u64) -> ClientInfo {
-        ClientInfo {
-            addr: addr.into(),
-            class: "app".into(),
-            initial_class: "app".into(),
-            title: format!("title {addr}"),
+    fn window(id: &str, order: u64) -> marka_compositor::Window {
+        marka_compositor::Window {
+            title: format!("title {id}"),
             workspace: 2,
-            focus_history: 0,
-            stable_id,
+            order,
+            ..test_window(id, "app")
         }
     }
 
-    fn item(entry: Option<Arc<AppEntry>>, pinned: bool, windows: Vec<ClientInfo>) -> DockItem {
+    fn item(
+        entry: Option<Arc<AppEntry>>,
+        pinned: bool,
+        windows: Vec<marka_compositor::Window>,
+    ) -> DockItem {
         DockItem {
             key: AppKey::Desktop("app".into()),
             entry,
@@ -442,10 +442,10 @@ mod tests {
         }
     }
 
-    fn win(addr: &str) -> MenuEntry {
+    fn win(id: &str) -> MenuEntry {
         MenuEntry::Window {
-            addr: addr.into(),
-            title: format!("title {addr}").into(),
+            id: id.into(),
+            title: format!("title {id}").into(),
             workspace: Some(2),
         }
     }
