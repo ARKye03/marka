@@ -4295,6 +4295,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "marka-i18n"
+version = "0.1.0"
+dependencies = [
+ "toml 0.8.23",
+]
+
+[[package]]
 name = "marka-idle"
 version = "0.1.0"
 dependencies = [
