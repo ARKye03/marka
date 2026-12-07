@@ -1,6 +1,6 @@
 # Marka
 
-Marka is a desktop shell for Hyprland, written in Rust on [GPUI](https://github.com/zed-industries/zed). One `marka` process draws the bar, dock, launcher, overview, notifications, quick settings and the settings window. The clipboard history, wallpaper, idle handling and lock screen run as separate binaries, so a crash in the shell never takes your lock screen or clipboard down with it.
+Marka is a desktop shell for [Hyprland](docs/hyprland.md) and [fht-compositor](docs/fht-compositor.md), written in Rust on [GPUI](https://github.com/zed-industries/zed). One `marka` process draws the bar, dock, launcher, overview, notifications, quick settings and the settings window. The clipboard history, wallpaper, idle handling and lock screen run as separate binaries, so a crash in the shell never takes your lock screen or clipboard down with it.
 
 ![Quick settings](.github/assets/quickmenu.webp)
 
@@ -11,7 +11,7 @@ Marka is a desktop shell for Hyprland, written in Rust on [GPUI](https://github.
 
 ## Install
 
-You need a Rust toolchain, [just](https://github.com/casey/just) and a Wayland session on Hyprland.
+You need a Rust toolchain, [just](https://github.com/casey/just) and a Wayland session on Hyprland or fht-compositor.
 
 ```sh
 just install                 # binaries to ~/.local/bin, user units to ~/.config/systemd/user
@@ -19,7 +19,7 @@ sudo just install-pam        # PAM service for marka-lock; the lock screen can't
 systemctl --user enable --now marka-clip.service marka-wall.service marka-idle.service
 ```
 
-Set `PREFIX` to install somewhere other than `~/.local`. Start the shell itself with `marka`, usually from your Hyprland config. Under uwsm, run it as `marka.service` instead ([docs/uwsm.md](docs/uwsm.md)). Spanish is built in ([docs/i18n.md](docs/i18n.md)).
+Set `PREFIX` to install somewhere other than `~/.local`. Start the shell itself with `marka`, usually from your compositor's autostart. Under uwsm, run it as `marka.service` instead ([docs/uwsm.md](docs/uwsm.md)). Spanish is built in ([docs/i18n.md](docs/i18n.md)).
 
 ## Binaries
 
@@ -43,7 +43,7 @@ marka reload                 # reread settings and theme
 marka restart                # also: quit
 ```
 
-Settings live in `~/.config/marka/settings.toml` and are easiest to edit from the settings window (`marka -t settings`). Its Keybinds page writes `~/.config/hypr/marka.lua` and overwrites any hand edits to that file.
+Settings live in `~/.config/marka/settings.toml` and are easiest to edit from the settings window (`marka -t settings`). Its Keybinds page writes `~/.config/hypr/marka.lua` on Hyprland and overwrites any hand edits to that file. On fht-compositor, binds stay in `~/.config/fht/compositor.toml`.
 
 ## Development
 
