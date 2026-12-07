@@ -1,3 +1,4 @@
+use marka_i18n::{Msg, tr};
 use std::time::Instant;
 
 use gpui::App;
@@ -70,7 +71,7 @@ fn exited(cx: &mut App, outcome: Outcome) {
         Outcome::Saved(path) => actions::notify(
             cx,
             Note {
-                summary: "Recording saved".into(),
+                summary: tr(Msg::CaptureRecordingSaved).into(),
                 body: path.display().to_string(),
                 image: None,
                 file_actions: true,
@@ -87,7 +88,7 @@ fn failed(cx: &mut App, reason: String) {
     actions::notify(
         cx,
         Note {
-            summary: "Recording failed".into(),
+            summary: tr(Msg::CaptureRecordingFailed).into(),
             body: reason,
             image: None,
             file_actions: false,

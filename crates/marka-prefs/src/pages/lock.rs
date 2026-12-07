@@ -45,11 +45,15 @@ pub(crate) struct LockPage {
 impl LockPage {
     pub(crate) fn new(cx: &mut Context<Self>) -> Self {
         let l = &settings_store::settings(cx).lock;
-        let (blur_f, dim_f, text) = (l.blur as f32 / 100., l.dim as f32 / 100., l.message.clone());
+        let (blur_f, dim_f, text) = (
+            l.blur as f32 / 100.,
+            l.dim as f32 / 100.,
+            l.prompt().to_string(),
+        );
         let blur = cx.new(|cx| Slider::new(blur_f, cx));
         let dim = cx.new(|cx| Slider::new(dim_f, cx));
         let message = cx.new(|cx| {
-            let mut i = TextInput::new(LockSettings::default().message, cx);
+            let mut i = TextInput::new(LockSettings::default().prompt().to_string(), cx);
             i.set_content(text, cx);
             i
         });

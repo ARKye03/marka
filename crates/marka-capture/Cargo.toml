@@ -20,6 +20,8 @@ wayland-protocols-wlr = { version = "0.3", features = ["client"] }
 rustix = { version = "1", features = ["event", "pipe", "fs", "mm", "process"] }
 smol.workspace = true
 zbus.workspace = true
+marka-i18n = { path = "../marka-i18n" }
 
 [dev-dependencies]
+marka-i18n = { path = "../marka-i18n", features = ["test-util"] }
 tempfile.workspace = true

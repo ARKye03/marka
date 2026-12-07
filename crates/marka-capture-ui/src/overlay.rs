@@ -14,6 +14,7 @@ use marka_capture::options::{self, Mode, Options};
 use marka_capture::record::Target;
 use marka_capture::wayland::{CaptureError, Capturer};
 use marka_compositor::{Output, Window as CompWindow};
+use marka_i18n::{Msg, tr};
 use marka_ui::theme::{ActiveTheme, Theme};
 
 use crate::freeze::{self, Scene};
@@ -154,13 +155,13 @@ impl Overlay {
     pub fn disabled_reason(&self, mode: Mode, cx: &App) -> Option<&'static str> {
         let capture = state(cx).read(cx);
         if mode == Mode::ShotWindow && self.scene.windows.is_none() {
-            Some("Hyprland unavailable")
+            Some(tr(Msg::CaptureHyprUnavailable))
         } else if !mode.is_record() {
             None
         } else if capture.recorder_bin.is_none() {
-            Some("wl-screenrec not installed")
+            Some(tr(Msg::CaptureRecorderMissing))
         } else if capture.recording.is_some() {
-            Some("Already recording")
+            Some(tr(Msg::CaptureAlreadyRecording))
         } else {
             None
         }

@@ -24,3 +24,7 @@ smithay-client-toolkit = { version = "0.21", default-features = false, features 
 smol.workspace = true
 tiny-skia = "0.11.4"
 zeroize = "1.9"
+marka-i18n = { path = "../marka-i18n" }
+
+[dev-dependencies]
+marka-i18n = { path = "../marka-i18n", features = ["test-util"] }

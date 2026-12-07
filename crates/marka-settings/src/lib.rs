@@ -56,6 +56,17 @@ pub fn apply_language(path: &Path) {
     marka_i18n::set(marka_i18n::system(Settings::load(path).language.choice()));
 }
 
+impl LockSettings {
+    /// The stored message, except that the untouched default follows the UI language.
+    pub fn prompt(&self) -> &str {
+        if self.message == LockSettings::default().message {
+            marka_i18n::tr(marka_i18n::Msg::LockDefaultMessage)
+        } else {
+            &self.message
+        }
+    }
+}
+
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum Position {
@@ -820,6 +831,19 @@ mod tests {
             (l.blur, l.dim, l.message.as_str(), l.clock),
             (50, 60, "Type password to unlock", true)
         );
+    }
+
+    #[test]
+    fn lock_prompt_translates_only_the_default() {
+        let mut l = LockSettings::default();
+        assert_eq!(l.prompt(), "Type password to unlock");
+        marka_i18n::with_lang(marka_i18n::Lang::Es, || {
+            assert_eq!(l.prompt(), "Escribe tu contraseña para desbloquear");
+            l.message = "Hi".into();
+            assert_eq!(l.prompt(), "Hi");
+            l.message.clear();
+            assert_eq!(l.prompt(), "");
+        });
     }
 
     #[test]

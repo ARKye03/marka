@@ -264,10 +264,10 @@ mod tests {
                 Msg::DateWeekdayDayMonth,
                 &[("weekday", &"{month}"), ("month", &"X"), ("day", &1)],
             );
-            assert_eq!(s, "{month}, X 1");
+            assert_eq!(s, "{month}, 1 X");
             assert_eq!(
                 trf(Msg::DateWeekdayDayMonth, &[("day", &1)]),
-                "{weekday}, {month} 1"
+                "{weekday}, 1 {month}"
             );
         });
     }

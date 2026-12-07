@@ -1,3 +1,4 @@
+use marka_i18n::{Msg, tr};
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -112,8 +113,8 @@ pub fn toggle(cx: &mut App) {
 
 pub(crate) fn fail(cx: &mut App, e: &CaptureError) {
     let summary = match e {
-        CaptureError::NoProtocol | CaptureError::NoDisplay => "Screenshots unavailable",
-        _ => "Screenshot failed",
+        CaptureError::NoProtocol | CaptureError::NoDisplay => tr(Msg::CaptureShotUnavailable),
+        _ => tr(Msg::CaptureShotFailed),
     };
     actions::notify(
         cx,

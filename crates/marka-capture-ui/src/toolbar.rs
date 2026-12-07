@@ -3,6 +3,7 @@ use gpui::{
     Window, div, prelude::*, px,
 };
 use marka_capture::options::{Audio, Mode, SaveTo, Timer};
+use marka_i18n::{Msg, tr};
 use marka_ui::popover::{menu_item, menu_label};
 use marka_ui::theme::{ActiveTheme, Theme};
 use marka_ui::widgets::{icon_button, icon_button_state, pill};
@@ -97,9 +98,9 @@ pub(crate) fn toolbar(o: &Overlay, t: &Theme, cx: &mut Context<Overlay>) -> impl
             .cursor_pointer()
             .on_click(cx.listener(|this, _, window, cx| this.commit(window, cx)))
             .child(if o.mode().is_record() {
-                "Record"
+                tr(Msg::CaptureButtonRecord)
             } else {
-                "Capture"
+                tr(Msg::CaptureButtonCapture)
             })
             .into_any_element(),
     );
@@ -125,7 +126,7 @@ fn options_button(o: &Overlay, t: &Theme, cx: &mut Context<Overlay>) -> impl Int
                 .cursor_pointer()
                 .hover(|s| s.bg(t.palette.foreground.opacity(0.12)))
                 .on_click(cx.listener(|this, _, _, cx| this.toggle_card(cx)))
-                .child("Options ⌄"),
+                .child(tr(Msg::CaptureOptions)),
         )
         .when(o.card_open(), |d| d.child(options_card(o, t, cx)))
 }
@@ -152,12 +153,12 @@ fn options_card(o: &Overlay, t: &Theme, cx: &mut Context<Overlay>) -> impl IntoE
     let opts = state(cx).read(cx).options.clone();
     let label = |text: &'static str| menu_label(t, text).into_any_element();
     let mut items: Vec<AnyElement> = vec![
-        label("Save to"),
+        label(tr(Msg::CaptureSaveTo)),
         choice(
             t,
             cx,
             "save-folder",
-            "Screenshots folder",
+            tr(Msg::CaptureScreenshotsFolder),
             opts.save,
             SaveTo::Folder,
             |o, v| o.save = v,
@@ -167,18 +168,18 @@ fn options_card(o: &Overlay, t: &Theme, cx: &mut Context<Overlay>) -> impl IntoE
             t,
             cx,
             "save-clip",
-            "Clipboard only",
+            tr(Msg::CaptureClipboardOnly),
             opts.save,
             SaveTo::ClipboardOnly,
             |o, v| o.save = v,
         )
         .into_any_element(),
-        label("Timer"),
+        label(tr(Msg::CaptureTimer)),
         choice(
             t,
             cx,
             "timer-none",
-            "None",
+            tr(Msg::CaptureNone),
             opts.timer,
             Timer::None,
             |o, v| o.timer = v,
@@ -195,7 +196,7 @@ fn options_card(o: &Overlay, t: &Theme, cx: &mut Context<Overlay>) -> impl IntoE
         menu_item(
             t,
             "show-cursor",
-            "Show cursor",
+            tr(Msg::CaptureShowCursor),
             opts.show_cursor,
             cx.listener(|this, _, _, cx| {
                 this.update_options(cx, |o| o.show_cursor = !o.show_cursor)
@@ -204,11 +205,11 @@ fn options_card(o: &Overlay, t: &Theme, cx: &mut Context<Overlay>) -> impl IntoE
         .into_any_element(),
     ];
     if o.mode().is_record() {
-        items.push(label("Audio"));
+        items.push(label(tr(Msg::CaptureAudio)));
         for (id, text, value) in [
-            ("audio-system", "System", Audio::System),
-            ("audio-mic", "Microphone", Audio::Microphone),
-            ("audio-none", "None", Audio::None),
+            ("audio-system", tr(Msg::CaptureAudioSystem), Audio::System),
+            ("audio-mic", tr(Msg::CaptureAudioMic), Audio::Microphone),
+            ("audio-none", tr(Msg::CaptureNone), Audio::None),
         ] {
             items.push(
                 choice(t, cx, id, text, opts.audio, value, |o, v| o.audio = v).into_any_element(),

@@ -284,19 +284,30 @@ fn paint(
     surface.commit();
 }
 
+fn date_line(d: &impl chrono::Datelike) -> String {
+    marka_i18n::trf(
+        marka_i18n::Msg::DateWeekdayDayMonth,
+        &[
+            (
+                "weekday",
+                &marka_i18n::weekday(d.weekday().num_days_from_monday()),
+            ),
+            ("day", &d.day()),
+            ("month", &marka_i18n::month(d.month())),
+        ],
+    )
+}
+
 impl App {
     fn redraw(&mut self) {
         let now = Instant::now();
         let clock = self.settings.clock.then(|| {
             let t = chrono::Local::now();
-            (
-                t.format("%H:%M").to_string(),
-                t.format("%A, %d %B").to_string(),
-            )
+            (t.format("%H:%M").to_string(), date_line(&t))
         });
         let ui = Ui {
             clock,
-            message: &self.settings.message,
+            message: self.settings.prompt(),
             tone: self.ring.tone(now),
             shake: self.ring.shake(now),
             spin: self.ring.spin(now),
@@ -687,6 +698,17 @@ delegate_dispatch2!(App);
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn date_line_follows_language() {
+        let d = chrono::NaiveDate::from_ymd_opt(2026, 12, 7).unwrap();
+        marka_i18n::with_lang(marka_i18n::Lang::En, || {
+            assert_eq!(date_line(&d), "Monday, 7 December");
+        });
+        marka_i18n::with_lang(marka_i18n::Lang::Es, || {
+            assert_eq!(date_line(&d), "lunes, 7 de diciembre");
+        });
+    }
 
     #[test]
     fn pam_success_unlocks_only_a_live_lock() {

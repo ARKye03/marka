@@ -1,3 +1,4 @@
+use marka_i18n::{Msg, tr};
 use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::Duration;
@@ -39,23 +40,23 @@ pub fn decide(save: SaveTo, clip: &ClipResult) -> bool {
 pub fn note(o: &Outcome, save: SaveTo) -> Note {
     match &o.saved {
         Err(e) => Note {
-            summary: "Screenshot not saved".into(),
+            summary: tr(Msg::CaptureShotNotSaved).into(),
             body: e.clone(),
             image: None,
             file_actions: false,
         },
         Ok(None) => Note {
-            summary: "Screenshot copied".into(),
-            body: "Copied to the clipboard".into(),
+            summary: tr(Msg::CaptureShotCopied).into(),
+            body: tr(Msg::CaptureCopiedBody).into(),
             image: None,
             file_actions: false,
         },
         Ok(Some(path)) => {
             let mut body = path.display().to_string();
             let extra = match (&o.clipboard, save) {
-                (ClipResult::TooLarge, _) => Some("Too large for the clipboard"),
+                (ClipResult::TooLarge, _) => Some(tr(Msg::CaptureTooLarge)),
                 (ClipResult::Failed(_) | ClipResult::Skipped, SaveTo::ClipboardOnly) => {
-                    Some("Clipboard unavailable, saved to folder")
+                    Some(tr(Msg::CaptureClipFallback))
                 }
                 _ => None,
             };
@@ -64,7 +65,7 @@ pub fn note(o: &Outcome, save: SaveTo) -> Note {
                 body.push_str(extra);
             }
             Note {
-                summary: "Screenshot saved".into(),
+                summary: tr(Msg::CaptureShotSaved).into(),
                 body,
                 image: Some(path.clone()),
                 file_actions: true,
@@ -165,6 +166,24 @@ mod tests {
         for clip in [&failed, &ClipResult::TooLarge, &ClipResult::Copied] {
             assert!(decide(SaveTo::Folder, clip));
         }
+    }
+
+    #[test]
+    fn note_texts_follow_language() {
+        marka_i18n::with_lang(marka_i18n::Lang::Es, || {
+            let n = note(&saved(ClipResult::TooLarge), SaveTo::Folder);
+            assert_eq!(n.summary, "Captura guardada");
+            assert_eq!(n.body, "/s/a.png\nDemasiado grande para el portapapeles");
+            let n = note(
+                &Outcome {
+                    saved: Ok(None),
+                    clipboard: ClipResult::Copied,
+                },
+                SaveTo::ClipboardOnly,
+            );
+            assert_eq!(n.summary, "Captura copiada");
+            assert_eq!(n.body, "Copiada al portapapeles");
+        });
     }
 
     #[test]

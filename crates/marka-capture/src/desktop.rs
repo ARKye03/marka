@@ -2,6 +2,7 @@ use std::collections::HashMap;
 use std::io;
 use std::path::{Path, PathBuf};
 
+use marka_i18n::{Msg, tr};
 use smol::stream::{Stream, StreamExt};
 use zbus::Connection;
 use zbus::zvariant::Value;
@@ -20,11 +21,11 @@ impl Note {
         if self.file_actions {
             vec![
                 "default",
-                "Open",
+                tr(Msg::CaptureOpen),
                 "open",
-                "Open",
+                tr(Msg::CaptureOpen),
                 "folder",
-                "Show in folder",
+                tr(Msg::CaptureShowInFolder),
             ]
         } else {
             Vec::new()
@@ -139,6 +140,29 @@ mod tests {
     use zbus::zvariant::OwnedValue;
 
     use super::*;
+
+    #[test]
+    fn actions_follow_language() {
+        let n = Note {
+            summary: String::new(),
+            body: String::new(),
+            image: None,
+            file_actions: true,
+        };
+        marka_i18n::with_lang(marka_i18n::Lang::Es, || {
+            assert_eq!(
+                n.actions(),
+                [
+                    "default",
+                    "Abrir",
+                    "open",
+                    "Abrir",
+                    "folder",
+                    "Mostrar en la carpeta"
+                ]
+            );
+        });
+    }
 
     #[test]
     fn act_for_keys() {
