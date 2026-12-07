@@ -95,6 +95,7 @@ mic_muted = "Micrófono silenciado"
 mic_on = "Micrófono activado"
 
 [volume]
+unknown_app = "Desconocido"
 muted = "Silenciado"
 no_output = "Sin salida"
 not_running = "PipeWire/PulseAudio no está en ejecución"

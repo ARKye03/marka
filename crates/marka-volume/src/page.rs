@@ -197,14 +197,13 @@ impl AudioPage {
                             .flatten(),
                         t.palette.foreground,
                     ))
-                    .child(
-                        div()
-                            .flex_1()
-                            .min_w_0()
-                            .text_sm()
-                            .truncate()
-                            .child(st.app_name.clone()),
-                    )
+                    .child(div().flex_1().min_w_0().text_sm().truncate().child(
+                        if st.app_name.is_empty() {
+                            tr(Msg::VolumeUnknownApp).to_string()
+                        } else {
+                            st.app_name.clone()
+                        },
+                    ))
                     .child(icon_button(
                         t,
                         ("stream-mute", index as usize),

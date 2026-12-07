@@ -14,7 +14,7 @@ pub(crate) fn app_identity(
         present(binary),
         present(media),
     );
-    let app = name.or(binary).or(media).unwrap_or("Unknown");
+    let app = name.or(binary).or(media).unwrap_or("");
     (app.to_string(), icon.or(binary).map(str::to_string))
 }
 
@@ -36,10 +36,7 @@ mod tests {
             app_identity(None, None, None, Some("song.mp3")),
             ("song.mp3".into(), None)
         );
-        assert_eq!(
-            app_identity(None, None, None, None),
-            ("Unknown".into(), None)
-        );
+        assert_eq!(app_identity(None, None, None, None), (String::new(), None));
         assert_eq!(
             app_identity(Some(""), None, Some("mpv"), None),
             ("mpv".into(), Some("mpv".into()))
