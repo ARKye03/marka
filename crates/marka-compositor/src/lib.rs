@@ -29,7 +29,15 @@ fn invalid(e: serde_json::Error) -> io::Error {
 impl Compositor {
     pub fn detect() -> Option<Self> {
         let hypr = Hypr::from_env().ok();
-        let fht = std::env::var_os("FHTC_SOCKET_PATH").map(PathBuf::from);
+        let fht = std::env::var_os("FHTC_SOCKET_PATH")
+            .map(PathBuf::from)
+            .or_else(|| {
+                let runtime = std::env::var_os("XDG_RUNTIME_DIR")?;
+                let display = std::env::var("WAYLAND_DISPLAY").ok()?;
+                detect::find_fht_socket(runtime.as_ref(), &display, |pid| {
+                    std::path::Path::new(&format!("/proc/{pid}")).exists()
+                })
+            });
         let kind = detect::pick(
             hypr.as_ref().map(Hypr::request_socket),
             fht.as_deref(),

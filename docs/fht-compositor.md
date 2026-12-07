@@ -1,6 +1,6 @@
 # fht-compositor
 
-Marka detects fht through `FHTC_SOCKET_PATH` and talks to its IPC socket. Settings → Keybinds only shows a note there: binds live in `~/.config/fht/compositor.toml`.
+Marka detects fht through `FHTC_SOCKET_PATH` (or `$XDG_RUNTIME_DIR/fhtc-*-$WAYLAND_DISPLAY.socket` when unset, e.g. under uwsm) and talks to its IPC socket. Settings → Keybinds only shows a note there: binds live in `~/.config/fht/compositor.toml`.
 
 ## Keybinds
 
