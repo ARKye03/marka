@@ -14,7 +14,9 @@ marka-system = { path = "../marka-system" }
 marka-quickmenu = { path = "../marka-quickmenu" }
 marka-ui = { path = "../marka-ui" }
 marka-settings = { path = "../marka-settings" }
+marka-i18n = { path = "../marka-i18n" }
 
 [dev-dependencies]
+marka-i18n = { path = "../marka-i18n", features = ["test-util"] }
 gpui = { workspace = true, features = ["test-support"] }
 tempfile.workspace = true

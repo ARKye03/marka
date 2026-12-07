@@ -6,6 +6,7 @@ use gpui::{
     AsyncApp, Context, IntoElement, Render, SharedString, Task, WeakEntity, Window, div,
     prelude::*, px,
 };
+use marka_i18n::{Msg, tr};
 use marka_system::{BUS_TIMEOUT, Output, WallState, Wallpaper, bounded, next_burst};
 use marka_ui::segmented::segmented;
 use marka_ui::theme::ActiveTheme;
@@ -42,12 +43,12 @@ impl FillMode {
     }
 
     fn label(self) -> &'static str {
-        match self {
-            FillMode::Fill => "Fill",
-            FillMode::Fit => "Fit",
-            FillMode::Center => "Center",
-            FillMode::Tile => "Tile",
-        }
+        tr(match self {
+            FillMode::Fill => Msg::PrefsWallpaperFill,
+            FillMode::Fit => Msg::PrefsWallpaperFit,
+            FillMode::Center => Msg::PrefsWallpaperCenter,
+            FillMode::Tile => Msg::PrefsWallpaperTile,
+        })
     }
 
     fn parse(s: &str) -> Option<FillMode> {
@@ -98,9 +99,9 @@ pub(crate) fn view(ui: &WallUi) -> WallView {
     };
     let controls = ready && !ui.busy;
     let notice = if matches!(ui.state, Some(WallState::NotRunning)) {
-        Some("marka-wall isn't running".to_owned())
+        Some(tr(Msg::PrefsWallpaperNotRunning).to_owned())
     } else if ui.picker_failed {
-        Some("File picker unavailable".to_owned())
+        Some(tr(Msg::PrefsWallpaperPickerUnavailable).to_owned())
     } else {
         ui.set_error.clone()
     };
@@ -108,7 +109,7 @@ pub(crate) fn view(ui: &WallUi) -> WallView {
         None => "…".to_owned(),
         _ => current
             .and_then(file_name)
-            .unwrap_or_else(|| "None".to_owned()),
+            .unwrap_or_else(|| tr(Msg::PrefsWallpaperNone).to_owned()),
     };
     let steps = controls && len > 1;
     let outputs = if ready {
@@ -117,7 +118,8 @@ pub(crate) fn view(ui: &WallUi) -> WallView {
             .map(|(name, description, drawn, ..)| OutputView {
                 name: name.clone(),
                 description: description.clone(),
-                drawn: file_name(Path::new(drawn)).unwrap_or_else(|| "None".to_owned()),
+                drawn: file_name(Path::new(drawn))
+                    .unwrap_or_else(|| tr(Msg::PrefsWallpaperNone).to_owned()),
                 can_pin: controls && current.is_some_and(|c| c != Path::new(drawn)),
             })
             .collect()
@@ -352,7 +354,7 @@ impl Render for WallPage {
                         &t,
                         ("pin", i),
                         "icons/pin.svg",
-                        "Use for this screen",
+                        tr(Msg::PrefsWallpaperUseForScreen),
                         o.can_pin,
                     )
                     .when(o.can_pin, |d| {
@@ -373,7 +375,7 @@ impl Render for WallPage {
                     .text_color(p.muted_foreground)
                     .child(n)
             }))
-            .child(label(&t, "Current"))
+            .child(label(&t, tr(Msg::PrefsWallpaperCurrent)))
             .child(
                 div()
                     .flex_none()
@@ -404,7 +406,7 @@ impl Render for WallPage {
                             &t,
                             "wall-choose",
                             "icons/image.svg",
-                            "Choose images…",
+                            tr(Msg::PrefsWallpaperChoose),
                             v.controls,
                         )
                         .when(v.controls, |d| {
@@ -412,7 +414,7 @@ impl Render for WallPage {
                         }),
                     ),
             )
-            .child(label(&t, "Fill mode"))
+            .child(label(&t, tr(Msg::PrefsWallpaperFillMode)))
             .child(div().when(!v.controls, |d| d.opacity(0.5)).child(segmented(
                 &t,
                 "wall-mode",
@@ -421,7 +423,8 @@ impl Render for WallPage {
                 move |m, _, cx| this.update(cx, |page, cx| page.set_mode(m, cx)),
             )))
             .when(!v.outputs.is_empty(), |d| {
-                d.child(label(&t, "Screens")).children(outputs)
+                d.child(label(&t, tr(Msg::PrefsWallpaperScreens)))
+                    .children(outputs)
             })
     }
 }
@@ -511,6 +514,22 @@ mod tests {
         let mut none = ready(None, 0, 0);
         none.outputs = ui.outputs.clone();
         assert!(view(&none).outputs.iter().all(|o| !o.can_pin));
+    }
+
+    #[test]
+    fn view_text_follows_language() {
+        marka_i18n::with_lang(marka_i18n::Lang::Es, || {
+            let down = WallUi {
+                state: Some(WallState::NotRunning),
+                ..WallUi::default()
+            };
+            assert_eq!(
+                view(&down).notice.as_deref(),
+                Some("marka-wall no está en ejecución")
+            );
+            assert_eq!(view(&ready(None, 0, 0)).current, "Ninguno");
+            assert_eq!(FillMode::Tile.label(), "Mosaico");
+        });
     }
 
     #[test]

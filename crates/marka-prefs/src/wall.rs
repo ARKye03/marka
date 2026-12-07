@@ -2,6 +2,7 @@ use std::ffi::OsStr;
 use std::path::PathBuf;
 
 use ashpd::desktop::file_chooser::OpenFileRequest;
+use marka_i18n::{Msg, tr};
 
 const IMAGE_EXTENSIONS: [&str; 8] = ["png", "jpg", "jpeg", "webp", "gif", "svg", "svgz", "jxl"];
 
@@ -21,8 +22,8 @@ pub(crate) fn image_paths(paths: Vec<PathBuf>) -> Vec<PathBuf> {
 /// error that drops marka's whole Wayland connection.
 pub(crate) async fn pick() -> ashpd::Result<Option<Vec<PathBuf>>> {
     let request = OpenFileRequest::default()
-        .title("Set wallpaper")
-        .accept_label("Set wallpaper")
+        .title(tr(Msg::PrefsWallpaperSet))
+        .accept_label(tr(Msg::PrefsWallpaperSet))
         .multiple(true)
         .send()
         .await?;

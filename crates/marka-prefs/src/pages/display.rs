@@ -1,4 +1,5 @@
 use gpui::{App, Entity, IntoElement, div, prelude::*, px};
+use marka_i18n::{Msg, tr};
 use marka_ui::settings_store;
 use marka_ui::slider::Slider;
 use marka_ui::theme::Theme;
@@ -21,7 +22,7 @@ pub(crate) fn render(t: &Theme, night: &Entity<Slider>, cx: &App) -> impl IntoEl
         .child(div().when(disabled, |d| d.opacity(0.5)).child(checkbox_row(
             t,
             "night-light",
-            "Night light",
+            tr(Msg::PrefsDisplayNightLight),
             s.night_light,
             move |cx| {
                 if !disabled {
@@ -29,7 +30,7 @@ pub(crate) fn render(t: &Theme, night: &Entity<Slider>, cx: &App) -> impl IntoEl
                 }
             },
         )))
-        .child(label(t, "Color temperature"))
+        .child(label(t, tr(Msg::QuickmenuColorTemperature)))
         .child(div().text_sm().child(format!("{}K", s.night_temp)))
         .child(night.clone())
 }

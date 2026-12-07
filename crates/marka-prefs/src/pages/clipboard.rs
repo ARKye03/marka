@@ -1,6 +1,7 @@
 use std::sync::Arc;
 
 use gpui::{AsyncApp, Context, IntoElement, Render, Task, WeakEntity, Window, div, prelude::*, px};
+use marka_i18n::{Msg, plural, tr, trf};
 use marka_system::{
     BUS_TIMEOUT, ClipState, ClipUi, Clipboard, Toggle, apply_read, bounded, next_burst, run_toggle,
     toggle_action,
@@ -52,9 +53,9 @@ pub(crate) fn view(ui: &ClipUi, count: Option<u64>, step: ClearStep) -> ClipView
     let live = matches!(ui.state, Some(ClipState::Recording | ClipState::Paused));
     let ready = live && !ui.failed;
     let notice = match ui.state {
-        Some(ClipState::NotRunning) => Some("marka-clip isn't running"),
-        _ if ui.failed => Some("marka-clip isn't responding"),
-        Some(ClipState::Unavailable) => Some("Clipboard history is unavailable"),
+        Some(ClipState::NotRunning) => Some(tr(Msg::PrefsClipboardNotRunning)),
+        _ if ui.failed => Some(tr(Msg::PrefsClipboardNotResponding)),
+        Some(ClipState::Unavailable) => Some(tr(Msg::PrefsClipboardUnavailable)),
         _ => None,
     };
     let clear = match step {
@@ -68,8 +69,14 @@ pub(crate) fn view(ui: &ClipUi, count: Option<u64>, step: ClearStep) -> ClipView
         toggle: toggle_action(ui).filter(|a| ready && matches!(a, Toggle::Pause | Toggle::Resume)),
         count: ready.then(|| match count {
             None => "…".to_owned(),
-            Some(1) => "1 entry".to_owned(),
-            Some(n) => format!("{n} entries"),
+            Some(n) => trf(
+                plural(
+                    n,
+                    Msg::PrefsClipboardEntryOne,
+                    Msg::PrefsClipboardEntryOther,
+                ),
+                &[("n", &n)],
+            ),
         }),
         clear,
     }
@@ -218,15 +225,27 @@ impl Render for ClipPage {
                         .flex_1()
                         .min_w_0()
                         .text_sm()
-                        .child("Delete all unpinned entries?"),
+                        .child(tr(Msg::PrefsClipboardConfirm)),
                 )
                 .child(
-                    text_button(&t, "clip-clear-yes", "icons/trash.svg", "Clear", true)
-                        .on_click(cx.listener(|page, _, _, cx| page.confirm_clear(cx))),
+                    text_button(
+                        &t,
+                        "clip-clear-yes",
+                        "icons/trash.svg",
+                        tr(Msg::PrefsClipboardClear),
+                        true,
+                    )
+                    .on_click(cx.listener(|page, _, _, cx| page.confirm_clear(cx))),
                 )
                 .child(
-                    text_button(&t, "clip-clear-no", "icons/close.svg", "Cancel", true)
-                        .on_click(cx.listener(|page, _, _, cx| page.cancel_clear(cx))),
+                    text_button(
+                        &t,
+                        "clip-clear-no",
+                        "icons/close.svg",
+                        tr(Msg::PowermenuCancel),
+                        true,
+                    )
+                    .on_click(cx.listener(|page, _, _, cx| page.cancel_clear(cx))),
                 ),
             clear => {
                 let enabled = clear == ClearView::Ask;
@@ -235,7 +254,7 @@ impl Render for ClipPage {
                         &t,
                         "clip-clear",
                         "icons/trash.svg",
-                        "Clear history",
+                        tr(Msg::PrefsClipboardClearHistory),
                         enabled,
                     )
                     .when(enabled, |d| {
@@ -262,7 +281,7 @@ impl Render for ClipPage {
                     .child(checkbox_row(
                         &t,
                         "clip-recording",
-                        "Record clipboard history",
+                        tr(Msg::PrefsClipboardRecord),
                         v.recording,
                         move |cx| {
                             this.update(cx, |page, cx| page.toggle(cx));
@@ -272,7 +291,7 @@ impl Render for ClipPage {
             .children(v.count.map(|c| {
                 div()
                     .flex_none()
-                    .child(label(&t, "History"))
+                    .child(label(&t, tr(Msg::PrefsClipboardHistory)))
                     .child(div().text_sm().child(c))
             }))
             .child(clear_row)
@@ -338,6 +357,18 @@ mod tests {
         busy.busy = true;
         let v = view(&busy, Some(5), ClearStep::Idle);
         assert_eq!((v.toggle, v.clear), (None, ClearView::Disabled));
+    }
+
+    #[test]
+    fn view_text_follows_language() {
+        marka_i18n::with_lang(marka_i18n::Lang::Es, || {
+            let v = view(&ui(Some(NotRunning)), None, ClearStep::Idle);
+            assert_eq!(v.notice, Some("marka-clip no está en ejecución"));
+            let count = |n| view(&ui(Some(Recording)), Some(n), ClearStep::Idle).count;
+            assert_eq!(count(0).as_deref(), Some("0 entradas"));
+            assert_eq!(count(1).as_deref(), Some("1 entrada"));
+            assert_eq!(count(12).as_deref(), Some("12 entradas"));
+        });
     }
 
     #[test]

@@ -4,6 +4,7 @@ use gpui::{
     App, AppContext as _, Context, Entity, IntoElement, Render, Subscription, Window, div,
     prelude::*, px,
 };
+use marka_i18n::{Msg, tr};
 use marka_settings::{LockSettings, Settings};
 use marka_ui::input::{Changed, TextInput};
 use marka_ui::settings_store::{self, SettingsStore};
@@ -85,13 +86,13 @@ impl Render for LockPage {
             .flex()
             .flex_col()
             .gap(px(s.gap))
-            .child(label(&t, "Blur"))
+            .child(label(&t, tr(Msg::PrefsLockBlur)))
             .child(div().text_sm().child(format!("{}%", l.blur)))
             .child(self.blur.clone())
-            .child(label(&t, "Dim"))
+            .child(label(&t, tr(Msg::PrefsLockDim)))
             .child(div().text_sm().child(format!("{}%", l.dim)))
             .child(self.dim.clone())
-            .child(label(&t, "Message"))
+            .child(label(&t, tr(Msg::PrefsLockMessage)))
             .child(
                 div()
                     .min_w_0()
@@ -106,13 +107,20 @@ impl Render for LockPage {
             .child(checkbox_row(
                 &t,
                 "lock-clock",
-                "Show clock",
+                tr(Msg::PrefsLockShowClock),
                 l.clock,
                 toggle_clock,
             ))
             .child(
-                text_button(&t, "lock-test", "icons/lock.svg", "Test lock", true).on_click(
-                    |_, _, _| match Command::new("marka-lock")
+                text_button(
+                    &t,
+                    "lock-test",
+                    "icons/lock.svg",
+                    tr(Msg::PrefsLockTest),
+                    true,
+                )
+                .on_click(|_, _, _| {
+                    match Command::new("marka-lock")
                         .stdin(Stdio::null())
                         .stdout(Stdio::null())
                         .stderr(Stdio::null())
@@ -129,8 +137,8 @@ impl Render for LockPage {
                             });
                         }
                         Err(e) => log::error!("spawn marka-lock: {e}"),
-                    },
-                ),
+                    }
+                }),
             )
     }
 }

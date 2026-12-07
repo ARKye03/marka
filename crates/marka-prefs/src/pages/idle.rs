@@ -4,6 +4,7 @@ use gpui::{
     App, AppContext as _, Context, Entity, IntoElement, Render, Subscription, Task, Window, div,
     prelude::*, px,
 };
+use marka_i18n::{Msg, tr};
 use marka_settings::{IdleSettings, IdleStep, Settings};
 use marka_ui::input::{Changed, TextInput};
 use marka_ui::settings_store::{self, SettingsStore};
@@ -26,12 +27,12 @@ impl Step4 {
     const ALL: [Step4; 4] = [Step4::Dim, Step4::ScreenOff, Step4::Lock, Step4::Suspend];
 
     fn title(self) -> &'static str {
-        match self {
-            Step4::Dim => "Dim screen",
-            Step4::ScreenOff => "Turn screens off",
-            Step4::Lock => "Lock",
-            Step4::Suspend => "Suspend",
-        }
+        tr(match self {
+            Step4::Dim => Msg::PrefsIdleDimScreen,
+            Step4::ScreenOff => Msg::PrefsIdleScreensOff,
+            Step4::Lock => Msg::SessionLock,
+            Step4::Suspend => Msg::SessionSuspend,
+        })
     }
 
     fn id(self) -> &'static str {
@@ -97,7 +98,7 @@ impl IdlePage {
         let inputs = Step4::ALL.map(|step| {
             let after = step.step(&settings_store::settings(cx).idle).after;
             cx.new(|cx| {
-                let mut i = TextInput::new("minutes", cx);
+                let mut i = TextInput::new(tr(Msg::PrefsIdleMinutes), cx);
                 i.set_content(after.to_string(), cx);
                 i
             })
@@ -112,7 +113,12 @@ impl IdlePage {
                 })
             })
             .collect();
-        subs.push(cx.observe_global::<SettingsStore>(|_, cx| cx.notify()));
+        subs.push(cx.observe_global::<SettingsStore>(|this, cx| {
+            for input in &this.inputs {
+                input.update(cx, |i, cx| i.set_placeholder(tr(Msg::PrefsIdleMinutes), cx));
+            }
+            cx.notify();
+        }));
         subs.push(cx.on_release(|this, cx| {
             if this.dirty {
                 settings_store::save(cx);
@@ -173,7 +179,7 @@ impl Render for IdlePage {
             .flex()
             .flex_col()
             .gap(px(s.gap))
-            .child(label(&t, "Minutes of inactivity before each step"));
+            .child(label(&t, tr(Msg::PrefsIdleIntro)));
         for (step, input) in Step4::ALL.into_iter().zip(&self.inputs) {
             page = page.child(
                 div()
@@ -198,13 +204,13 @@ impl Render for IdlePage {
                             .text_sm()
                             .child(input.clone()),
                     )
-                    .child(div().w(px(28.)).child(label(&t, "min"))),
+                    .child(div().w(px(28.)).child(label(&t, tr(Msg::PrefsIdleMin)))),
             );
         }
         page.child(checkbox_row(
             &t,
             "idle-lock-before-sleep",
-            "Lock before sleep",
+            tr(Msg::PrefsIdleLockBeforeSleep),
             idle.lock_before_sleep,
             toggle_lock_before_sleep,
         ))
@@ -379,6 +385,15 @@ mod tests {
         assert!(!dir.path().join("settings.toml").exists());
         cx.update(|_| drop(page));
         assert_eq!(saved_after(&dir), 42);
+    }
+
+    #[test]
+    fn step_titles_follow_language() {
+        marka_i18n::with_lang(marka_i18n::Lang::Es, || {
+            assert_eq!(Step4::Dim.title(), "Atenuar pantalla");
+            assert_eq!(Step4::Suspend.title(), "Suspender");
+        });
+        assert_eq!(Step4::Suspend.title(), "Suspend");
     }
 
     #[test]

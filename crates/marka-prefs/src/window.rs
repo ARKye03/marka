@@ -140,7 +140,7 @@ impl SettingsView {
                 };
                 col = col.child(
                     div()
-                        .id(section.label())
+                        .id(section.icon())
                         .flex_none()
                         .flex()
                         .items_center()

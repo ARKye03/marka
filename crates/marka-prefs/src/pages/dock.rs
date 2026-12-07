@@ -1,4 +1,5 @@
 use gpui::{App, IntoElement, SharedString, div, prelude::*, px};
+use marka_i18n::{Msg, tr};
 use marka_settings::{Position, Visibility};
 use marka_ui::segmented::segmented;
 use marka_ui::settings_store;
@@ -26,36 +27,36 @@ pub(crate) fn render(t: &Theme, cx: &App) -> impl IntoElement {
         (
             Position::Left,
             "icons/chevron-left.svg",
-            SharedString::from("Left"),
+            SharedString::from(tr(Msg::PrefsDockLeft)),
         ),
         (
             Position::Bottom,
             "icons/apps.svg",
-            SharedString::from("Bottom"),
+            SharedString::from(tr(Msg::PrefsDockBottom)),
         ),
         (
             Position::Right,
             "icons/chevron-right.svg",
-            SharedString::from("Right"),
+            SharedString::from(tr(Msg::PrefsDockRight)),
         ),
     ];
     let visibilities = vec![
         (
             Visibility::Always,
             "icons/pin.svg",
-            SharedString::from("Always"),
+            SharedString::from(tr(Msg::PrefsDockAlways)),
         ),
         (
             Visibility::Autohide,
             "icons/tray.svg",
-            SharedString::from("Autohide"),
+            SharedString::from(tr(Msg::PrefsDockAutohide)),
         ),
     ];
     div()
         .flex()
         .flex_col()
         .gap(px(t.shape.gap))
-        .child(label(t, "Position"))
+        .child(label(t, tr(Msg::PrefsDockPosition)))
         .child(segmented(
             t,
             "dock-position",
@@ -63,7 +64,7 @@ pub(crate) fn render(t: &Theme, cx: &App) -> impl IntoElement {
             Some(dock.position),
             |p, _, cx| set_position(cx, p),
         ))
-        .child(label(t, "Visibility"))
+        .child(label(t, tr(Msg::PrefsDockVisibility)))
         .child(segmented(
             t,
             "dock-visibility",
@@ -74,7 +75,7 @@ pub(crate) fn render(t: &Theme, cx: &App) -> impl IntoElement {
         .child(checkbox_row(
             t,
             "dock-animate",
-            "Animate",
+            tr(Msg::PrefsDockAnimate),
             dock.animate,
             toggle_animate,
         ))

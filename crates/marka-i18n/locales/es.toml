@@ -248,3 +248,112 @@ wants_connect = "{alias} quiere conectarse"
 wants_pair = "{alias} quiere emparejarse"
 allow = "Permitir"
 deny = "Denegar"
+
+[prefs.nav]
+personalize = "PERSONALIZAR"
+system = "SISTEMA"
+services = "SERVICIOS"
+appearance = "Apariencia"
+wallpaper = "Fondo de pantalla"
+dock = "Dock"
+display = "Pantalla"
+lock = "Bloqueo"
+idle = "Inactividad"
+picker = "Selector de color"
+sound = "Sonido"
+binds = "Atajos de teclado"
+session = "Sesión"
+
+[prefs.appearance]
+mode = "Modo"
+light = "Claro"
+dark = "Oscuro"
+language = "Idioma"
+theme = "Tema"
+
+[prefs.dock]
+position = "Posición"
+left = "Izquierda"
+bottom = "Abajo"
+right = "Derecha"
+visibility = "Visibilidad"
+always = "Siempre"
+autohide = "Ocultar automáticamente"
+animate = "Animar"
+
+[prefs.display]
+night_light = "Luz nocturna"
+
+[prefs.notifications]
+dnd = "No molestar"
+
+[prefs.sound]
+boost = "Permitir volumen por encima del 100%"
+
+[prefs.picker]
+copy_format = "Formato de copia"
+hint = "Ábrelo con marka -t colourpicker"
+
+[prefs.lock]
+blur = "Desenfoque"
+dim = "Atenuación"
+message = "Mensaje"
+show_clock = "Mostrar reloj"
+test = "Probar bloqueo"
+
+[prefs.idle]
+intro = "Minutos de inactividad antes de cada paso"
+dim_screen = "Atenuar pantalla"
+screens_off = "Apagar pantallas"
+minutes = "minutos"
+min = "min"
+lock_before_sleep = "Bloquear antes de suspender"
+
+[prefs.session]
+launch = "Abrir apps con uwsm"
+unit_type = "Tipo de unidad"
+launch_hint = "Los ajustes de lanzamiento se aplican en sesiones de uwsm."
+default_compositor = "Compositor predeterminado"
+default_error = "compositor predeterminado: {error}"
+start_at_login = "Iniciar al abrir sesión"
+login_hint = "Iniciar al abrir sesión solo surte efecto en sesiones de uwsm."
+autostart_hint = "~/.config/autostart/marka.desktop también inicia Marka; quita uno."
+
+[prefs.binds]
+other_compositor = "Los atajos se gestionan en la configuración de tu compositor. Consulta docs/fht-compositor.md."
+generated = "Se genera en ~/.config/hypr/marka.lua; pon Lua adicional en marka-extra.lua"
+gesture = "Deslizar con 3 dedos abre la vista general"
+on_release = "Al soltar"
+locked = "Con sesión bloqueada"
+repeat = "Repetir"
+add = "Agregar atajo"
+apply = "Aplicar"
+wrote = "Se escribió {path}"
+write_failed = "No se pudo escribir {path}: {error}"
+
+[prefs.clipboard]
+not_running = "marka-clip no está en ejecución"
+not_responding = "marka-clip no responde"
+unavailable = "El historial del portapapeles no está disponible"
+entry_one = "{n} entrada"
+entry_other = "{n} entradas"
+confirm = "¿Eliminar todas las entradas no ancladas?"
+clear = "Borrar"
+clear_history = "Borrar historial"
+record = "Guardar historial del portapapeles"
+history = "Historial"
+
+[prefs.wallpaper]
+not_running = "marka-wall no está en ejecución"
+picker_unavailable = "Selector de archivos no disponible"
+none = "Ninguno"
+use_for_screen = "Usar en esta pantalla"
+current = "Actual"
+choose = "Elegir imágenes…"
+set = "Establecer fondo de pantalla"
+fill_mode = "Modo de ajuste"
+fill = "Rellenar"
+fit = "Ajustar"
+center = "Centrar"
+tile = "Mosaico"
+screens = "Pantallas"

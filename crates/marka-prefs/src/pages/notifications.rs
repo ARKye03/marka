@@ -1,4 +1,5 @@
 use gpui::{App, IntoElement, div, prelude::*, px};
+use marka_i18n::{Msg, tr};
 use marka_ui::settings_store;
 use marka_ui::theme::Theme;
 
@@ -16,7 +17,7 @@ pub(crate) fn render(t: &Theme, cx: &App) -> impl IntoElement {
         .child(checkbox_row(
             t,
             "dnd",
-            "Do Not Disturb",
+            tr(Msg::PrefsNotificationsDnd),
             settings_store::settings(cx).dnd,
             toggle_dnd,
         ))

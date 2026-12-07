@@ -248,3 +248,112 @@ wants_connect = "{alias} wants to connect"
 wants_pair = "{alias} wants to pair"
 allow = "Allow"
 deny = "Deny"
+
+[prefs.nav]
+personalize = "PERSONALIZE"
+system = "SYSTEM"
+services = "SERVICES"
+appearance = "Appearance"
+wallpaper = "Wallpaper"
+dock = "Dock"
+display = "Display"
+lock = "Lock"
+idle = "Idle"
+picker = "Colour picker"
+sound = "Sound"
+binds = "Keybinds"
+session = "Session"
+
+[prefs.appearance]
+mode = "Mode"
+light = "Light"
+dark = "Dark"
+language = "Language"
+theme = "Theme"
+
+[prefs.dock]
+position = "Position"
+left = "Left"
+bottom = "Bottom"
+right = "Right"
+visibility = "Visibility"
+always = "Always"
+autohide = "Autohide"
+animate = "Animate"
+
+[prefs.display]
+night_light = "Night light"
+
+[prefs.notifications]
+dnd = "Do Not Disturb"
+
+[prefs.sound]
+boost = "Allow volume above 100%"
+
+[prefs.picker]
+copy_format = "Copy format"
+hint = "Open with marka -t colourpicker"
+
+[prefs.lock]
+blur = "Blur"
+dim = "Dim"
+message = "Message"
+show_clock = "Show clock"
+test = "Test lock"
+
+[prefs.idle]
+intro = "Minutes of inactivity before each step"
+dim_screen = "Dim screen"
+screens_off = "Turn screens off"
+minutes = "minutes"
+min = "min"
+lock_before_sleep = "Lock before sleep"
+
+[prefs.session]
+launch = "Launch apps through uwsm"
+unit_type = "Unit type"
+launch_hint = "Launch settings apply in uwsm sessions."
+default_compositor = "Default compositor"
+default_error = "default compositor: {error}"
+start_at_login = "Start at login"
+login_hint = "Start at login takes effect in uwsm sessions."
+autostart_hint = "~/.config/autostart/marka.desktop also starts Marka; remove one."
+
+[prefs.binds]
+other_compositor = "Keybinds are managed in your compositor config. See docs/fht-compositor.md."
+generated = "Generated into ~/.config/hypr/marka.lua; put extra Lua in marka-extra.lua"
+gesture = "3-finger swipe opens the overview"
+on_release = "On release"
+locked = "Locked"
+repeat = "Repeat"
+add = "Add bind"
+apply = "Apply"
+wrote = "Wrote {path}"
+write_failed = "Could not write {path}: {error}"
+
+[prefs.clipboard]
+not_running = "marka-clip isn't running"
+not_responding = "marka-clip isn't responding"
+unavailable = "Clipboard history is unavailable"
+entry_one = "{n} entry"
+entry_other = "{n} entries"
+confirm = "Delete all unpinned entries?"
+clear = "Clear"
+clear_history = "Clear history"
+record = "Record clipboard history"
+history = "History"
+
+[prefs.wallpaper]
+not_running = "marka-wall isn't running"
+picker_unavailable = "File picker unavailable"
+none = "None"
+use_for_screen = "Use for this screen"
+current = "Current"
+choose = "Choose images…"
+set = "Set wallpaper"
+fill_mode = "Fill mode"
+fill = "Fill"
+fit = "Fit"
+center = "Center"
+tile = "Tile"
+screens = "Screens"

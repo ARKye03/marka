@@ -4474,6 +4474,7 @@ dependencies = [
  "gpui",
  "log",
  "marka-compositor",
+ "marka-i18n",
  "marka-quickmenu",
  "marka-settings",
  "marka-system",

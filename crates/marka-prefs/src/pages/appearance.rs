@@ -1,4 +1,5 @@
 use gpui::{App, IntoElement, SharedString, div, prelude::*, px};
+use marka_i18n::{Msg, tr};
 use marka_settings::{Language, Mode};
 use marka_ui::segmented::segmented;
 use marka_ui::settings_store;
@@ -21,8 +22,16 @@ pub(crate) fn set_language(cx: &mut App, language: Language) {
 
 fn modes(t: &Theme) -> Vec<(Mode, &'static str, SharedString)> {
     [
-        (Mode::Light, "icons/sun.svg", SharedString::from("Light")),
-        (Mode::Dark, "icons/moon.svg", SharedString::from("Dark")),
+        (
+            Mode::Light,
+            "icons/sun.svg",
+            SharedString::from(tr(Msg::PrefsAppearanceLight)),
+        ),
+        (
+            Mode::Dark,
+            "icons/moon.svg",
+            SharedString::from(tr(Msg::PrefsAppearanceDark)),
+        ),
     ]
     .into_iter()
     .filter(|(m, ..)| t.only.is_none_or(|only| only == *m))
@@ -63,7 +72,7 @@ pub(crate) fn render(themes: &[ThemeDef], t: &Theme, cx: &App) -> impl IntoEleme
         .flex()
         .flex_col()
         .gap(px(t.shape.gap))
-        .child(label("Mode"))
+        .child(label(tr(Msg::PrefsAppearanceMode)))
         .child(segmented(
             t,
             "mode",
@@ -71,7 +80,7 @@ pub(crate) fn render(themes: &[ThemeDef], t: &Theme, cx: &App) -> impl IntoEleme
             Some(t.mode),
             |mode, _, cx| select_mode(cx, mode),
         ))
-        .child(label("Language"))
+        .child(label(tr(Msg::PrefsAppearanceLanguage)))
         .child(segmented(
             t,
             "language",
@@ -85,7 +94,7 @@ pub(crate) fn render(themes: &[ThemeDef], t: &Theme, cx: &App) -> impl IntoEleme
             Some(settings_store::settings(cx).language),
             |l, _, cx| set_language(cx, l),
         ))
-        .child(label("Theme"))
+        .child(label(tr(Msg::PrefsAppearanceTheme)))
         .child(
             div()
                 .flex()

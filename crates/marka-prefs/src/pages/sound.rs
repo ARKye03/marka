@@ -1,4 +1,5 @@
 use gpui::{App, IntoElement, div, prelude::*, px};
+use marka_i18n::{Msg, tr};
 use marka_ui::settings_store;
 use marka_ui::theme::Theme;
 
@@ -16,7 +17,7 @@ pub(crate) fn render(t: &Theme, cx: &App) -> impl IntoElement {
         .child(checkbox_row(
             t,
             "audio-boost",
-            "Allow volume above 100%",
+            tr(Msg::PrefsSoundBoost),
             settings_store::settings(cx).audio_boost,
             toggle_boost,
         ))

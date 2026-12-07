@@ -1,7 +1,9 @@
 [Desktop Entry]
 Type=Application
 Name=Marka Settings
+Name[es]=Ajustes de Marka
 Comment=Configure the Marka shell
+Comment[es]=Configura el shell Marka
 Exec=marka -t settings
 Icon=preferences-system
 Categories=Settings;

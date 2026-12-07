@@ -1,6 +1,7 @@
 use gpui::{
     App, Context, IntoElement, Render, SharedString, Subscription, Window, div, prelude::*, px,
 };
+use marka_i18n::{Msg, tr, trf};
 use marka_settings::UnitKind;
 use marka_system::uwsm::{self, SERVICES, Session};
 use marka_system::{BUS_TIMEOUT, bounded};
@@ -33,6 +34,11 @@ async fn read_units(conn: &Connection) -> Vec<bool> {
     out
 }
 
+enum Failure {
+    Unit(String),
+    Default(String),
+}
+
 pub(crate) struct SessionPage {
     started: bool,
     conn: Option<Connection>,
@@ -41,7 +47,7 @@ pub(crate) struct SessionPage {
     sessions: Vec<Session>,
     default: Option<String>,
     autostart: bool,
-    error: Option<SharedString>,
+    error: Option<Failure>,
     _sub: Subscription,
 }
 
@@ -101,7 +107,7 @@ impl SessionPage {
             let units = read_units(&conn).await;
             this.update(cx, |page, cx| {
                 page.units = units;
-                page.error = res.err().map(|e| format!("{unit}: {e}").into());
+                page.error = res.err().map(|e| Failure::Unit(format!("{unit}: {e}")));
                 cx.notify();
             })
             .ok();
@@ -115,7 +121,7 @@ impl SessionPage {
                 self.default = Some(id);
                 self.error = None;
             }
-            Err(e) => self.error = Some(format!("default compositor: {e}").into()),
+            Err(e) => self.error = Some(Failure::Default(e.to_string())),
         }
         cx.notify();
     }
@@ -143,11 +149,11 @@ impl Render for SessionPage {
             .child(checkbox_row(
                 &t,
                 "uwsm-launch",
-                "Launch apps through uwsm",
+                tr(Msg::PrefsSessionLaunch),
                 launch,
                 move |cx| set_launch(cx, !launch),
             ))
-            .child(label(&t, "Unit type"))
+            .child(label(&t, tr(Msg::PrefsSessionUnitType)))
             .child(div().when(!launch, |d| d.opacity(0.5)).child(segmented(
                 &t,
                 "uwsm-unit",
@@ -163,9 +169,9 @@ impl Render for SessionPage {
                 },
             )));
         if !self.active {
-            col = col.child(hint("Launch settings apply in uwsm sessions."));
+            col = col.child(hint(tr(Msg::PrefsSessionLaunchHint)));
         }
-        col = col.child(label(&t, "Default compositor"));
+        col = col.child(label(&t, tr(Msg::PrefsSessionDefaultCompositor)));
         for session in &self.sessions {
             let current = self.default.as_deref() == Some(session.id.as_str());
             let id = session.id.clone();
@@ -195,7 +201,7 @@ impl Render for SessionPage {
                     }),
             );
         }
-        col = col.child(label(&t, "Start at login"));
+        col = col.child(label(&t, tr(Msg::PrefsSessionStartAtLogin)));
         for (i, unit) in SERVICES.iter().enumerate() {
             let on = self.units.get(i).copied().unwrap_or(false);
             let page = page.clone();
@@ -204,19 +210,21 @@ impl Render for SessionPage {
             }));
         }
         if !self.active {
-            col = col.child(hint("Start at login takes effect in uwsm sessions."));
+            col = col.child(hint(tr(Msg::PrefsSessionLoginHint)));
         }
         if self.units.first() == Some(&true) && self.autostart {
-            col = col.child(hint(
-                "~/.config/autostart/marka.desktop also starts Marka; remove one.",
-            ));
+            col = col.child(hint(tr(Msg::PrefsSessionAutostartHint)));
         }
-        col.children(self.error.clone().map(|e| {
+        col.children(self.error.as_ref().map(|e| {
+            let text = match e {
+                Failure::Unit(text) => text.clone(),
+                Failure::Default(e) => trf(Msg::PrefsSessionDefaultError, &[("error", e)]),
+            };
             div()
                 .flex_none()
                 .text_xs()
                 .text_color(p.destructive)
-                .child(e)
+                .child(text)
         }))
     }
 }

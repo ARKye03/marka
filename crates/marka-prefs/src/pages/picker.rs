@@ -1,4 +1,5 @@
 use gpui::{App, IntoElement, SharedString, div, prelude::*, px};
+use marka_i18n::{Msg, tr};
 use marka_settings::PickerFormat;
 use marka_ui::segmented::segmented;
 use marka_ui::settings_store;
@@ -21,7 +22,7 @@ pub(crate) fn render(t: &Theme, cx: &App) -> impl IntoElement {
         .flex()
         .flex_col()
         .gap(px(t.shape.gap))
-        .child(label(t, "Copy format"))
+        .child(label(t, tr(Msg::PrefsPickerCopyFormat)))
         .child(segmented(
             t,
             "picker-format",
@@ -29,7 +30,7 @@ pub(crate) fn render(t: &Theme, cx: &App) -> impl IntoElement {
             Some(settings_store::settings(cx).picker.format),
             |f, _, cx| set_format(cx, f),
         ))
-        .child(label(t, "Open with marka -t colourpicker"))
+        .child(label(t, tr(Msg::PrefsPickerHint)))
 }
 
 #[cfg(test)]

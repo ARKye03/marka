@@ -1,10 +1,10 @@
 use std::path::{Path, PathBuf};
 
 use gpui::{
-    App, AppContext as _, Context, Entity, IntoElement, Render, SharedString, Window, div,
-    prelude::*, px,
+    App, AppContext as _, Context, Entity, IntoElement, Render, Window, div, prelude::*, px,
 };
 use marka_compositor::{Compositor, Kind};
+use marka_i18n::{Msg, tr, trf};
 use marka_settings::hypr::{self, Bind, Hyprland};
 use marka_ui::input::TextInput;
 use marka_ui::settings_store;
@@ -56,7 +56,7 @@ pub(crate) struct BindsPage {
     pub rows: Vec<Row>,
     gesture: bool,
     started: bool,
-    status: Option<SharedString>,
+    status: Option<Result<(), String>>,
 }
 
 impl Default for BindsPage {
@@ -139,9 +139,9 @@ impl BindsPage {
                     }
                 })
                 .detach();
-                format!("Wrote {}", self.lua.display()).into()
+                Ok(())
             }
-            Err(e) => format!("Could not write {}: {e}", self.lua.display()).into(),
+            Err(e) => Err(e.to_string()),
         });
         self.start_fresh(cx);
     }
@@ -231,35 +231,40 @@ impl Render for BindsPage {
                         div()
                             .flex()
                             .gap(px(s.padding))
-                            .child(flag("bind-release", "On release", r.release, |r| {
-                                &mut r.release
-                            }))
-                            .child(flag("bind-locked", "Locked", r.locked, |r| &mut r.locked))
-                            .child(flag("bind-repeat", "Repeat", r.repeating, |r| {
-                                &mut r.repeating
-                            })),
+                            .child(flag(
+                                "bind-release",
+                                tr(Msg::PrefsBindsOnRelease),
+                                r.release,
+                                |r| &mut r.release,
+                            ))
+                            .child(flag(
+                                "bind-locked",
+                                tr(Msg::PrefsBindsLocked),
+                                r.locked,
+                                |r| &mut r.locked,
+                            ))
+                            .child(flag(
+                                "bind-repeat",
+                                tr(Msg::PrefsBindsRepeat),
+                                r.repeating,
+                                |r| &mut r.repeating,
+                            )),
                     ),
             );
         }
         if !self.hyprland {
-            return div().child(label(
-                &t,
-                "Keybinds are managed in your compositor config. See docs/fht-compositor.md.",
-            ));
+            return div().child(label(&t, tr(Msg::PrefsBindsOtherCompositor)));
         }
         let gesture = this.clone();
         div()
             .flex()
             .flex_col()
             .gap(px(s.gap))
-            .child(label(
-                &t,
-                "Generated into ~/.config/hypr/marka.lua; put extra Lua in marka-extra.lua",
-            ))
+            .child(label(&t, tr(Msg::PrefsBindsGenerated)))
             .child(checkbox_row(
                 &t,
                 "overview-gesture",
-                "3-finger swipe opens the overview",
+                tr(Msg::PrefsBindsGesture),
                 self.gesture,
                 move |cx| {
                     gesture
@@ -276,16 +281,33 @@ impl Render for BindsPage {
                     .flex()
                     .gap(px(s.gap))
                     .child(
-                        text_button(&t, "bind-add", "icons/keyboard.svg", "Add bind", true)
-                            .on_click(cx.listener(|page, _, _, cx| page.add(cx))),
+                        text_button(
+                            &t,
+                            "bind-add",
+                            "icons/keyboard.svg",
+                            tr(Msg::PrefsBindsAdd),
+                            true,
+                        )
+                        .on_click(cx.listener(|page, _, _, cx| page.add(cx))),
                     )
                     .child(
-                        text_button(&t, "bind-apply", "icons/check.svg", "Apply", true)
-                            .on_click(cx.listener(|page, _, _, cx| page.apply(cx))),
+                        text_button(
+                            &t,
+                            "bind-apply",
+                            "icons/check.svg",
+                            tr(Msg::PrefsBindsApply),
+                            true,
+                        )
+                        .on_click(cx.listener(|page, _, _, cx| page.apply(cx))),
                     ),
             )
-            .when_some(self.status.clone(), |d, status| {
-                d.child(div().text_xs().text_color(p.muted_foreground).child(status))
+            .when_some(self.status.as_ref(), |d, status| {
+                let path = self.lua.display();
+                let text = match status {
+                    Ok(()) => trf(Msg::PrefsBindsWrote, &[("path", &path)]),
+                    Err(e) => trf(Msg::PrefsBindsWriteFailed, &[("path", &path), ("error", e)]),
+                };
+                d.child(div().text_xs().text_color(p.muted_foreground).child(text))
             })
     }
 }

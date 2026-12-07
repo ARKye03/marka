@@ -1,3 +1,5 @@
+use marka_i18n::{Msg, tr};
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Group {
     Personalize,
@@ -8,9 +10,9 @@ pub(crate) enum Group {
 impl Group {
     pub(crate) fn label(self) -> &'static str {
         match self {
-            Group::Personalize => "PERSONALIZE",
-            Group::System => "SYSTEM",
-            Group::Services => "SERVICES",
+            Group::Personalize => tr(Msg::PrefsNavPersonalize),
+            Group::System => tr(Msg::PrefsNavSystem),
+            Group::Services => tr(Msg::PrefsNavServices),
         }
     }
 }
@@ -48,20 +50,20 @@ impl Section {
     ];
 
     pub(crate) fn label(self) -> &'static str {
-        match self {
-            Section::Appearance => "Appearance",
-            Section::Wallpaper => "Wallpaper",
-            Section::Dock => "Dock",
-            Section::Display => "Display",
-            Section::Lock => "Lock",
-            Section::Idle => "Idle",
-            Section::Picker => "Colour picker",
-            Section::Sound => "Sound",
-            Section::Notifications => "Notifications",
-            Section::Binds => "Keybinds",
-            Section::Session => "Session",
-            Section::Clipboard => "Clipboard",
-        }
+        tr(match self {
+            Section::Appearance => Msg::PrefsNavAppearance,
+            Section::Wallpaper => Msg::PrefsNavWallpaper,
+            Section::Dock => Msg::PrefsNavDock,
+            Section::Display => Msg::PrefsNavDisplay,
+            Section::Lock => Msg::PrefsNavLock,
+            Section::Idle => Msg::PrefsNavIdle,
+            Section::Picker => Msg::PrefsNavPicker,
+            Section::Sound => Msg::PrefsNavSound,
+            Section::Notifications => Msg::NotificationsTitle,
+            Section::Binds => Msg::PrefsNavBinds,
+            Section::Session => Msg::PrefsNavSession,
+            Section::Clipboard => Msg::QuickmenuClipboard,
+        })
     }
 
     pub(crate) fn icon(self) -> &'static str {
@@ -139,5 +141,15 @@ mod tests {
         assert_eq!(Group::Personalize.label(), "PERSONALIZE");
         assert_eq!(Group::System.label(), "SYSTEM");
         assert_eq!(Group::Services.label(), "SERVICES");
+    }
+
+    #[test]
+    fn labels_follow_language() {
+        marka_i18n::with_lang(marka_i18n::Lang::Es, || {
+            assert_eq!(Section::Session.label(), "Sesión");
+            assert_eq!(Section::Notifications.label(), "Notificaciones");
+            assert_eq!(Group::Personalize.label(), "PERSONALIZAR");
+        });
+        assert_eq!(Section::Session.label(), "Session");
     }
 }
