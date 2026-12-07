@@ -273,6 +273,37 @@ mod tests {
     }
 
     #[test]
+    fn es_differs_from_en() {
+        let en = catalog::load(include_str!("../locales/en.toml"), "en.toml").unwrap();
+        let allowed: std::collections::BTreeSet<&str> = include_str!("../locales/same.txt")
+            .lines()
+            .map(str::trim)
+            .filter(|l| !l.is_empty())
+            .collect();
+        let mut bad = Vec::new();
+        for (i, key) in en.keys().enumerate() {
+            let same = EN[i] == ES[i];
+            if same != allowed.contains(key.as_str()) {
+                bad.push(format!(
+                    "{key}: {}",
+                    if same {
+                        "same, not in same.txt"
+                    } else {
+                        "listed in same.txt but differs"
+                    }
+                ));
+            }
+        }
+        bad.extend(
+            allowed
+                .iter()
+                .filter(|k| !en.contains_key(**k))
+                .map(|k| format!("{k}: in same.txt but no such key")),
+        );
+        assert!(bad.is_empty(), "{}", bad.join("\n"));
+    }
+
+    #[test]
     fn tables_same_len() {
         assert_eq!(EN.len(), ES.len());
     }

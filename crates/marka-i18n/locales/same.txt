@@ -1,0 +1,13 @@
+caffeine.preset_min_15
+caffeine.preset_min_30
+capture.audio
+network.vpn
+prefs.idle.min
+prefs.nav.dock
+quickmenu.audio
+quickmenu.bluetooth
+quickmenu.error
+quickmenu.wifi
+system.duration_h
+system.duration_h_min
+system.duration_min

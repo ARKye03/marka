@@ -22,7 +22,7 @@ fn flatten(
     Ok(())
 }
 
-fn load(src: &str, name: &str) -> Result<BTreeMap<String, String>, String> {
+pub fn load(src: &str, name: &str) -> Result<BTreeMap<String, String>, String> {
     let table: toml::Table = src.parse().map_err(|e| format!("{name}: {e}"))?;
     let mut out = BTreeMap::new();
     flatten("", &table, &mut out)?;
