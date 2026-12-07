@@ -387,5 +387,13 @@ audio = "Audio"
 audio_system = "Sistema"
 audio_mic = "Micrófono"
 
+err_no_display = "no hay pantalla Wayland"
+err_no_protocol = "el compositor no admite captura de pantalla"
+err_no_output = "no hay salida que capturar"
+err_no_match = "ventana no encontrada para capturar"
+err_failed = "la captura falló: {why}"
+err_timeout = "la captura agotó el tiempo de espera"
+recorder_killed = "wl-screenrec no se detuvo; se forzó el cierre"
+
 [lock]
 default_message = "Escribe tu contraseña para desbloquear"

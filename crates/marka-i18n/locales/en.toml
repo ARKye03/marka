@@ -387,5 +387,13 @@ audio = "Audio"
 audio_system = "System"
 audio_mic = "Microphone"
 
+err_no_display = "no Wayland display"
+err_no_protocol = "compositor lacks a screen capture protocol"
+err_no_output = "no output to capture"
+err_no_match = "window not found for capture"
+err_failed = "capture failed: {why}"
+err_timeout = "capture timed out"
+recorder_killed = "wl-screenrec did not stop; killed"
+
 [lock]
 default_message = "Type password to unlock"

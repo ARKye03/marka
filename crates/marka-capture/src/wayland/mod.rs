@@ -53,6 +53,21 @@ impl fmt::Display for CaptureError {
     }
 }
 
+impl CaptureError {
+    /// UI text; Display stays English for logs.
+    pub fn message(&self) -> String {
+        use marka_i18n::{Msg, tr, trf};
+        match self {
+            CaptureError::NoDisplay => tr(Msg::CaptureErrNoDisplay).into(),
+            CaptureError::NoProtocol => tr(Msg::CaptureErrNoProtocol).into(),
+            CaptureError::NoOutput => tr(Msg::CaptureErrNoOutput).into(),
+            CaptureError::NoMatch => tr(Msg::CaptureErrNoMatch).into(),
+            CaptureError::Failed(why) => trf(Msg::CaptureErrFailed, &[("why", why)]),
+            CaptureError::Timeout => tr(Msg::CaptureErrTimeout).into(),
+        }
+    }
+}
+
 impl std::error::Error for CaptureError {}
 
 pub struct Capturer;
@@ -374,6 +389,20 @@ impl Dispatch<WlOutput, ()> for State {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn message_follows_language_while_display_stays_english() {
+        let e = CaptureError::Failed("boom".into());
+        marka_i18n::with_lang(marka_i18n::Lang::Es, || {
+            assert_eq!(
+                CaptureError::Timeout.message(),
+                "la captura agotó el tiempo de espera"
+            );
+            assert_eq!(e.message(), "la captura falló: boom");
+            assert_eq!(e.to_string(), "capture failed: boom");
+        });
+        assert_eq!(e.message(), "capture failed: boom");
+    }
 
     #[test]
     #[ignore = "needs a Wayland session"]

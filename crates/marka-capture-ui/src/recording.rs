@@ -11,6 +11,7 @@ use crate::phase::Phase;
 use crate::services::state;
 
 const KILLED: &str = "wl-screenrec did not stop; killed";
+const NO_RECORDER: &str = "wl-screenrec not installed";
 
 pub fn start(cx: &mut App, target: Target) {
     let capture = state(cx);
@@ -26,11 +27,11 @@ pub fn start(cx: &mut App, target: Target) {
         return log::warn!("capture: already recording");
     }
     let Some(bin) = bin else {
-        return failed(cx, "wl-screenrec not installed".into());
+        return failed(cx, NO_RECORDER, tr(Msg::CaptureRecorderMissing).into());
     };
     let path = match recording_path(chrono::Local::now().naive_local()) {
         Ok(p) => p,
-        Err(e) => return failed(cx, e.to_string()),
+        Err(e) => return failed(cx, &e.to_string(), e.to_string()),
     };
     let args = record::args(&options, &target, &path);
     // PR_SET_PDEATHSIG fires when the spawning thread exits, so this must stay on the main thread.
@@ -52,7 +53,7 @@ pub fn start(cx: &mut App, target: Target) {
             })
             .detach();
         }
-        Err(e) => failed(cx, e.to_string()),
+        Err(e) => failed(cx, &e.to_string(), e.to_string()),
     }
 }
 
@@ -78,21 +79,43 @@ fn exited(cx: &mut App, outcome: Outcome) {
             },
             Some(path),
         ),
-        Outcome::Failed { reason, .. } => failed(cx, reason),
-        Outcome::Killed(_) => failed(cx, KILLED.into()),
+        Outcome::Failed { reason, .. } => {
+            let body = reason.clone();
+            failed(cx, &reason, body)
+        }
+        Outcome::Killed(_) => failed(cx, KILLED, tr(Msg::CaptureRecorderKilled).into()),
     }
 }
 
-fn failed(cx: &mut App, reason: String) {
+fn failed(cx: &mut App, reason: &str, body: String) {
     log::warn!("capture: recording failed: {reason}");
     actions::notify(
         cx,
         Note {
             summary: tr(Msg::CaptureRecordingFailed).into(),
-            body: reason,
+            body,
             image: None,
             file_actions: false,
         },
         None,
     );
+}
+
+#[cfg(test)]
+mod tests {
+    use marka_i18n::{Lang, Msg, tr, with_lang};
+
+    #[test]
+    fn failure_bodies_follow_language() {
+        with_lang(Lang::Es, || {
+            assert_eq!(
+                tr(Msg::CaptureRecorderMissing),
+                "wl-screenrec no está instalado"
+            );
+            assert_eq!(
+                tr(Msg::CaptureRecorderKilled),
+                "wl-screenrec no se detuvo; se forzó el cierre"
+            );
+        });
+    }
 }

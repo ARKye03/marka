@@ -120,7 +120,7 @@ pub(crate) fn fail(cx: &mut App, e: &CaptureError) {
         cx,
         Note {
             summary: summary.into(),
-            body: e.to_string(),
+            body: e.message(),
             image: None,
             file_actions: false,
         },
