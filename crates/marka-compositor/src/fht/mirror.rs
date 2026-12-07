@@ -91,6 +91,15 @@ impl Mirror {
         &self.mru
     }
 
+    // Occupancy depends on the active monitor, so Windows always goes with the slot.
+    fn workspace_changes(&self) -> Vec<Change> {
+        active_monitor(&self.space)
+            .map(|m| Change::Workspace(m.active_workspace_idx as i32 + 1))
+            .into_iter()
+            .chain([Change::Windows])
+            .collect()
+    }
+
     pub fn apply(&mut self, ev: Event) -> Vec<Change> {
         match ev {
             Event::Windows(map) => {
@@ -113,8 +122,12 @@ impl Mirror {
             Event::WindowChanged(w) => {
                 let id = w.id;
                 let title = w.title.clone().unwrap_or_default();
+                let title_change = Change::WindowTitle {
+                    id: id.to_string(),
+                    title,
+                };
                 match self.windows.insert(id, w) {
-                    None => vec![Change::Windows],
+                    None => vec![Change::Windows, title_change],
                     Some(old) => {
                         let new = &self.windows[&id];
                         if old.workspace_id != new.workspace_id
@@ -122,12 +135,9 @@ impl Mirror {
                             || old.app_id != new.app_id
                             || old.foreign_handle != new.foreign_handle
                         {
-                            vec![Change::Windows]
+                            vec![Change::Windows, title_change]
                         } else if old.title != new.title {
-                            vec![Change::WindowTitle {
-                                id: id.to_string(),
-                                title,
-                            }]
+                            vec![title_change]
                         } else {
                             vec![]
                         }
@@ -157,17 +167,11 @@ impl Mirror {
                         m.active_workspace_idx = idx;
                     }
                 }
-                slot_of(&self.space, id)
-                    .map(Change::Workspace)
-                    .into_iter()
-                    .collect()
+                self.workspace_changes()
             }
             Event::Space(space) => {
                 self.space = space;
-                active_monitor(&self.space)
-                    .map(|m| Change::Workspace(m.active_workspace_idx as i32 + 1))
-                    .into_iter()
-                    .collect()
+                self.workspace_changes()
             }
         }
     }
@@ -192,6 +196,13 @@ mod tests {
                 .replace("\"workspace-id\":7", &format!("\"workspace-id\":{ws}")),
         )
         .unwrap()
+    }
+
+    fn title(id: &str, t: &str) -> Change {
+        Change::WindowTitle {
+            id: id.into(),
+            title: t.into(),
+        }
     }
 
     fn occ(slots: &[usize]) -> [bool; WORKSPACE_COUNT] {
@@ -299,11 +310,11 @@ mod tests {
         let mut m = Mirror::default();
         assert_eq!(
             m.apply(Event::WindowChanged(window(5, "a", 7))),
-            [Change::Windows]
+            [Change::Windows, title("5", "a")]
         );
         assert_eq!(
             m.apply(Event::WindowChanged(window(5, "a", 8))),
-            [Change::Windows]
+            [Change::Windows, title("5", "a")]
         );
     }
 
@@ -340,22 +351,35 @@ mod tests {
         m.apply(Event::WindowChanged(w));
         assert_eq!(
             m.apply(Event::WindowChanged(window(5, "a", 7))),
-            [Change::Windows]
+            [Change::Windows, title("5", "a")]
         );
         let mut h = window(5, "a", 7);
         h.foreign_handle = Some("zzz".into());
-        assert_eq!(m.apply(Event::WindowChanged(h)), [Change::Windows]);
+        assert_eq!(
+            m.apply(Event::WindowChanged(h)),
+            [Change::Windows, title("5", "a")]
+        );
     }
 
     #[test]
     fn mirror_active_workspace_emits_slot() {
         let mut m = Mirror::default();
-        assert!(m.apply(Event::ActiveWorkspaceChanged(12)).is_empty());
-        assert_eq!(m.apply(Event::Space(space())), [Change::Workspace(3)]);
+        assert_eq!(
+            m.apply(Event::ActiveWorkspaceChanged(12)),
+            [Change::Windows]
+        );
+        assert_eq!(
+            m.apply(Event::Space(space())),
+            [Change::Workspace(3), Change::Windows]
+        );
         assert_eq!(
             m.apply(Event::ActiveWorkspaceChanged(14)),
-            [Change::Workspace(5)]
+            [Change::Workspace(5), Change::Windows]
         );
-        assert!(m.apply(Event::ActiveWorkspaceChanged(99)).is_empty());
+        // not on the active monitor: current slot is re-emitted, occupancy refreshed
+        assert_eq!(
+            m.apply(Event::ActiveWorkspaceChanged(99)),
+            [Change::Workspace(5), Change::Windows]
+        );
     }
 }
