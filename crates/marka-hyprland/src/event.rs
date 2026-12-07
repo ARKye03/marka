@@ -58,17 +58,15 @@ pub fn parse_layout_event(line: &str) -> Option<LayoutChange> {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum ClientEvent {
     Refetch,
-    Focused(Option<String>),
 }
 
 pub fn parse_client_event(line: &str) -> Option<ClientEvent> {
     let line = line.trim_end_matches(['\n', '\r']);
-    let (name, data) = line.split_once(">>")?;
+    let (name, _) = line.split_once(">>")?;
     match name {
         "openwindow" | "closewindow" | "movewindowv2" | "windowtitlev2" | "changefloatingmode" => {
             Some(ClientEvent::Refetch)
         }
-        "activewindowv2" => Some(ClientEvent::Focused(non_empty(normalize_addr(data)))),
         _ => None,
     }
 }
@@ -191,14 +189,7 @@ mod tests {
         ] {
             assert_eq!(parse_client_event(l), Some(ClientEvent::Refetch), "{l}");
         }
-        assert_eq!(
-            parse_client_event("activewindowv2>>0x5654"),
-            Some(ClientEvent::Focused(Some("5654".into())))
-        );
-        assert_eq!(
-            parse_client_event("activewindowv2>>"),
-            Some(ClientEvent::Focused(None))
-        );
+        assert_eq!(parse_client_event("activewindowv2>>0x5654"), None);
         assert_eq!(parse_client_event("workspacev2>>1,1"), None);
     }
 }

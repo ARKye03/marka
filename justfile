@@ -36,7 +36,8 @@ install: build
     install -Dm644 contrib/marka-settings.desktop {{appdir}}/marka-settings.desktop
     systemctl --user daemon-reload
     @echo "installed {{bins}} to {{bindir}}"
-    @echo "first time: systemctl --user enable --now {{ append(".service", daemons) }}"
+    @echo "first time: systemctl --user enable --now marka-clip.service marka-wall.service marka-idle.service"
+    @echo "under uwsm only, also: systemctl --user enable --now marka.service"
     @case ":$PATH:" in *":{{bindir}}:"*) ;; *) echo "note: {{bindir}} is not in PATH" ;; esac
 
 # Install the marka-lock PAM service; run with sudo

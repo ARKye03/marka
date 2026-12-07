@@ -27,6 +27,11 @@ XF86MonBrightnessDown = { action = "run-command", arg = "marka brightness down",
 - Overview: bind `marka -t overview` to a key of your choice (no swipe gesture, see gaps).
 - Same commands and daemons as [hyprland.md](hyprland.md) (`just install`, systemd units, lock, idle).
 
+## uwsm
+
+- Under uwsm, export the socket to services: `uwsm finalize FHTC_SOCKET_PATH` in autostart.
+- Details in [uwsm.md](uwsm.md).
+
 ## Layer rules
 
 Blur or opacity for every Marka surface:

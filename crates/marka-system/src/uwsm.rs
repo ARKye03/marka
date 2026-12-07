@@ -199,7 +199,7 @@ where
 
 // Slices/Vecs, not arrays: fixed-size arrays serialize as D-Bus structs.
 fn session_args() -> (&'static [&'static str], &'static [&'static str]) {
-    (&["active"], &["wayland-wm@*.service"])
+    (&["active", "activating"], &["wayland-wm@*.service"])
 }
 
 fn enable_args(unit: &str) -> (Vec<&str>, bool, bool) {
@@ -276,6 +276,7 @@ mod tests {
         use zbus::zvariant::DynamicType;
         let sig = |a: &dyn DynamicType| a.signature().to_string();
         assert_eq!(sig(&session_args()), "(asas)");
+        assert_eq!(session_args().0, ["active", "activating"]);
         assert_eq!(sig(&enable_args("u")), "(asbb)");
         assert_eq!(sig(&disable_args("u")), "(asb)");
     }

@@ -18,8 +18,15 @@ Marka detects a uwsm session and follows its conventions. Outside uwsm nothing c
 ## Compositor autostart
 
 - Units tied to `graphical-session.target` start only after `uwsm finalize`.
-- Add this command to the compositor's autostart (a no-op outside uwsm):
+- `uwsm finalize` exports only `WAYLAND_DISPLAY`, `DISPLAY` and the variables you name (or list in `UWSM_FINALIZE_VARNAMES`).
+- Marka detects its compositor from an environment variable, so name it, or services see no compositor:
+  - fht: `FHTC_SOCKET_PATH`
+  - Hyprland: `HYPRLAND_INSTANCE_SIGNATURE` (with `XDG_RUNTIME_DIR`, which uwsm already exports)
+- Add to the compositor's autostart (a no-op outside uwsm):
 
 ```sh
-if uwsm check is-active; then uwsm finalize; fi
+# fht
+if uwsm check is-active; then uwsm finalize FHTC_SOCKET_PATH; fi
+# Hyprland
+if uwsm check is-active; then uwsm finalize HYPRLAND_INSTANCE_SIGNATURE; fi
 ```
