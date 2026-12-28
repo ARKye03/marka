@@ -53,6 +53,8 @@ just check                   # fmt, clippy -D warnings, tests
 just reload                  # reinstall, then restart the shell and running daemons
 ```
 
+`just run` and `just check` build with [Forge](https://github.com/0xtlt/forge) when `rforge` is on `PATH`, and with cargo otherwise. Set `DEV_CARGO=cargo` to force cargo. Installed and packaged binaries are always built with cargo.
+
 ## License
 
 MIT. See [LICENSE](LICENSE).

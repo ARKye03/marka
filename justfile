@@ -8,6 +8,8 @@ unitdir := env("XDG_CONFIG_HOME", env("HOME") / ".config") / "systemd/user"
 packages := "marka marka-clip marka-wall marka-net marka-bluez marka-lock marka-idle"
 bins := "marka marka-clip marka-wall marka-net marka-bt marka-lock marka-idle"
 daemons := "marka marka-clip marka-wall marka-idle"
+# Forge for dev builds when installed; release builds stay on cargo
+dev_cargo := env("DEV_CARGO", `command -v rforge || echo cargo`)
 
 default:
     @just --list
@@ -18,13 +20,13 @@ build:
 
 # Debug run with logs
 run *args:
-    RUST_LOG=${RUST_LOG:-info} cargo run -p marka -- {{args}}
+    RUST_LOG=${RUST_LOG:-info} {{dev_cargo}} run -p marka -- {{args}}
 
 # Tests, clippy and format check
 check:
     cargo fmt --all --check
-    cargo clippy --workspace --all-targets --locked -- -D warnings
-    cargo test --workspace --locked
+    {{dev_cargo}} clippy --workspace --all-targets --locked -- -D warnings
+    {{dev_cargo}} test --workspace --locked
 
 fmt:
     cargo fmt --all
