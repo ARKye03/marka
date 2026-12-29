@@ -1,6 +1,7 @@
 use std::sync::Arc;
+use std::time::Duration;
 
-use gpui::{App, AppContext as _, Context, RenderImage, Task};
+use gpui::{App, AppContext as _, Context, EventEmitter, RenderImage, Task};
 use marka_apps::{AppEntry, Matcher};
 use marka_mpris::{Event, Mpris, Player, Selector, Track};
 use marka_runner::AppIndex;
@@ -32,6 +33,14 @@ struct ArtSource {
     track: Track,
     scale: f32,
 }
+
+/// A player jumped to another position. The store itself does not change, so nothing is redrawn.
+pub struct Seeked {
+    pub bus: String,
+    pub position: Duration,
+}
+
+impl EventEmitter<Seeked> for MediaStore {}
 
 impl MediaStore {
     pub(crate) fn new(cx: &mut Context<Self>) -> Self {
@@ -69,6 +78,10 @@ impl MediaStore {
         self.app.as_ref()
     }
 
+    pub(crate) fn app_of(&self, player: &Player) -> Option<Arc<AppEntry>> {
+        self.apps.find(player)
+    }
+
     /// Art of the shown player. The previous one stays until the new one has loaded, or until the
     /// pill has faded out.
     pub fn art(&self) -> Option<&Art> {
@@ -97,7 +110,19 @@ impl MediaStore {
     }
 
     pub(crate) fn apply(&mut self, event: &Event, cx: &mut Context<Self>) {
+        if let Event::Seeked { bus, position } = event {
+            return cx.emit(Seeked {
+                bus: bus.clone(),
+                position: *position,
+            });
+        }
         self.selector.apply(event, cx.background_executor().now());
+        self.refresh(cx);
+    }
+
+    /// Shows the player the user picked. See `Selector::choose` for how long that lasts.
+    pub fn choose(&mut self, bus: &str, cx: &mut Context<Self>) {
+        self.selector.choose(bus, cx.background_executor().now());
         self.refresh(cx);
     }
 
@@ -218,7 +243,6 @@ impl Apps {
 #[cfg(test)]
 pub(crate) mod tests {
     use std::path::Path;
-    use std::time::Duration;
 
     use gpui::{Entity, TestAppContext};
     use marka_apps::parse_entry;
@@ -336,6 +360,32 @@ pub(crate) mod tests {
             assert!(s.selector().shown().is_none());
             assert!(s.expiry.is_none());
         });
+    }
+
+    #[gpui::test]
+    fn choosing_shows_the_player_with_its_art_and_time(cx: &mut TestAppContext) {
+        let dir = tempfile::tempdir().unwrap();
+        let store = cx.new(MediaStore::new);
+        store.update(cx, |s, cx| {
+            let mut p = player("b", Status::Paused);
+            p.track.art_url = Some(png(dir.path(), "b.png"));
+            s.apply(&Event::Updated(p), cx);
+        });
+        cx.update(|cx| play(&store, "Song", None, cx));
+        cx.run_until_parked();
+        assert!(art_sizes(&store, cx).is_none());
+
+        store.update(cx, |s, cx| s.choose("org.mpris.MediaPlayer2.b", cx));
+        cx.run_until_parked();
+        assert!(art_sizes(&store, cx).is_some());
+        let shown = |cx: &TestAppContext| {
+            store.read_with(cx, |s, _| s.selector().shown().map(|p| p.bus.clone()))
+        };
+        assert_eq!(shown(cx).as_deref(), Some("org.mpris.MediaPlayer2.b"));
+
+        cx.advance_clock(PAUSED_FOR);
+        cx.run_until_parked();
+        assert_eq!(shown(cx).as_deref(), Some("org.mpris.MediaPlayer2.a"));
     }
 
     #[gpui::test]

@@ -2,15 +2,15 @@ use std::path::PathBuf;
 use std::time::{Duration, Instant};
 
 use gpui::{
-    AnyElement, Context, Empty, Entity, FontWeight, IntoElement, Render, StyledText, TextRun,
-    Window, div, ease_in_out, img, prelude::*, px,
+    App, Context, Empty, Entity, FontWeight, ImageId, IntoElement, Render, StyledText, TextRun,
+    Window, div, ease_in_out, prelude::*, px,
 };
 use marka_mpris::Player;
-use marka_ui::scaled_img::scaled_img;
 use marka_ui::theme::{ActiveTheme, Theme};
-use marka_ui::widgets::{icon, pill};
+use marka_ui::widgets::pill;
 
-use crate::art::PILL_ART;
+use crate::art::{PILL_ART, picture};
+use crate::panel;
 use crate::store::MediaStore;
 use crate::wave::Wave;
 
@@ -29,23 +29,34 @@ pub(crate) struct Pill {
     /// Outlives the player while the pill fades out.
     content: Option<Content>,
     fade: Fade,
+    visible: bool,
 }
 
+#[derive(PartialEq)]
 struct Content {
     title: String,
     artist: Option<String>,
     app_icon: Option<PathBuf>,
+    /// Only tells whether the art changed: the image itself stays in the store.
+    art: Option<ImageId>,
 }
 
 impl Pill {
     pub fn new(store: Entity<MediaStore>, cx: &mut Context<Self>) -> Self {
-        cx.observe(&store, |_, _, cx| cx.notify()).detach();
+        cx.observe(&store, |this, _, cx| {
+            // A new frame of the pill redraws the whole bar.
+            if this.shown(cx) != this.content {
+                cx.notify();
+            }
+        })
+        .detach();
         Self {
             wave: cx.new(|cx| Wave::new(store.clone(), marka_volume::levels, cx)),
             store,
             sides: (0., 0.),
             content: None,
             fade: Fade::hidden(cx.background_executor().now()),
+            visible: false,
         }
     }
 
@@ -60,18 +71,23 @@ impl Pill {
         }
     }
 
-    /// Takes over what the store shows and moves the fade along.
-    fn advance(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    fn shown(&self, cx: &App) -> Option<Content> {
         let store = self.store.read(cx);
-        let shown = store.selector().shown().map(|p| {
+        store.selector().shown().map(|p| {
             let app = store.app();
             let (title, artist) = text(p, app.map_or(&p.identity, |a| &a.name));
             Content {
                 title,
                 artist,
                 app_icon: app.and_then(|a| a.icon.clone()),
+                art: store.art().map(|a| a.pill.id),
             }
-        });
+        })
+    }
+
+    /// Takes over what the store shows and moves the fade along.
+    fn advance(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let shown = self.shown(cx);
         let now = cx.background_executor().now();
         self.fade.show(shown.is_some(), now);
         if cx.reduce_motion() {
@@ -98,30 +114,6 @@ impl Pill {
         });
         for image in drops {
             cx.drop_image(image, Some(window));
-        }
-    }
-
-    fn picture(&self, content: &Content, t: &Theme, cx: &Context<Self>) -> AnyElement {
-        if let Some(art) = self.store.read(cx).art() {
-            return img(art.pill.clone())
-                .size(px(PILL_ART))
-                .flex_none()
-                .rounded(px(t.shape.inner_radius().min(4.)))
-                .into_any_element();
-        }
-        let color = t.palette.foreground;
-        let note = move || {
-            icon("icons/media.svg", color)
-                .size(px(PILL_ART))
-                .into_any_element()
-        };
-        match &content.app_icon {
-            Some(path) => scaled_img(path.clone(), px(PILL_ART))
-                .size(px(PILL_ART))
-                .flex_none()
-                .with_fallback(note)
-                .into_any_element(),
-            None => note(),
         }
     }
 }
@@ -155,6 +147,10 @@ impl Render for Pill {
             // Without the extra pixel, rounding could cut off the last letter.
             around + f32::from(text_w).ceil() + 1.,
         );
+        if width.is_none() && self.visible {
+            cx.defer(panel::close);
+        }
+        self.visible = width.is_some();
         let Some(width) = width else {
             self.wave.update(cx, |w, cx| w.set_shown(false, cx));
             return Empty.into_any_element();
@@ -168,8 +164,22 @@ impl Render for Pill {
             .justify_center()
             .child(div().absolute().inset_0().child(self.wave.clone()))
             .debug_selector(|| "media-pill".into())
+            .id("media-pill")
+            .cursor_pointer()
+            .on_hover(|hovered, _, cx| panel::pill_hovered(*hovered, cx))
+            .on_click(cx.listener(|this, _, _, cx| {
+                let store = this.store.clone();
+                // Deferred: this opens or closes a window from inside the bar's dispatch.
+                cx.defer(move |cx| panel::toggle(store, cx));
+            }))
             .opacity(self.fade.value(cx.background_executor().now()))
-            .child(self.picture(content, t, cx))
+            .child(picture(
+                self.store.read(cx).art().map(|a| a.pill.clone()),
+                content.app_icon.clone(),
+                PILL_ART,
+                t.shape.inner_radius().min(4.),
+                t.palette.foreground,
+            ))
             .child(
                 div()
                     .min_w_0()
@@ -206,14 +216,14 @@ fn pill_width(viewport: f32, left: f32, right: f32, gap: f32, wanted: f32) -> Op
 }
 
 /// Title and artist, or the app's name when there is no title.
-fn text(p: &Player, app: &str) -> (String, Option<String>) {
+pub(crate) fn text(p: &Player, app: &str) -> (String, Option<String>) {
     match &p.track.title {
         Some(title) => (one_line(title), p.track.artist.as_deref().map(one_line)),
         None => (one_line(app), None),
     }
 }
 
-fn one_line(s: &str) -> String {
+pub(crate) fn one_line(s: &str) -> String {
     let words = s.split_whitespace().flat_map(|word| [" ", word]).skip(1);
     words.flat_map(str::chars).take(TEXT_MAX).collect()
 }
@@ -265,6 +275,9 @@ impl Fade {
 
 #[cfg(test)]
 mod tests {
+    use std::cell::Cell;
+    use std::rc::Rc;
+
     use gpui::{TestAppContext, VisualTestContext};
     use marka_mpris::{Event, Status, Track};
 
@@ -372,6 +385,65 @@ mod tests {
         assert_eq!(width(100., 100.), Some(px(MAX_W)));
         assert_eq!(width(100., 400. - gap), Some(px(200.)));
         assert_eq!(width(100., 450.), None);
+    }
+
+    #[gpui::test]
+    fn pill_is_redrawn_only_when_it_changes(cx: &mut TestAppContext) {
+        cx.update(|cx| {
+            marka_ui::theme::apply(cx, marka_ui::theme::builtin(), marka_settings::Mode::Dark);
+        });
+        let store = cx.new(MediaStore::new);
+        let (view, mut cx) = cx.add_window_view(|_, cx| Pill::new(store.clone(), cx));
+        let redraws = Rc::new(Cell::new(0));
+        let _sub = cx.update(|_, cx| {
+            let redraws = redraws.clone();
+            cx.observe(&view, move |_, _| redraws.set(redraws.get() + 1))
+        });
+        let mut redrawn = |event: Event| {
+            redraws.set(0);
+            store.update(&mut cx, |s, cx| s.apply(&event, cx));
+            let redrawn = redraws.get() > 0;
+            draw(&mut cx);
+            redrawn
+        };
+        let shown = player("a", Status::Playing);
+        assert!(redrawn(Event::Updated(shown.clone())));
+        assert!(!redrawn(Event::Updated(player("b", Status::Paused))));
+        assert!(!redrawn(Event::Seeked {
+            bus: shown.bus.clone(),
+            position: Duration::ZERO,
+        }));
+        let mut next = shown;
+        next.track.title = Some("Next".into());
+        assert!(redrawn(Event::Updated(next)));
+    }
+
+    #[gpui::test]
+    fn clicking_the_pill_opens_and_closes_the_panel(cx: &mut TestAppContext) {
+        cx.update(|cx| {
+            marka_ui::theme::apply(cx, marka_ui::theme::builtin(), marka_settings::Mode::Dark);
+            panel::init(cx);
+        });
+        let store = cx.new(MediaStore::new);
+        let (view, mut cx) = cx.add_window_view(|_, cx| Pill::new(store.clone(), cx));
+        cx.simulate_resize(gpui::size(px(1000.), px(40.)));
+        let p = player("a", Status::Playing);
+        store.update(&mut cx, |s, cx| s.apply(&Event::Updated(p), cx));
+        draw(&mut cx);
+        let at = cx.debug_bounds("media-pill").unwrap().center();
+        let mut click = || {
+            cx.simulate_click(at, Default::default());
+            cx.run_until_parked();
+            cx.cx.update(|cx| cx.windows().len())
+        };
+        assert_eq!(click(), 2);
+        assert_eq!(click(), 1);
+        assert_eq!(click(), 2);
+
+        // The pill hides because a side of the bar needs its room.
+        view.update(&mut cx, |p, cx| p.set_sides((450., 450.), cx));
+        draw(&mut cx);
+        assert_eq!(cx.cx.update(|cx| cx.windows().len()), 1);
     }
 
     #[test]

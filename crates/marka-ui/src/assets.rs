@@ -260,6 +260,16 @@ const ICONS: &[(&str, &[u8])] = &[
         "icons/record-region.svg",
         include_bytes!("../assets/icons/record-region.svg"),
     ),
+    ("icons/play.svg", include_bytes!("../assets/icons/play.svg")),
+    (
+        "icons/pause.svg",
+        include_bytes!("../assets/icons/pause.svg"),
+    ),
+    (
+        "icons/previous.svg",
+        include_bytes!("../assets/icons/previous.svg"),
+    ),
+    ("icons/next.svg", include_bytes!("../assets/icons/next.svg")),
 ];
 
 impl AssetSource for Assets {
@@ -353,6 +363,10 @@ mod tests {
             "icons/capture-region.svg",
             "icons/record-screen.svg",
             "icons/record-region.svg",
+            "icons/play.svg",
+            "icons/pause.svg",
+            "icons/previous.svg",
+            "icons/next.svg",
         ];
         for p in WORKSPACE_ICONS.iter().chain(stubs.iter()) {
             assert!(matches!(Assets.load(p), Ok(Some(_))), "missing {p}");

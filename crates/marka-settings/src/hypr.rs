@@ -43,6 +43,7 @@ const LAYER_RULES: &[(&str, &str)] = &[
     ("marka.bar.menu", "animation = \"popin 80%\""),
     ("marka.dock", "animation = \"slide\""),
     ("marka.dock.menu", "animation = \"popin 80%\""),
+    ("marka.media", "animation = \"popin 80%\""),
     ("marka.quickmenu", "animation = \"slide right\""),
     ("marka.notification-center", "animation = \"slide right\""),
     ("marka.osd", "animation = \"slide\""),

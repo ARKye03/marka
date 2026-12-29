@@ -1,6 +1,7 @@
-//! What is playing, and the pill that shows it in the centre of the bar.
+//! What is playing: the pill in the centre of the bar, and the player panel it opens.
 
 mod art;
+mod panel;
 mod pill;
 mod store;
 mod wave;
@@ -10,7 +11,7 @@ use gpui::{AnyView, App, AppContext as _, Entity, Global};
 use crate::pill::Pill;
 
 pub use art::{Art, PANEL_ART, PILL_ART};
-pub use store::MediaStore;
+pub use store::{MediaStore, Seeked};
 
 struct Services {
     store: Entity<MediaStore>,
@@ -24,6 +25,7 @@ pub fn init(cx: &mut App) {
     store.update(cx, |_, cx| MediaStore::watch(cx));
     let pill = cx.new(|cx| Pill::new(store.clone(), cx));
     cx.set_global(Services { store, pill });
+    panel::init(cx);
 }
 
 pub fn store(cx: &App) -> Entity<MediaStore> {
