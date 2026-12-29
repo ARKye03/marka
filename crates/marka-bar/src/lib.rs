@@ -1,3 +1,4 @@
+mod app;
 pub mod bar;
 pub mod battery;
 pub mod clock;

@@ -11,6 +11,7 @@ log.workspace = true
 marka-ui = { path = "../marka-ui" }
 marka-system = { path = "../marka-system" }
 marka-i18n = { path = "../marka-i18n" }
+marka-apps = { path = "../marka-apps" }
 marka-compositor = { path = "../marka-compositor" }
 marka-runner = { path = "../marka-runner" }
 marka-quickmenu = { path = "../marka-quickmenu" }

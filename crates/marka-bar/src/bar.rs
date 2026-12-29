@@ -1,29 +1,33 @@
 use gpui::{
-    App, AppContext as _, Bounds, Context, Entity, IntoElement, Render, SharedString, Size, Task,
-    Window, WindowBackgroundAppearance, WindowBounds, WindowHandle, WindowKind, WindowOptions, div,
+    App, AppContext as _, Bounds, Context, Entity, IntoElement, Render, Size, Task, Window,
+    WindowBackgroundAppearance, WindowBounds, WindowHandle, WindowKind, WindowOptions, div,
     layer_shell::{Anchor, KeyboardInteractivity, Layer, LayerShellOptions},
     point,
     prelude::*,
     px,
 };
+use marka_apps::Matcher;
 use marka_capture_ui::{Chip, chip};
 use marka_network::Indicator;
+use marka_runner::AppIndex;
 use marka_ui::{
     theme::{ActiveTheme, BAR_HEIGHT},
     widgets::{icon_button, pill},
 };
 
 use crate::{
+    app::app_name,
     battery::BatteryPill,
     clock::Clock,
     store::CompositorStore,
     workspaces::{Workspaces, workspace_pad_x},
 };
 
-const TITLE_MAX_W: f32 = 160.;
+const NAME_MAX_W: f32 = 160.;
 
 pub struct Bar {
     store: Entity<CompositorStore>,
+    matcher: Matcher,
     workspaces: Entity<Workspaces>,
     battery: Entity<BatteryPill>,
     clock: Entity<Clock>,
@@ -35,6 +39,12 @@ impl Bar {
     pub fn new(cx: &mut Context<Self>) -> Self {
         let store = cx.new(CompositorStore::new);
         cx.observe(&store, |_, _, cx| cx.notify()).detach();
+        // The index is only set after the bar opens, so the first pass may find none.
+        cx.observe_global::<AppIndex>(|this, cx| {
+            this.matcher = matcher(cx);
+            cx.notify();
+        })
+        .detach();
         let workspaces = cx.new(|cx| Workspaces::new(store.clone(), cx));
         let battery = cx.new(BatteryPill::new);
         cx.observe(&battery, |_, _, cx| cx.notify()).detach();
@@ -43,6 +53,7 @@ impl Bar {
         let capture_chip = chip(cx);
         Self {
             store,
+            matcher: matcher(cx),
             workspaces,
             battery,
             clock,
@@ -52,16 +63,18 @@ impl Bar {
     }
 }
 
+fn matcher(cx: &App) -> Matcher {
+    Matcher::new(cx.try_global::<AppIndex>().map_or(&[], |i| &i.apps))
+}
+
 impl Render for Bar {
     fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let t = cx.theme().clone();
-        let title = self
-            .store
-            .read(cx)
-            .state
-            .active_title
-            .clone()
-            .map(SharedString::from);
+        let state = &self.store.read(cx).state;
+        let name = state
+            .active_id
+            .is_some()
+            .then(|| app_name(state.active_class.as_deref(), &self.matcher));
         // Left out entirely without a battery: an empty child would still add a gap.
         let battery = self
             .battery
@@ -89,24 +102,22 @@ impl Render for Bar {
                         // Deferred: the runner opens/closes a window, which shouldn't happen mid-dispatch of the bar's click.
                         cx.defer(marka_runner::toggle)
                     }))
-                    .children(title.map(|title| {
+                    .child(
+                        pill(&t)
+                            .h(px(t.shape.control_height()))
+                            .px(px(workspace_pad_x(&t.shape)))
+                            .child(self.workspaces.clone()),
+                    )
+                    .children(name.map(|name| {
                         pill(&t).h(px(t.shape.control_height())).px_2().child(
                             div()
-                                .max_w(px(TITLE_MAX_W))
+                                .max_w(px(NAME_MAX_W))
                                 .overflow_hidden()
                                 .whitespace_nowrap()
                                 .text_ellipsis()
-                                .child(title),
+                                .child(name),
                         )
                     })),
-            )
-            .child(
-                div().flex_1().flex().items_center().justify_center().child(
-                    pill(&t)
-                        .h(px(t.shape.control_height()))
-                        .px(px(workspace_pad_x(&t.shape)))
-                        .child(self.workspaces.clone()),
-                ),
             )
             .child(
                 div()

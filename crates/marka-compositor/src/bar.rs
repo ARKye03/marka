@@ -4,7 +4,7 @@ use crate::{Change, WORKSPACE_COUNT};
 pub struct BarState {
     pub focused_ws: i32,
     pub occupied: [bool; WORKSPACE_COUNT],
-    pub active_title: Option<String>,
+    pub active_class: Option<String>,
     pub active_id: Option<String>,
 }
 
@@ -14,10 +14,6 @@ pub struct Effect {
     pub refetch: bool,
 }
 
-fn non_empty(s: &Option<String>) -> Option<String> {
-    s.clone().filter(|t| !t.is_empty())
-}
-
 impl BarState {
     pub fn apply(&mut self, c: &Change) -> Effect {
         let mut fx = Effect::default();
@@ -25,22 +21,18 @@ impl BarState {
             Change::Workspace(id) => {
                 fx.changed = replace(&mut self.focused_ws, *id);
             }
-            Change::ActiveTitle(t) => {
-                fx.changed = replace(&mut self.active_title, non_empty(t));
+            Change::ActiveClass(class) => {
+                let class = class.clone().filter(|c| !c.is_empty());
+                fx.changed = replace(&mut self.active_class, class);
             }
             Change::ActiveWindow(a) => {
                 fx.changed = replace(&mut self.active_id, a.clone());
                 if a.is_none() {
-                    fx.changed |= replace(&mut self.active_title, None);
-                }
-            }
-            Change::WindowTitle { id, title } => {
-                if self.active_id.as_ref() == Some(id) {
-                    fx.changed = replace(&mut self.active_title, non_empty(&Some(title.clone())));
+                    fx.changed |= replace(&mut self.active_class, None);
                 }
             }
             Change::Windows | Change::Connected => fx.refetch = true,
-            Change::Layout { .. } => {}
+            Change::WindowTitle { .. } | Change::Layout { .. } => {}
         }
         fx
     }
@@ -109,12 +101,13 @@ mod tests {
         assert!(!s.apply(&Change::Workspace(3)).changed);
     }
     #[test]
-    fn title_follows_active_addr() {
+    fn window_title_leaves_state_alone() {
         let mut s = BarState::default();
         s.apply(&Change::ActiveWindow(Some("a1".into())));
-        assert!(s.apply(&title("a1", "new")).changed);
-        assert_eq!(s.active_title.as_deref(), Some("new"));
-        assert!(!s.apply(&title("zz", "other")).changed);
+        s.apply(&Change::ActiveClass(Some("foot".into())));
+        let before = s.clone();
+        assert_eq!(s.apply(&title("a1", "new")), Effect::default());
+        assert_eq!(s, before);
     }
     #[test]
     fn batch_requests_single_refetch() {
@@ -158,22 +151,20 @@ mod tests {
         );
     }
     #[test]
-    fn empty_titles_become_none() {
+    fn active_class_sets_and_empty_becomes_none() {
         let mut s = BarState::default();
-        s.apply(&Change::ActiveWindow(Some("a1".into())));
-        s.apply(&Change::ActiveTitle(Some("t".into())));
-        assert!(s.apply(&title("a1", "")).changed);
-        assert_eq!(s.active_title, None);
-        s.apply(&Change::ActiveTitle(Some("t".into())));
-        assert!(s.apply(&Change::ActiveTitle(Some("".into()))).changed);
-        assert_eq!(s.active_title, None);
+        assert!(s.apply(&Change::ActiveClass(Some("foot".into()))).changed);
+        assert_eq!(s.active_class.as_deref(), Some("foot"));
+        assert!(!s.apply(&Change::ActiveClass(Some("foot".into()))).changed);
+        assert!(s.apply(&Change::ActiveClass(Some("".into()))).changed);
+        assert_eq!(s.active_class, None);
     }
     #[test]
-    fn clearing_addr_clears_title() {
+    fn clearing_addr_clears_class() {
         let mut s = BarState::default();
         s.apply(&Change::ActiveWindow(Some("a1".into())));
-        s.apply(&Change::ActiveTitle(Some("t".into())));
+        s.apply(&Change::ActiveClass(Some("foot".into())));
         assert!(s.apply(&Change::ActiveWindow(None)).changed);
-        assert_eq!((s.active_id, s.active_title), (None, None));
+        assert_eq!((s.active_id, s.active_class), (None, None));
     }
 }

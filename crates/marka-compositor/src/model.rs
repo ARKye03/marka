@@ -34,7 +34,7 @@ pub enum Change {
     Connected,
     Workspace(i32),
     ActiveWindow(Option<String>),
-    ActiveTitle(Option<String>),
+    ActiveClass(Option<String>),
     WindowTitle { id: String, title: String },
     Windows,
     Layout { keyboard: String, layout: String },

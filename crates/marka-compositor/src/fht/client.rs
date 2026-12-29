@@ -101,10 +101,10 @@ impl Fht {
         Ok(BarState {
             focused_ws: active_monitor(&space).map_or(0, |m| m.active_workspace_idx as i32 + 1),
             occupied: occupancy(&space, &windows),
-            active_title: focused
+            active_class: focused
                 .as_ref()
-                .and_then(|w| w.title.clone())
-                .filter(|t| !t.is_empty()),
+                .and_then(|w| w.app_id.clone())
+                .filter(|c| !c.is_empty()),
             active_id: focused.map(|w| w.id.to_string()),
         })
     }
