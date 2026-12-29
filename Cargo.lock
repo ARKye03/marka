@@ -4097,7 +4097,6 @@ name = "marka-apps"
 version = "0.1.0"
 dependencies = [
  "freedesktop-icons",
- "libc",
  "log",
  "marka-system",
  "notify",

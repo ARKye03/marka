@@ -1,11 +1,11 @@
-use std::fs::File;
-use std::io::{self, Read, Write};
-use std::os::fd::{AsRawFd, FromRawFd, OwnedFd};
+use std::io;
 use std::os::unix::process::CommandExt;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::process::Stdio;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
+use marka_system::uwsm::find_program;
+use smol::io::AsyncWriteExt;
 use smol::stream::StreamExt;
 use zbus::zvariant::{OwnedObjectPath, Value};
 use zbus::{Connection, MatchRule, MessageStream};
@@ -16,6 +16,7 @@ const SYSTEMD: &str = "org.freedesktop.systemd1";
 const SYSTEMD_PATH: &str = "/org/freedesktop/systemd1";
 const MANAGER: &str = "org.freedesktop.systemd1.Manager";
 const JOB_TIMEOUT: Duration = Duration::from_secs(2);
+const GATE: &str = r#"read -r _; exec "$@" </dev/null"#;
 
 pub fn scope_name(id: &str, salt: u32) -> String {
     format!("app-marka-{}-{salt:08x}.scope", systemd_escape(id))
@@ -181,6 +182,10 @@ impl Launcher {
                 Ok(status) if service && !status.success() => {
                     log::warn!("uwsm app for {id} exited with {status}");
                 }
+                // How the gate's shell reports a failed exec.
+                Ok(status) if matches!(status.code(), Some(126 | 127)) => {
+                    log::warn!("launching {id}: {status}");
+                }
                 _ => {}
             }
         })
@@ -202,111 +207,64 @@ async fn systemd_connection() -> zbus::Result<Connection> {
     Ok(conn)
 }
 
-fn command(app: &AppEntry) -> io::Result<std::process::Command> {
+fn command(app: &AppEntry, gated: bool) -> io::Result<std::process::Command> {
     let argv = argv(app);
     let (prog, args) = argv
         .split_first()
         .ok_or_else(|| io::Error::new(io::ErrorKind::InvalidInput, "empty Exec"))?;
-    let mut cmd = std::process::Command::new(prog);
-    cmd.args(args);
-    if let Some(dir) = app
+    let dir = app
         .path
         .clone()
-        .or_else(|| std::env::var_os("HOME").map(PathBuf::from))
-    {
+        .or_else(|| std::env::var_os("HOME").map(PathBuf::from));
+    let cwd = std::path::absolute(dir.as_deref().unwrap_or(Path::new(".")))?;
+    let prog = find_program(prog, &cwd)
+        .ok_or_else(|| io::Error::new(io::ErrorKind::NotFound, format!("{prog} not found")))?;
+    let mut cmd = if gated {
+        let mut sh = std::process::Command::new("/bin/sh");
+        sh.args(["-c", GATE, "sh"]).arg(prog);
+        sh
+    } else {
+        std::process::Command::new(prog)
+    };
+    cmd.args(args).process_group(0);
+    if let Some(dir) = dir {
         cmd.current_dir(dir);
     }
     Ok(cmd)
 }
 
-async fn spawn(cmd: std::process::Command) -> io::Result<smol::process::Child> {
+async fn spawn(cmd: std::process::Command, stdin: Stdio) -> io::Result<smol::process::Child> {
     let mut cmd = smol::process::Command::from(cmd);
-    cmd.stdin(Stdio::null())
-        .stdout(Stdio::null())
-        .stderr(Stdio::null());
+    cmd.stdin(stdin).stdout(Stdio::null()).stderr(Stdio::null());
     smol::unblock(move || cmd.spawn()).await
 }
 
 async fn launch_direct(app: &AppEntry) -> io::Result<smol::process::Child> {
-    let mut cmd = command(app)?;
-    unsafe {
-        cmd.pre_exec(|| {
-            libc::setsid();
-            Ok(())
-        });
-    }
-    spawn(cmd).await
+    spawn(command(app, false)?, Stdio::null()).await
 }
 
 async fn launch_service(prog: &str, app: &AppEntry) -> io::Result<smol::process::Child> {
     let argv = uwsm_service_argv(prog, app);
     let mut cmd = std::process::Command::new(prog);
     cmd.args(&argv[1..]);
-    spawn(cmd).await
+    spawn(cmd, Stdio::null()).await
 }
 
-fn cloexec_pipe() -> io::Result<(OwnedFd, OwnedFd)> {
-    let mut fds = [0; 2];
-    if unsafe { libc::pipe2(fds.as_mut_ptr(), libc::O_CLOEXEC) } < 0 {
-        return Err(io::Error::last_os_error());
-    }
-    unsafe { Ok((OwnedFd::from_raw_fd(fds[0]), OwnedFd::from_raw_fd(fds[1]))) }
-}
-
-// The child must be in the scope before it execs, but `spawn` only returns
-// after exec, so the parent can't learn the pid from it in time. Instead the
-// child reports its pid on pipe A and blocks reading pipe B until the scope
-// exists. If the parent drops B's write end, the read hits EOF and the child
-// proceeds unregistered rather than hanging.
+// The app must be in its scope before it execs, so `sh` holds the pid until the
+// scope exists. A closed stdin releases it too, so it never hangs.
 async fn launch_in_scope(
     conn: &Connection,
     app: &AppEntry,
     uwsm: bool,
 ) -> io::Result<smol::process::Child> {
-    let mut cmd = command(app)?;
-    let (a_read, a_write) = cloexec_pipe()?;
-    let (b_read, b_write) = cloexec_pipe()?;
-    let (ar, aw) = (a_read.as_raw_fd(), a_write.as_raw_fd());
-    let (br, bw) = (b_read.as_raw_fd(), b_write.as_raw_fd());
-    unsafe {
-        cmd.pre_exec(move || {
-            libc::close(ar);
-            libc::close(bw);
-            libc::setsid();
-            let pid = libc::getpid().to_ne_bytes();
-            libc::write(aw, pid.as_ptr().cast(), pid.len());
-            libc::close(aw);
-            let mut byte = 0u8;
-            while libc::read(br, (&raw mut byte).cast(), 1) < 0
-                && *libc::__errno_location() == libc::EINTR
-            {}
-            libc::close(br);
-            Ok(())
-        });
-    }
-
-    let spawned = smol::spawn(async move {
-        let r = spawn(cmd).await;
-        // Only now: closing A's write end earlier would give a false EOF, and
-        // keeping it open after a failed fork would block the pid read.
-        drop((a_write, b_read));
-        r
-    });
-    let pid = smol::unblock(move || {
-        let mut buf = [0u8; 4];
-        File::from(a_read)
-            .read_exact(&mut buf)
-            .map(|_| i32::from_ne_bytes(buf) as u32)
-    })
-    .await;
-
-    if let Ok(pid) = pid
-        && let Err(e) = start_scope(conn, app, pid, uwsm).await
-    {
+    let mut child = spawn(command(app, true)?, Stdio::piped()).await?;
+    if let Err(e) = start_scope(conn, app, child.id(), uwsm).await {
         log::warn!("StartTransientUnit for {}: {e}", app.id);
     }
-    let _ = File::from(b_write).write_all(&[1]);
-    spawned.await
+    if let Some(mut stdin) = child.stdin.take() {
+        let _ = stdin.write_all(b"\n").await;
+    }
+    Ok(child)
 }
 
 fn salt() -> u32 {
@@ -381,6 +339,7 @@ async fn start_scope(conn: &Connection, app: &AppEntry, pid: u32, uwsm: bool) ->
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::io::{Read, Write};
 
     fn app(exec: &[&str]) -> AppEntry {
         let mut a = crate::rank::app("marka-test", "Marka Test");
@@ -500,6 +459,91 @@ mod tests {
         })
     }
 
+    fn gated(app: &AppEntry) -> std::process::Child {
+        command(app, true)
+            .unwrap()
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .spawn()
+            .unwrap()
+    }
+
+    #[test]
+    fn gated_command_passes_arguments_unchanged() {
+        let mut child = gated(&app(&["printf", "[%s]", "a b", "$HOME", ";", "*", ""]));
+        child.stdin.take().unwrap().write_all(b"\n").unwrap();
+        let out = child.wait_with_output().unwrap();
+        assert_eq!(
+            String::from_utf8(out.stdout).unwrap(),
+            "[a b][$HOME][;][*][]"
+        );
+    }
+
+    #[test]
+    fn gated_command_waits_for_release() {
+        let mut child = gated(&app(&["echo", "ran"]));
+        let mut stdin = child.stdin.take().unwrap();
+        let mut stdout = child.stdout.take().unwrap();
+        let (tx, rx) = std::sync::mpsc::channel();
+        std::thread::spawn(move || {
+            let mut out = String::new();
+            stdout.read_to_string(&mut out).unwrap();
+            tx.send(out).unwrap();
+        });
+        assert!(rx.recv_timeout(Duration::from_millis(200)).is_err());
+        stdin.write_all(b"\n").unwrap();
+        assert_eq!(rx.recv_timeout(Duration::from_secs(5)).unwrap(), "ran\n");
+        child.wait().unwrap();
+    }
+
+    #[test]
+    fn gated_command_runs_when_stdin_closes() {
+        let mut child = gated(&app(&["readlink", "/proc/self/fd/0"]));
+        drop(child.stdin.take());
+        let out = child.wait_with_output().unwrap();
+        assert_eq!(out.stdout, b"/dev/null\n");
+    }
+
+    #[test]
+    fn launched_app_leads_its_own_process_group() {
+        let own_group = |pid: u32| {
+            let stat = std::fs::read_to_string(format!("/proc/{pid}/stat")).unwrap();
+            let pgrp = stat.rsplit(')').next().unwrap().split_whitespace().nth(2);
+            assert_eq!(pgrp, Some(pid.to_string().as_str()), "{stat}");
+        };
+        let a = app(&["sleep", "1"]);
+        let pid = smol::block_on(Launcher::Direct.launch_pid(&a, UwsmLaunch::Off)).unwrap();
+        own_group(pid);
+        let mut child = gated(&a);
+        own_group(child.id());
+        child.kill().unwrap();
+        child.wait().unwrap();
+    }
+
+    #[test]
+    fn missing_program_is_err_before_spawn() {
+        for prog in [
+            "marka-no-such-program",
+            "/nonexistent/bin",
+            "/etc/passwd",
+            "/etc",
+        ] {
+            for gated in [false, true] {
+                let err = command(&app(&[prog]), gated).unwrap_err();
+                assert_eq!(err.kind(), io::ErrorKind::NotFound, "{prog}");
+            }
+        }
+    }
+
+    #[test]
+    fn relative_program_resolves_against_the_working_directory() {
+        let mut a = app(&["bin/sh"]);
+        a.path = Some("/usr".into());
+        assert_eq!(command(&a, false).unwrap().get_program(), "/usr/bin/sh");
+        a.path = Some("/etc".into());
+        assert!(command(&a, false).is_err());
+    }
+
     #[test]
     #[ignore = "needs a systemd user session bus"]
     fn lands_in_scope() {
@@ -522,6 +566,22 @@ mod tests {
 
     #[test]
     #[ignore = "needs a systemd user session bus"]
+    fn app_starts_when_its_scope_is_rejected() {
+        smol::block_on(async {
+            let launcher = Launcher::detect().await;
+            assert!(matches!(launcher, Launcher::Systemd { .. }));
+            let mut a = app(&["sleep", "3"]);
+            a.id = "x".repeat(300);
+            let pid = launcher.launch_pid(&a, UwsmLaunch::Off).await.unwrap();
+            smol::Timer::after(Duration::from_millis(300)).await;
+            let read = |f: &str| std::fs::read_to_string(format!("/proc/{pid}/{f}")).unwrap();
+            assert_eq!(read("comm"), "sleep\n");
+            assert!(!read("cgroup").contains("app-marka-xxx"));
+        })
+    }
+
+    #[test]
+    #[ignore = "needs a systemd user session bus"]
     fn missing_binary_is_err_systemd() {
         smol::block_on(async {
             let launcher = Launcher::detect().await;
@@ -532,6 +592,24 @@ mod tests {
                     .await
                     .is_err()
             );
+        })
+    }
+
+    #[test]
+    #[ignore = "needs a systemd user session bus; run with --release"]
+    fn launch_timing() {
+        smol::block_on(async {
+            let launcher = Launcher::detect().await;
+            let app = app(&["true"]);
+            let mut times = Vec::new();
+            for _ in 0..20 {
+                let start = std::time::Instant::now();
+                launcher.launch_pid(&app, UwsmLaunch::Off).await.unwrap();
+                times.push(start.elapsed());
+            }
+            times.sort();
+            let median = (times[9] + times[10]) / 2;
+            println!("launch_pid median of 20: {median:?}");
         })
     }
 }

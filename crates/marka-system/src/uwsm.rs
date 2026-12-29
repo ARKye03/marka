@@ -20,12 +20,19 @@ fn executable(p: &Path) -> bool {
     std::fs::metadata(p).is_ok_and(|m| m.is_file() && m.permissions().mode() & 0o111 != 0)
 }
 
-fn in_path(bin: &str) -> bool {
+/// Looks up a bare name on `PATH`; anything else is taken relative to `cwd`.
+pub fn find_program(bin: &str, cwd: &Path) -> Option<PathBuf> {
     if bin.contains('/') {
-        return executable(Path::new(bin));
+        return Some(cwd.join(bin)).filter(|p| executable(p));
     }
     let path = std::env::var_os("PATH").unwrap_or_else(|| "/bin:/usr/bin".into());
-    std::env::split_paths(&path).any(|d| executable(&d.join(bin)))
+    std::env::split_paths(&path)
+        .map(|d| cwd.join(d).join(bin))
+        .find(|p| executable(p))
+}
+
+fn in_path(bin: &str) -> bool {
+    find_program(bin, Path::new("")).is_some()
 }
 
 pub fn installed() -> bool {
