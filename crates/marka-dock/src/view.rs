@@ -6,8 +6,9 @@ use std::time::{Duration, Instant};
 use gpui::{
     Animation, AnimationExt, AnyElement, App, AppContext as _, Bounds, ClickEvent, Context, Div,
     ElementId, Entity, Hsla, IntoElement, MouseButton, MouseUpEvent, Pixels, Render, ScrollEvent,
-    SharedString, Size, Subscription, Task, Window, WindowBackgroundAppearance, WindowBounds,
-    WindowHandle, WindowId, WindowKind, WindowOptions, div, ease_out_quint, img,
+    SharedString, Size, SpringAnimation, SpringConfig, Subscription, Task, Window,
+    WindowBackgroundAppearance, WindowBounds, WindowHandle, WindowId, WindowKind, WindowOptions,
+    div, img,
     layer_shell::{KeyboardInteractivity, Layer, LayerShellOptions},
     point,
     prelude::*,
@@ -30,7 +31,8 @@ use crate::reveal::{HIDE_DELAY_MS, Reveal, SHOW_DELAY_MS, Slide};
 use crate::store::DockStore;
 
 const GENERIC_ICON: &str = "icons/apps.svg";
-const HOVER_ANIM: Duration = Duration::from_millis(120);
+/// Critically damped, so an icon never grows past its slot.
+const HOVER_SPRING: SpringConfig = SpringConfig::new(900., 60., 1.);
 const PULSE: Duration = Duration::from_millis(1200);
 const TOOLTIP_MAX_W: f32 = 240.;
 /// Autohide: the only input-receiving area while hidden.
@@ -49,8 +51,6 @@ pub(crate) struct Dock {
     position: Position,
     visibility: Visibility,
     hovered: Option<AppKey>,
-    /// Last item left by the pointer; it animates back to its rest size.
-    unhovered: Option<AppKey>,
     applied: Surface,
     region: Region,
     reveal: Reveal,
@@ -103,7 +103,6 @@ impl Dock {
             position,
             visibility,
             hovered: None,
-            unhovered: None,
             applied,
             region: Region::All,
             reveal: Reveal::default(),
@@ -307,42 +306,19 @@ impl Dock {
     }
 
     fn set_hover(&mut self, key: &AppKey, hovered: bool, cx: &mut Context<Self>) {
-        if hovered {
-            if self.hovered.as_ref() != Some(key) {
-                self.unhovered = self.hovered.replace(key.clone());
-                cx.notify();
-            }
-        } else if self.hovered.as_ref() == Some(key) {
-            self.unhovered = self.hovered.take();
+        let was_hovered = self.hovered.as_ref() == Some(key);
+        if hovered != was_hovered {
+            self.hovered = hovered.then(|| key.clone());
             cx.notify();
         }
     }
 
     fn item(&self, ix: usize, item: Cell, t: &Theme, cx: &mut Context<Self>) -> AnyElement {
-        let icon = icon_element(item.entry.as_deref(), t.palette.foreground);
-        let hovered = self.hovered.as_ref() == Some(&item.key);
-        let icon = if !self.animate {
-            icon.size(px(if hovered { SLOT } else { ICON }))
-                .into_any_element()
-        } else if hovered {
-            scale_animation(icon, "grow", ICON, SLOT)
-        } else if self.unhovered.as_ref() == Some(&item.key) {
-            scale_animation(icon, "shrink", SLOT, ICON)
-        } else {
-            icon.into_any_element()
-        };
-
-        let slot = div()
-            .size(px(SLOT))
-            .flex_none()
-            .flex()
-            .items_center()
-            .justify_center()
-            .child(icon);
-        let slot = if item.pending && !self.animate {
-            slot.opacity(0.6).into_any_element()
+        let icon = icon_element(item.entry.as_deref(), t.palette.foreground).size_full();
+        let icon = if item.pending && !self.animate {
+            icon.opacity(0.6).into_any_element()
         } else if item.pending {
-            slot.with_animation(
+            icon.with_animation(
                 "pulse",
                 Animation::new(PULSE)
                     .repeat()
@@ -351,8 +327,30 @@ impl Dock {
             )
             .into_any_element()
         } else {
-            slot.into_any_element()
+            icon.into_any_element()
         };
+
+        let hovered = self.hovered.as_ref() == Some(&item.key);
+        let size = px(if hovered { SLOT } else { ICON });
+        let icon = div().flex_none().child(icon);
+        // Stays mounted at rest and outside the pulse: a remounted spring jumps to its target.
+        let icon = if self.animate {
+            icon.with_spring(
+                "hover",
+                SpringAnimation::new(HOVER_SPRING).to(size),
+                |el, size| el.size(size),
+            )
+            .into_any_element()
+        } else {
+            icon.size(size).into_any_element()
+        };
+        let slot = div()
+            .size(px(SLOT))
+            .flex_none()
+            .flex()
+            .items_center()
+            .justify_center()
+            .child(icon);
 
         let dot_color = if item.focused {
             t.palette.primary
@@ -659,15 +657,6 @@ fn icon_element(entry: Option<&AppEntry>, color: Hsla) -> Div {
     div().size(px(ICON)).flex_none().child(inner)
 }
 
-fn scale_animation(icon: Div, id: &'static str, from: f32, to: f32) -> AnyElement {
-    icon.with_animation(
-        id,
-        Animation::new(HOVER_ANIM).with_easing(ease_out_quint()),
-        move |el, t| el.size(px(from + (to - from) * t)),
-    )
-    .into_any_element()
-}
-
 fn needs_reopen(applied: (Position, Visibility, bool), dock: &DockSettings) -> bool {
     applied != (dock.position, dock.visibility, dock.animate)
 }
@@ -697,6 +686,8 @@ pub(crate) fn open(cx: &mut App) {
                 keyboard_interactivity: KeyboardInteractivity::None,
                 ..Default::default()
             }),
+            // Never active without keyboard focus, so GPUI would limit it to 30 fps.
+            inactive_frame_interval: None,
             ..Default::default()
         },
         |window, cx| {
@@ -710,7 +701,49 @@ pub(crate) fn open(cx: &mut App) {
 
 #[cfg(test)]
 mod tests {
+    use gpui::SpringState;
+
     use super::*;
+
+    fn step_spring(mut state: SpringState, target: f32, frames: usize) -> Vec<SpringState> {
+        (0..frames)
+            .map(|_| {
+                state = HOVER_SPRING.step(state, target, 1. / 60.);
+                state
+            })
+            .collect()
+    }
+
+    fn at_rest(position: f32) -> SpringState {
+        SpringState {
+            position,
+            velocity: 0.,
+        }
+    }
+
+    #[test]
+    fn hover_spring_never_exceeds_slot() {
+        let states = step_spring(at_rest(ICON), SLOT, 60);
+        for s in &states {
+            assert!(s.position <= SLOT + 0.01, "{s:?}");
+        }
+        let last = states[states.len() - 1];
+        assert!((last.position - SLOT).abs() < 0.1, "{last:?}");
+    }
+
+    #[test]
+    fn hover_spring_reverses_without_jump() {
+        let growing = HOVER_SPRING.step(at_rest(ICON), SLOT, 0.05);
+        assert!(
+            growing.position > ICON && growing.position < SLOT,
+            "{growing:?}"
+        );
+        let retargeted = HOVER_SPRING.step(growing, ICON, 0.);
+        assert_eq!(retargeted.position, growing.position);
+        let states = step_spring(retargeted, ICON, 60);
+        let last = states[states.len() - 1];
+        assert!((last.position - ICON).abs() < 0.1, "{last:?}");
+    }
 
     #[test]
     fn reopen_only_when_triple_differs() {

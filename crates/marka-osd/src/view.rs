@@ -43,6 +43,7 @@ pub(crate) fn open(cx: &mut App) -> gpui::Result<WindowHandle<OsdView>> {
                 keyboard_interactivity: KeyboardInteractivity::None,
                 ..Default::default()
             }),
+            inactive_frame_interval: None,
             ..Default::default()
         },
         |window, cx| cx.new(|_| OsdView::new(window)),

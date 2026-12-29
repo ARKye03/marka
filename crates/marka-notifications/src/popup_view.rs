@@ -73,6 +73,7 @@ fn open(cx: &mut App) -> gpui::Result<WindowHandle<PopupView>> {
                 keyboard_interactivity: KeyboardInteractivity::None,
                 ..Default::default()
             }),
+            inactive_frame_interval: None,
             ..Default::default()
         },
         |_, cx| cx.new(|cx| PopupView::new(store, height, cx)),

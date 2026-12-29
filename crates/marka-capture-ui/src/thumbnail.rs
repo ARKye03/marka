@@ -56,6 +56,7 @@ pub fn show(cx: &mut App, image: Arc<RenderImage>, path: PathBuf) {
                 keyboard_interactivity: KeyboardInteractivity::None,
                 ..Default::default()
             }),
+            inactive_frame_interval: None,
             ..Default::default()
         },
         |window, cx| {

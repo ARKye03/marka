@@ -83,7 +83,7 @@ fn tiles(cx: &mut Context<QuickMenu>) -> impl IntoElement {
     let gamma = services::gamma_status(cx);
     let dnd = tile(
         "dnd",
-        "icons/dnd.svg",
+        "icons/moon.svg",
         tr(Msg::QuickmenuDnd).into(),
         dnd_status(settings.dnd).into(),
         settings.dnd,
@@ -144,9 +144,9 @@ fn tiles(cx: &mut Context<QuickMenu>) -> impl IntoElement {
 
 fn dnd_status(dnd: bool) -> &'static str {
     tr(if dnd {
-        Msg::QuickmenuDndOn
+        Msg::QuickmenuOn
     } else {
-        Msg::QuickmenuDndOff
+        Msg::QuickmenuOff
     })
 }
 
@@ -375,14 +375,24 @@ mod tests {
 
     #[test]
     fn dnd_status_text() {
-        assert_eq!(dnd_status(true), "Don't disturb");
-        assert_eq!(dnd_status(false), "Enabled");
+        assert_eq!(dnd_status(true), "On");
+        assert_eq!(dnd_status(false), "Off");
+    }
+
+    #[test]
+    fn focus_label() {
+        assert_eq!(tr(Msg::QuickmenuDnd), "Focus");
+        assert_eq!(tr(Msg::PrefsNotificationsDnd), "Focus");
+        marka_i18n::with_lang(marka_i18n::Lang::Es, || {
+            assert_eq!(tr(Msg::QuickmenuDnd), "Enfoque");
+            assert_eq!(tr(Msg::PrefsNotificationsDnd), "Enfoque");
+        });
     }
 
     #[test]
     fn statuses_follow_language() {
         marka_i18n::with_lang(marka_i18n::Lang::Es, || {
-            assert_eq!(dnd_status(true), "No molestar");
+            assert_eq!(dnd_status(true), "Activado");
             assert_eq!(night_status(false, Status::Ready), "Desactivado");
         });
     }
