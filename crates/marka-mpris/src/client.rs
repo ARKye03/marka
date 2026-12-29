@@ -20,6 +20,12 @@ pub(crate) const PLAYER: &str = "org.mpris.MediaPlayer2.Player";
 const PROPERTIES: &str = "org.freedesktop.DBus.Properties";
 /// Mirrors another player, so it would only show up as a duplicate.
 const PLAYERCTLD: &str = "org.mpris.MediaPlayer2.playerctld";
+/// Waits after failed reads: a player may own its name before it answers, and never signal again.
+const RETRIES: [Duration; 3] = [
+    Duration::from_millis(250),
+    Duration::from_secs(1),
+    Duration::from_secs(3),
+];
 
 #[derive(Clone)]
 pub struct Mpris {
@@ -299,9 +305,10 @@ async fn follow(mpris: Mpris, bus: String, owner: OwnedUniqueName, tx: Sender<Re
 
     let mut shown = None;
     let mut stale = true;
+    // A seek that follows a change belongs to the new state, so it waits for that.
+    let mut seek = None;
+    let mut failed = 0;
     loop {
-        // A seek that follows a change belongs to the new state, so it waits for that.
-        let mut seek = None;
         if !stale {
             let mut noted = (&mut signals).map(|signal| match signal {
                 Signal::Changed => stale = true,
@@ -317,30 +324,51 @@ async fn follow(mpris: Mpris, bus: String, owner: OwnedUniqueName, tx: Sender<Re
             continue;
         }
         stale = false;
+        let mut later_seek = None;
         // Signals are read during the call: a full queue would stall the whole connection.
         let fetched = smol::future::or(mpris.fetch(&bus, &owner), async {
             while let Some(signal) = signals.next().await {
                 match signal {
                     Signal::Changed => stale = true,
+                    Signal::Seeked(to) if stale => later_seek = Some(to),
                     Signal::Seeked(to) => seek = Some(to),
                 }
             }
             std::future::pending().await
         })
         .await;
+        if let Err(e) = &fetched {
+            log::debug!("mpris: reading {bus}: {e}");
+            if let Some(&delay) = RETRIES.get(failed) {
+                failed += 1;
+                stale = true;
+                smol::future::or(async { _ = smol::Timer::after(delay).await }, async {
+                    while let Some(signal) = signals.next().await {
+                        if let Signal::Seeked(to) = signal {
+                            later_seek = Some(to);
+                        }
+                    }
+                    std::future::pending().await
+                })
+                .await;
+                seek = later_seek.or(seek);
+                continue;
+            }
+        }
+        failed = 0;
         match fetched {
             Ok(player) if shown.as_ref() != Some(&player) => {
                 report(Event::Updated(player.clone()));
                 shown = Some(player);
             }
-            Ok(_) => {}
-            Err(e) => log::debug!("mpris: reading {bus}: {e}"),
+            Ok(_) | Err(_) => {}
         }
         if let Some(to) = seek
             && shown.is_some()
         {
             seeked(to);
         }
+        seek = later_seek;
     }
 }
 
@@ -390,6 +418,25 @@ mod tests {
         if let Some(event) = within(LIMIT, rx.recv()).await {
             panic!("unexpected {event:?}");
         }
+    }
+
+    #[test]
+    fn failed_reads_are_retried_without_a_signal() {
+        let Some(bus) = TestBus::start() else { return };
+        smol::block_on(async {
+            let mpris = client(&bus, LIMIT).await;
+            let (_task, rx) = watch(&mpris);
+            let one = FakePlayer::start(bus.connect().await.unwrap(), "one", true).await;
+            quiet(&rx).await;
+            one.set(|s| s.hang = false);
+            assert_eq!(updated(&rx).await.status, Status::Playing);
+
+            one.set(|s| (s.status, s.hang) = ("Paused", true));
+            one.announce().await;
+            quiet(&rx).await;
+            one.set(|s| s.hang = false);
+            assert_eq!(updated(&rx).await.status, Status::Paused);
+        });
     }
 
     #[test]
@@ -452,6 +499,31 @@ mod tests {
             one.emit_seeked(0).await;
             assert_eq!(updated(&rx).await.track.title.as_deref(), Some("Two"));
             assert_eq!(next(&rx).await, seeked(0));
+            quiet(&rx).await;
+        });
+    }
+
+    #[test]
+    fn seek_during_a_read_waits_for_its_own_change() {
+        let Some(bus) = TestBus::start() else { return };
+        smol::block_on(async {
+            let one = fake(&bus, "one").await;
+            let mpris = client(&bus, WAIT).await;
+            let (_task, rx) = watch(&mpris);
+            updated(&rx).await;
+            one.set(|s| (s.status, s.delay) = ("Paused", LIMIT));
+            one.announce().await;
+            smol::Timer::after(LIMIT / 3).await;
+            one.set(|s| s.status = "Playing");
+            one.announce().await;
+            one.emit_seeked(0).await;
+            assert_eq!(updated(&rx).await.status, Status::Paused);
+            assert_eq!(updated(&rx).await.status, Status::Playing);
+            let seeked = Event::Seeked {
+                bus: ONE.into(),
+                position: Duration::ZERO,
+            };
+            assert_eq!(next(&rx).await, seeked);
             quiet(&rx).await;
         });
     }

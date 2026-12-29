@@ -2,6 +2,7 @@
 
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
+use std::time::Duration;
 
 use zbus::Connection;
 use zbus::fdo::RequestNameFlags;
@@ -16,6 +17,8 @@ pub(crate) struct State {
     pub title: &'static str,
     /// Property reads never answer.
     pub hang: bool,
+    /// Property reads answer this late, with the state from when they were asked.
+    pub delay: Duration,
 }
 
 #[derive(Clone)]
@@ -49,6 +52,7 @@ impl FakePlayer {
                 status: "Playing",
                 title: "One",
                 hang,
+                delay: Duration::ZERO,
             })),
             calls: Arc::default(),
         };
@@ -111,6 +115,7 @@ impl FakePlayer {
         if state.hang {
             std::future::pending::<()>().await;
         }
+        smol::Timer::after(state.delay).await;
         state.status.into()
     }
 
