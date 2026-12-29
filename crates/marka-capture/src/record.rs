@@ -1,7 +1,6 @@
 use std::ffi::{OsStr, OsString};
 use std::future::Future;
 use std::io;
-use std::os::unix::fs::PermissionsExt;
 use std::os::unix::process::ExitStatusExt;
 use std::path::{Path, PathBuf};
 use std::process::Stdio;
@@ -9,6 +8,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
+use rustix::fs::{Access, access};
 use rustix::process::{Pid, Signal, kill_process};
 use smol::future::or;
 use smol::io::AsyncReadExt;
@@ -58,8 +58,7 @@ pub fn args(o: &Options, t: &Target, path: &Path) -> Vec<OsString> {
 }
 
 fn executable(p: &Path) -> bool {
-    p.metadata()
-        .is_ok_and(|m| m.is_file() && m.permissions().mode() & 0o111 != 0)
+    p.is_file() && access(p, Access::EXEC_OK).is_ok()
 }
 
 pub fn find_binary(exe_dir: Option<&Path>, path_var: Option<&OsStr>) -> Option<PathBuf> {
@@ -279,6 +278,7 @@ pub(crate) async fn stop_with(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::os::unix::fs::PermissionsExt;
     use std::time::Instant;
 
     const FAST: Duration = Duration::from_millis(200);
@@ -496,6 +496,15 @@ mod tests {
             PathBuf::from("/nonexistent/out.mp4"),
         );
         assert_eq!(result.err().unwrap().kind(), io::ErrorKind::NotFound);
+    }
+
+    #[test]
+    fn recorder_this_user_cannot_execute_is_err() {
+        let dir = tempfile::tempdir().unwrap();
+        fake_bin(dir.path(), 0o611);
+        let bin = dir.path().join("wl-screenrec");
+        assert_eq!(find_binary(Some(dir.path()), None), None);
+        assert!(Recording::start(&bin, Vec::new(), dir.path().join("out.mp4")).is_err());
     }
 
     #[test]

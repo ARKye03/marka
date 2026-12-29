@@ -6,6 +6,10 @@ members = ["crates/*"]
 lto = "thin"
 codegen-units = 1
 
+# Unoptimized, filling a 4K frame takes longer than marka-lock's whole capture budget.
+[profile.dev.package.marka-capture]
+opt-level = 1
+
 [workspace.package]
 edition = "2024"
 
