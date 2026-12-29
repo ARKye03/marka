@@ -229,6 +229,10 @@ impl Request {
     pub(crate) fn send(&self, frame: Vec<f32>) {
         let _ = self.tx.force_send(frame);
     }
+
+    pub(crate) fn flatten(&self) {
+        self.send(vec![0.0; self.bars.get()]);
+    }
 }
 
 /// Who wants levels. The newest request wins, and only its own stop ends it.
@@ -251,7 +255,7 @@ impl Demand {
     /// Leaves the wave flat instead of frozen while there is nothing to capture.
     pub(crate) fn flatten(&self) {
         if let Some(r) = &self.0 {
-            r.send(vec![0.0; r.bars.get()]);
+            r.flatten();
         }
     }
 }

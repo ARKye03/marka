@@ -107,6 +107,8 @@ struct Conn {
     ctx: Rc<RefCell<Context>>,
     ready: Rc<Cell<bool>>,
     capture: Option<Capture>,
+    /// Stopped before the server had finished creating them.
+    closing: Vec<Rc<RefCell<Stream>>>,
 }
 
 struct Capture {
@@ -368,12 +370,16 @@ fn open(ml: &Mainloop, model: &Rc<RefCell<Model>>, out: &Out, tx: &Sender<Cmd>) 
         ctx,
         ready,
         capture: None,
+        closing: Vec::new(),
     })
 }
 
 fn teardown(ml: &mut Mainloop, mut conn: Conn) {
     let _lock = Locked::new(ml);
     stop_capture(&mut conn);
+    for stream in conn.closing.drain(..) {
+        stream.borrow_mut().set_state_callback(None);
+    }
     {
         let mut ctx = conn.ctx.borrow_mut();
         ctx.set_state_callback(None);
@@ -448,6 +454,18 @@ fn start_capture(
         }
     };
 
+    let (weak, suspended) = (Rc::downgrade(&stream), request.clone());
+    // A suspended source sends no samples, not even silence.
+    let on_suspend = move || {
+        let Some(stream) = weak.upgrade() else { return };
+        let Ok(stream) = stream.try_borrow() else {
+            return;
+        };
+        if stream.is_suspended() == Ok(true) {
+            suspended.flatten();
+        }
+    };
+
     let attr = BufferAttr {
         maxlength: u32::MAX,
         tlength: u32::MAX,
@@ -465,19 +483,40 @@ fn start_capture(
         // Set after connect, which reports state changes synchronously.
         s.set_read_callback(Some(Box::new(on_read)));
         s.set_state_callback(Some(Box::new(on_state)));
+        s.set_suspended_callback(Some(Box::new(on_suspend)));
     }
     Some(Capture { id, source, stream })
 }
 
 /// Needs the mainloop locked, like everything that touches a stream.
 fn stop_capture(conn: &mut Conn) {
+    conn.closing
+        .retain(|s| s.borrow().get_state() == stream::State::Creating);
     let Some(capture) = conn.capture.take() else {
         return;
     };
     let mut stream = capture.stream.borrow_mut();
     stream.set_read_callback(None);
     stream.set_state_callback(None);
-    let _ = stream.disconnect();
+    stream.set_suspended_callback(None);
+    if stream.get_state() != stream::State::Creating {
+        let _ = stream.disconnect();
+        return;
+    }
+    // libpulse refuses to disconnect a stream until it is ready, and dropping it would leave the
+    // server recording.
+    let weak = Rc::downgrade(&capture.stream);
+    stream.set_state_callback(Some(Box::new(move || {
+        let Some(stream) = weak.upgrade() else { return };
+        let Ok(mut stream) = stream.try_borrow_mut() else {
+            return;
+        };
+        if stream.get_state() == stream::State::Ready {
+            let _ = stream.disconnect();
+        }
+    })));
+    drop(stream);
+    conn.closing.push(capture.stream);
 }
 
 fn sync_levels(conn: &mut Conn, model: &RefCell<Model>, demand: &Demand, tx: &Sender<Cmd>) {
@@ -500,6 +539,9 @@ fn sync_levels(conn: &mut Conn, model: &RefCell<Model>, demand: &Demand, tx: &Se
             conn.capture = demand
                 .current()
                 .and_then(|r| start_capture(&conn.ctx, source, r, tx));
+            if conn.capture.is_none() {
+                demand.flatten();
+            }
         }
     }
 }
