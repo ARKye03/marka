@@ -4382,6 +4382,7 @@ dependencies = [
  "marka-notifications",
  "marka-quickmenu",
  "marka-runner",
+ "marka-settings",
  "marka-system",
  "marka-tray",
  "marka-ui",

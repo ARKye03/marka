@@ -23,6 +23,8 @@ marka-capture-ui = { path = "../marka-capture-ui" }
 
 [dev-dependencies]
 marka-i18n = { path = "../marka-i18n", features = ["test-util"] }
+marka-settings = { path = "../marka-settings" }
+gpui = { workspace = true, features = ["test-support"] }
 
 [lints]
 workspace = true

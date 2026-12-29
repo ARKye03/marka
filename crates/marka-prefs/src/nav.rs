@@ -21,6 +21,7 @@ impl Group {
 pub(crate) enum Section {
     Appearance,
     Wallpaper,
+    Bar,
     Dock,
     Display,
     Lock,
@@ -34,9 +35,10 @@ pub(crate) enum Section {
 }
 
 impl Section {
-    pub(crate) const ALL: [Section; 12] = [
+    pub(crate) const ALL: [Section; 13] = [
         Section::Appearance,
         Section::Wallpaper,
+        Section::Bar,
         Section::Dock,
         Section::Display,
         Section::Lock,
@@ -53,6 +55,7 @@ impl Section {
         tr(match self {
             Section::Appearance => Msg::PrefsNavAppearance,
             Section::Wallpaper => Msg::PrefsNavWallpaper,
+            Section::Bar => Msg::PrefsNavBar,
             Section::Dock => Msg::PrefsNavDock,
             Section::Display => Msg::PrefsNavDisplay,
             Section::Lock => Msg::PrefsNavLock,
@@ -70,6 +73,7 @@ impl Section {
         match self {
             Section::Appearance => "icons/sun.svg",
             Section::Wallpaper => "icons/image.svg",
+            Section::Bar => "icons/browser.svg",
             Section::Dock => "icons/apps.svg",
             Section::Display => "icons/brightness.svg",
             Section::Lock => "icons/lock.svg",
@@ -85,7 +89,9 @@ impl Section {
 
     pub(crate) fn group(self) -> Group {
         match self {
-            Section::Appearance | Section::Wallpaper | Section::Dock => Group::Personalize,
+            Section::Appearance | Section::Wallpaper | Section::Bar | Section::Dock => {
+                Group::Personalize
+            }
             Section::Display
             | Section::Lock
             | Section::Idle
@@ -121,7 +127,7 @@ mod tests {
         assert_eq!(
             grouped(),
             vec![
-                (Group::Personalize, vec![Appearance, Wallpaper, Dock]),
+                (Group::Personalize, vec![Appearance, Wallpaper, Bar, Dock]),
                 (
                     Group::System,
                     vec![
