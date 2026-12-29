@@ -16,8 +16,9 @@ use marka_capture::desktop::xdg_open;
 use marka_capture::frame::Frame;
 use marka_ui::pointer::clear_stale_pointer;
 use marka_ui::theme::{ActiveTheme, Theme};
+use marka_ui::window_slot;
 
-use crate::services::state;
+use crate::services::thumbnail_slot;
 
 pub const SHOW_FOR: Duration = Duration::from_secs(5);
 const WIDTH: f32 = 200.;
@@ -37,7 +38,7 @@ pub fn show(cx: &mut App, image: Arc<RenderImage>, path: PathBuf) {
     };
     let height = (WIDTH * h / w).clamp(1., MAX_HEIGHT);
     let gap = cx.theme().shape.gap;
-    let opened = cx.open_window(
+    let opening = cx.open_window(
         WindowOptions {
             titlebar: None,
             focus: false,
@@ -64,23 +65,22 @@ pub fn show(cx: &mut App, image: Arc<RenderImage>, path: PathBuf) {
             cx.new(|cx| Thumbnail::new(image, path, cx))
         },
     );
-    match opened {
-        Ok(handle) => state(cx).update(cx, |c, _| c.thumbnail = Some(handle.into())),
-        Err(e) => log::warn!("capture: open thumbnail: {e}"),
-    }
+    window_slot::open(cx, thumbnail_slot, opening, |e, _| {
+        log::warn!("capture: open thumbnail: {e}")
+    });
 }
 
+/// Returns whether an open or still opening thumbnail was closed.
 pub fn hide(cx: &mut App) -> bool {
-    let handle = state(cx).update(cx, |c, _| c.thumbnail.take());
-    let Some(handle) = handle.and_then(|h| h.downcast::<Thumbnail>()) else {
-        return false;
-    };
-    handle
-        .update(cx, |t, window, _| {
+    let handle = thumbnail_slot(cx).handle();
+    let dismissed = handle.is_some_and(|h| {
+        h.update(cx, |t, window, _| {
             window.drop_image(t.image.clone()).ok();
             window.remove_window();
         })
         .is_ok()
+    });
+    window_slot::close(cx, thumbnail_slot) || dismissed
 }
 
 pub struct Thumbnail {
@@ -196,10 +196,8 @@ mod tests {
 
     fn hover(cx: &mut TestAppContext, hovered: bool) {
         cx.update(|cx| {
-            let handle = state(cx).read(cx).thumbnail.unwrap();
+            let handle = thumbnail_slot(cx).handle().unwrap();
             handle
-                .downcast::<Thumbnail>()
-                .unwrap()
                 .update(cx, |t, _, cx| t.set_hovered(hovered, cx))
                 .unwrap();
         });
@@ -217,11 +215,10 @@ mod tests {
         setup(cx);
         show_one(cx);
         assert_eq!(windows(cx), 1);
-        cx.executor()
-            .advance_clock(SHOW_FOR - Duration::from_millis(100));
+        cx.advance_clock(SHOW_FOR - Duration::from_millis(100));
         cx.run_until_parked();
         assert_eq!(windows(cx), 1);
-        cx.executor().advance_clock(Duration::from_millis(200));
+        cx.advance_clock(Duration::from_millis(200));
         cx.run_until_parked();
         assert_eq!(windows(cx), 0);
     }
@@ -231,14 +228,45 @@ mod tests {
         setup(cx);
         show_one(cx);
         hover(cx, true);
-        cx.executor().advance_clock(Duration::from_secs(30));
+        cx.advance_clock(Duration::from_secs(30));
         cx.run_until_parked();
         assert_eq!(windows(cx), 1);
         hover(cx, false);
-        cx.executor()
-            .advance_clock(SHOW_FOR + Duration::from_millis(100));
+        cx.advance_clock(SHOW_FOR + Duration::from_millis(100));
         cx.run_until_parked();
         assert_eq!(windows(cx), 0);
+    }
+
+    #[gpui::test]
+    fn thumbnail_hidden_while_opening_leaves_no_window(cx: &mut TestAppContext) {
+        setup(cx);
+        let image = image();
+        let weak = Arc::downgrade(&image);
+        cx.update(|cx| {
+            show(cx, image, PathBuf::from("/s/a.png"));
+            assert!(thumbnail_slot(cx).is_pending());
+            assert!(hide(cx));
+            assert!(!hide(cx));
+        });
+        cx.run_until_parked();
+        assert_eq!(windows(cx), 0);
+        assert!(weak.upgrade().is_none());
+    }
+
+    #[gpui::test]
+    fn thumbnail_cancelled_before_it_reaches_the_slot_frees_the_image(cx: &mut TestAppContext) {
+        setup(cx);
+        let image = image();
+        let weak = Arc::downgrade(&image);
+        cx.update(|cx| show(cx, image, PathBuf::from("/s/a.png")));
+        while windows(cx) == 0 {
+            assert!(cx.tick());
+        }
+        assert!(cx.update(|cx| thumbnail_slot(cx).is_pending()));
+        assert!(cx.update(hide));
+        cx.run_until_parked();
+        assert_eq!(windows(cx), 0);
+        assert!(weak.upgrade().is_none());
     }
 
     #[gpui::test]

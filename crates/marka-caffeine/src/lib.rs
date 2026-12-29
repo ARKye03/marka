@@ -4,9 +4,10 @@ mod state;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-use gpui::{AnyView, App, AppContext as _, Entity, Global, Task, WindowHandle};
+use gpui::{AnyView, App, AppContext as _, Entity, Global, Task};
 use marka_system::{Inhibitor, Logind};
 use marka_ui::panel as exclusive;
+use marka_ui::window_slot::{self, WindowSlot};
 
 use crate::button::{CaffeineButton, Menu};
 use crate::state::{CaffeineState, Preset};
@@ -32,7 +33,7 @@ pub(crate) struct Services {
     logind: Option<Arc<Logind>>,
     inhibitor: Option<Inhibitor>,
     timer: Option<Task<()>>,
-    pub popover: Option<WindowHandle<Menu>>,
+    pub popover: WindowSlot<Menu>,
     pub anchor: Anchor,
 }
 
@@ -68,7 +69,7 @@ fn install(cx: &mut App) {
         logind: None,
         inhibitor: None,
         timer: None,
-        popover: None,
+        popover: WindowSlot::default(),
         anchor: Anchor::default(),
     });
 }
@@ -85,28 +86,23 @@ pub(crate) fn is_active(cx: &App) -> bool {
     model(cx).read(cx).state.is_active()
 }
 
+fn slot(cx: &mut App) -> &mut WindowSlot<Menu> {
+    &mut cx.global_mut::<Services>().popover
+}
+
 pub(crate) fn toggle_popover(cx: &mut App) {
-    if close_popover_if_open(cx) {
+    if window_slot::close(cx, slot) {
         return;
     }
     exclusive::opening(cx, "caffeine");
-    match button::open_popover(cx) {
-        Ok(handle) => cx.global_mut::<Services>().popover = Some(handle),
-        Err(e) => log::error!("open caffeine popover: {e}"),
-    }
-}
-
-fn close_popover_if_open(cx: &mut App) -> bool {
-    let Some(handle) = cx.global_mut::<Services>().popover.take() else {
-        return false;
-    };
-    handle
-        .update(cx, |_, window, _| window.remove_window())
-        .is_ok()
+    let opening = button::open_popover(cx);
+    window_slot::open(cx, slot, opening, |e, _| {
+        log::error!("open caffeine popover: {e}")
+    });
 }
 
 fn close_popover(cx: &mut App) {
-    close_popover_if_open(cx);
+    window_slot::close(cx, slot);
 }
 
 /// Restarting while active takes the new lock first, then drops the old lock and timer.
@@ -225,23 +221,18 @@ mod tests {
 
     #[gpui::test]
     fn popover_renders_and_closes(cx: &mut TestAppContext) {
-        cx.update(|cx| {
+        let model = cx.update(|cx| {
             marka_ui::theme::apply(cx, marka_ui::theme::builtin(), marka_settings::Mode::Dark);
             install(cx);
-            let model = model(cx);
-            let handle = cx
-                .open_window(gpui::WindowOptions::default(), |window, cx| {
-                    cx.new(|cx| Menu::new(model, window, cx))
-                })
-                .unwrap();
-            cx.global_mut::<Services>().popover = Some(handle);
+            model(cx)
         });
-        let handle = cx.update(|cx| cx.global::<Services>().popover.unwrap());
-        cx.update_window(handle.into(), |_, window, cx| window.draw(cx).clear(cx))
+        let handle = cx.add_window(|window, cx| Menu::new(model, window, cx));
+        cx.update(|cx| cx.global_mut::<Services>().popover.set(handle));
+        cx.update_window(handle.into(), |_, window, cx| window.draw(cx))
             .unwrap();
         handle
             .update(cx, |menu, window, cx| menu.close(window, cx))
             .unwrap();
-        assert!(cx.update(|cx| cx.global::<Services>().popover.is_none()));
+        assert!(cx.update(|cx| cx.global::<Services>().popover.handle().is_none()));
     }
 }

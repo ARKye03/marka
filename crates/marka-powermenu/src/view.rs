@@ -39,15 +39,15 @@ pub(crate) fn bind_keys(cx: &mut App) {
     ]);
 }
 
-pub(crate) fn open_menu(cx: &mut App) -> gpui::Result<WindowHandle<PowerMenu>> {
+pub(crate) fn open_menu(cx: &mut App) -> Task<gpui::Result<WindowHandle<PowerMenu>>> {
     let state = MenuState::new(menu_actions(cx.global::<Services>().can_hibernate));
-    let shape = cx.theme().shape;
+    let requested = panel_size(state.actions.len(), &cx.theme().shape);
     cx.open_window(
         WindowOptions {
             titlebar: None,
             window_bounds: Some(WindowBounds::Windowed(Bounds {
                 origin: point(px(0.), px(0.)),
-                size: panel_size(state.actions.len(), &shape),
+                size: requested,
             })),
             app_id: Some("marka".to_string()),
             window_background: WindowBackgroundAppearance::Transparent,
@@ -62,7 +62,14 @@ pub(crate) fn open_menu(cx: &mut App) -> gpui::Result<WindowHandle<PowerMenu>> {
             }),
             ..Default::default()
         },
-        |window, cx| cx.new(|cx| PowerMenu::new(state, window, cx)),
+        move |window, cx| {
+            cx.new(|cx| {
+                let mut menu = PowerMenu::new(state, requested, window, cx);
+                // The theme may have changed between the request and the observer in `new`.
+                menu.refit(window, cx);
+                menu
+            })
+        },
     )
 }
 
@@ -95,7 +102,12 @@ pub struct PowerMenu {
 }
 
 impl PowerMenu {
-    fn new(state: MenuState, window: &mut Window, cx: &mut Context<Self>) -> Self {
+    fn new(
+        state: MenuState,
+        size: Size<gpui::Pixels>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Self {
         let focus = cx.focus_handle();
         window.focus(&focus, cx);
         let up = read_uptime();
@@ -123,7 +135,7 @@ impl PowerMenu {
             }
         });
         Self {
-            size: panel_size(state.actions.len(), &cx.theme().shape),
+            size,
             state,
             focus,
             uptime: up.map(format_uptime).unwrap_or_default().into(),
@@ -281,7 +293,7 @@ fn confirm_label(choice: ConfirmChoice, action: marka_ui::session::Action) -> &'
 
 fn close_window(window: &mut Window, cx: &mut App) {
     window.remove_window();
-    cx.global_mut::<Services>().window = None;
+    cx.global_mut::<Services>().window.clear();
 }
 
 #[cfg(test)]
@@ -307,6 +319,27 @@ mod tests {
                 "Cerrar sesión"
             );
         });
+    }
+
+    #[gpui::test]
+    async fn theme_changed_while_opening_fits_the_window(cx: &mut gpui::TestAppContext) {
+        let mut theme = builtin().clone();
+        let opening = cx.update(|cx| {
+            marka_ui::theme::apply(cx, &theme, Default::default());
+            cx.set_global(Services::default());
+            let opening = open_menu(cx);
+            theme.shape.gap += 4.;
+            marka_ui::theme::apply(cx, &theme, Default::default());
+            opening
+        });
+        let handle = opening.await.unwrap();
+        cx.run_until_parked();
+        let (buttons, actual) = handle
+            .update(cx, |menu, window, _| {
+                (menu.state.actions.len(), window.bounds().size)
+            })
+            .unwrap();
+        assert_eq!(actual, panel_size(buttons, &theme.shape));
     }
 
     #[test]

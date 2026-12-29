@@ -1,7 +1,7 @@
 use std::path::Path;
 use std::sync::Arc;
 
-use gpui::{App, AppContext as _, Context, Entity, Global, Subscription, WindowHandle};
+use gpui::{App, AppContext as _, Context, Entity, Global, Subscription};
 use marka_gamma::{Gamma, Status};
 use marka_settings::{NIGHT_TEMP_MAX, NIGHT_TEMP_MIN, NIGHT_TEMP_STEP, Settings};
 use marka_system::backlight::SYS_ROOT;
@@ -11,13 +11,14 @@ use marka_system::{
 };
 use marka_ui::settings_store::{self, SettingsStore};
 use marka_ui::slider::snap;
+use marka_ui::window_slot::WindowSlot;
 
 use crate::layout::Visible;
 use crate::live::{self, Live};
 use crate::view::QuickMenu;
 
 pub(crate) struct Services {
-    pub window: Option<WindowHandle<QuickMenu>>,
+    pub window: WindowSlot<QuickMenu>,
     pub clip: Option<Arc<Clipboard>>,
     pub logind: Option<Arc<Logind>>,
     pub backlight: Option<Backlight>,
@@ -55,7 +56,7 @@ pub(crate) fn init(cx: &mut App) {
         .as_ref()
         .and_then(|bl| live::watch_brightness(live.clone(), bl, cx));
     cx.set_global(Services {
-        window: None,
+        window: WindowSlot::default(),
         clip: None,
         logind: None,
         backlight,

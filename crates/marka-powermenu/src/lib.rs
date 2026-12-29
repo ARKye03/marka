@@ -4,9 +4,10 @@ mod view;
 use std::process::{Command, Stdio};
 use std::sync::Arc;
 
-use gpui::{App, AppContext as _, Global, WindowHandle};
+use gpui::{App, AppContext as _, Global};
 use marka_system::Logind;
 use marka_ui::session::Action;
+use marka_ui::window_slot::{self, WindowSlot};
 use marka_ui::{commands, panel};
 
 use crate::view::{PowerMenu, open_menu};
@@ -16,7 +17,7 @@ pub(crate) struct Services {
     pub logind: Option<Arc<Logind>>,
     pub can_hibernate: bool,
     pub uwsm: bool,
-    pub window: Option<WindowHandle<PowerMenu>>,
+    pub window: WindowSlot<PowerMenu>,
 }
 
 impl Global for Services {}
@@ -67,25 +68,23 @@ pub fn init(cx: &mut App) {
     .detach();
 }
 
+fn slot(cx: &mut App) -> &mut WindowSlot<PowerMenu> {
+    &mut cx.global_mut::<Services>().window
+}
+
 pub fn toggle(cx: &mut App) {
-    if let Some(handle) = cx.global_mut::<Services>().window.take()
-        && handle
-            .update(cx, |_, window, _| window.remove_window())
-            .is_ok()
-    {
+    if window_slot::close(cx, slot) {
         return;
     }
     panel::opening(cx, "powermenu");
-    match open_menu(cx) {
-        Ok(handle) => cx.global_mut::<Services>().window = Some(handle),
-        Err(e) => log::error!("open power menu: {e}"),
-    }
+    let opening = open_menu(cx);
+    window_slot::open(cx, slot, opening, |e, _| {
+        log::error!("open power menu: {e}")
+    });
 }
 
 pub fn close(cx: &mut App) {
-    if let Some(handle) = cx.global_mut::<Services>().window.take() {
-        let _ = handle.update(cx, |_, window, _| window.remove_window());
-    }
+    window_slot::close(cx, slot);
 }
 
 pub(crate) fn lock_command() -> Command {

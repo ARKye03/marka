@@ -126,10 +126,11 @@ mod tests {
     }
 
     #[gpui::test]
-    fn chip_renders_each_phase(cx: &mut TestAppContext) {
+    async fn chip_renders_each_phase(cx: &mut TestAppContext) {
         let capture = setup(cx);
         let window = cx
             .update(|cx| cx.open_window(WindowOptions::default(), |_, cx| chip(cx)))
+            .await
             .unwrap();
         for phase in [
             Phase::Idle,
@@ -144,7 +145,7 @@ mod tests {
                 c.phase = phase;
                 cx.notify();
             });
-            cx.update_window(window.into(), |_, window, cx| window.draw(cx).clear(cx))
+            cx.update_window(window.into(), |_, window, cx| window.draw(cx))
                 .unwrap();
         }
     }

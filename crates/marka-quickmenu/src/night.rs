@@ -1,8 +1,7 @@
-use std::sync::Arc;
-
-use gpui::{AnyElement, Context, FontFeatures, IntoElement, div, prelude::*, px};
+use gpui::{AnyElement, Context, IntoElement, div, prelude::*, px};
 use marka_i18n::{Msg, tr};
 use marka_ui::theme::ActiveTheme;
+use marka_ui::widgets::tabular_figures;
 
 use crate::page::Page;
 use crate::sections::page_header;
@@ -26,7 +25,7 @@ pub(crate) fn page(menu: &QuickMenu, cx: &mut Context<QuickMenu>) -> Vec<AnyElem
                 div()
                     .text_3xl()
                     .line_height(px(TEMP_LINE))
-                    .font_features(FontFeatures(Arc::new(vec![("tnum".into(), 1)])))
+                    .font_features(tabular_figures())
                     .child(format!("{temp}K")),
             )
             .child(menu.night.clone())

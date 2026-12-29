@@ -261,7 +261,7 @@ mod tests {
         let done = spawn_shutdown(cx);
         cx.run_until_parked();
         assert!(!done.get());
-        cx.executor().advance_clock(SHUTDOWN_LIMIT);
+        cx.advance_clock(SHUTDOWN_LIMIT);
         cx.run_until_parked();
         assert!(done.get());
     }

@@ -4,10 +4,10 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use gpui::{
-    AnyElement, App, AppContext as _, Bounds, ClipboardItem, Context, Entity, EntityInputHandler,
-    Focusable, Hsla, IntoElement, KeyBinding, Render, RenderImage, ScrollHandle, SharedString,
-    Subscription, Task, Window, WindowBackgroundAppearance, WindowBounds, WindowHandle, WindowKind,
-    WindowOptions, actions, div, img,
+    AnyElement, App, AppContext as _, Bounds, ClipboardItem, ClipboardKind, Context, Entity,
+    EntityInputHandler, Focusable, Hsla, IntoElement, KeyBinding, Render, RenderImage,
+    ScrollHandle, SharedString, Subscription, Task, Window, WindowBackgroundAppearance,
+    WindowBounds, WindowHandle, WindowKind, WindowOptions, actions, div, img,
     layer_shell::{Anchor, KeyboardInteractivity, Layer, LayerShellOptions},
     point,
     prelude::*,
@@ -81,28 +81,28 @@ enum Mode {
     Clipboard(Box<ClipPage>),
 }
 
-fn clip_dims(cx: &App) -> (f32, f32) {
-    (
-        CLIP_WIDTH,
-        clip_height() + 2. * cx.theme().shape.border_width,
-    )
+fn initial_dims(start: Start, cx: &App) -> (f32, f32) {
+    match start {
+        Start::Search => (WIDTH, ENTRY_H),
+        Start::Clipboard => (
+            CLIP_WIDTH,
+            clip_height() + 2. * cx.theme().shape.border_width,
+        ),
+    }
 }
 
 pub(crate) fn open_runner(
     received: Instant,
     start: Start,
     cx: &mut App,
-) -> gpui::Result<WindowHandle<Runner>> {
+) -> Task<gpui::Result<WindowHandle<Runner>>> {
     {
         let services = cx.global_mut::<Services>();
         if matches!(services.clip, ClipClient::Failed) {
             services.clip = ClipClient::Unknown;
         }
     }
-    let initial = match start {
-        Start::Search => (WIDTH, ENTRY_H),
-        Start::Clipboard => clip_dims(cx),
-    };
+    let initial = initial_dims(start, cx);
     let display_h = cx
         .primary_display()
         .or_else(|| cx.displays().into_iter().next())
@@ -131,7 +131,7 @@ pub(crate) fn open_runner(
             }),
             ..Default::default()
         },
-        move |window, cx| cx.new(|cx| Runner::new(received, start, window, cx)),
+        move |window, cx| cx.new(|cx| Runner::new(received, start, initial, window, cx)),
     )
 }
 
@@ -158,7 +158,14 @@ pub struct Runner {
 }
 
 impl Runner {
-    fn new(received: Instant, start: Start, window: &mut Window, cx: &mut Context<Self>) -> Self {
+    /// `dims` is the size the window was requested with; the theme may have changed since.
+    fn new(
+        received: Instant,
+        start: Start,
+        dims: (f32, f32),
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Self {
         let input = cx.new(|cx| TextInput::new(tr(Msg::RunnerPlaceholder), cx));
         let sub = cx.subscribe_in(&input, window, |this, _, _: &Changed, window, cx| {
             this.edited_at = Some(Instant::now());
@@ -176,10 +183,7 @@ impl Runner {
             scroll: ScrollHandle::new(),
             file_search: None,
             mode: Mode::Search,
-            dims: match start {
-                Start::Search => (WIDTH, ENTRY_H),
-                Start::Clipboard => clip_dims(cx),
-            },
+            dims,
             opened_at: Some(received),
             edited_at: None,
             _subscriptions: [sub, theme_sub],
@@ -765,7 +769,9 @@ impl Runner {
                     .detach();
                 }
             }
-            Row::Math { value } => cx.write_to_clipboard(ClipboardItem::new_string(value)),
+            Row::Math { value } => {
+                cx.write_clipboard(ClipboardKind::Standard, ClipboardItem::new_string(value))
+            }
         }
         self.close_runner(window, cx);
     }
@@ -1007,7 +1013,7 @@ fn drop_body(window: &mut Window, body: Body) {
 
 fn close_window(window: &mut Window, cx: &mut App) {
     window.remove_window();
-    cx.global_mut::<Services>().window = None;
+    cx.global_mut::<Services>().window.clear();
 }
 
 pub(crate) fn search_terms(query: &str) -> Vec<String> {
@@ -1047,7 +1053,7 @@ mod tests {
 
     use gpui::{TestAppContext, VisualTestContext};
 
-    fn runner(cx: &mut TestAppContext, start: Start) -> (Entity<Runner>, &mut VisualTestContext) {
+    fn runner(cx: &mut TestAppContext, start: Start) -> (Entity<Runner>, VisualTestContext) {
         cx.update(|cx| {
             marka_ui::theme::apply(cx, marka_ui::theme::builtin(), Default::default());
             marka_ui::input::bind_keys(cx);
@@ -1057,10 +1063,35 @@ mod tests {
             cx.set_global(services);
             cx.set_global(AppIndex::default());
         });
-        let (runner, cx) =
-            cx.add_window_view(|window, cx| Runner::new(Instant::now(), start, window, cx));
+        let (runner, cx) = cx.add_window_view(|window, cx| {
+            let dims = initial_dims(start, cx);
+            Runner::new(Instant::now(), start, dims, window, cx)
+        });
         cx.run_until_parked();
         (runner, cx)
+    }
+
+    #[gpui::test]
+    async fn theme_changed_while_opening_fits_the_window(cx: &mut TestAppContext) {
+        let opening = cx.update(|cx| {
+            let mut theme = marka_ui::theme::builtin().clone();
+            marka_ui::theme::apply(cx, &theme, Default::default());
+            let mut services = Services::default();
+            services.clip = ClipClient::Failed;
+            cx.set_global(services);
+            cx.set_global(AppIndex::default());
+            let opening = open_runner(Instant::now(), Start::Clipboard, cx);
+            theme.shape.border_width += 4.;
+            marka_ui::theme::apply(cx, &theme, Default::default());
+            opening
+        });
+        let handle = opening.await.unwrap();
+        cx.run_until_parked();
+        let height = cx
+            .update_window(handle.into(), |_, window, _| window.bounds().size.height)
+            .unwrap();
+        let expected = cx.update(|cx| initial_dims(Start::Clipboard, cx).1);
+        assert_eq!(height, px(expected));
     }
 
     fn origin(runner: &Entity<Runner>, cx: &mut VisualTestContext) -> Option<ClipOrigin> {
@@ -1073,7 +1104,8 @@ mod tests {
 
     #[gpui::test]
     fn typing_prefix_enters_clipboard_mode(cx: &mut TestAppContext) {
-        let (runner, cx) = runner(cx, Start::Search);
+        let (runner, mut cx) = runner(cx, Start::Search);
+        let cx = &mut cx;
         cx.simulate_input(":c foo");
         assert_eq!(origin(&runner, cx), Some(ClipOrigin::Prefix));
         assert_eq!(content(&runner, cx), "foo");
@@ -1081,7 +1113,8 @@ mod tests {
 
     #[gpui::test]
     fn escape_from_prefix_returns_to_search(cx: &mut TestAppContext) {
-        let (runner, cx) = runner(cx, Start::Search);
+        let (runner, mut cx) = runner(cx, Start::Search);
+        let cx = &mut cx;
         cx.simulate_input(":c foo");
         cx.dispatch_action(Close);
         assert_eq!(origin(&runner, cx), None);
@@ -1091,7 +1124,8 @@ mod tests {
 
     #[gpui::test]
     fn backspace_on_empty_leaves_clipboard_mode(cx: &mut TestAppContext) {
-        let (runner, cx) = runner(cx, Start::Search);
+        let (runner, mut cx) = runner(cx, Start::Search);
+        let cx = &mut cx;
         runner.update_in(cx, |r, window, cx| {
             r.enter_clipboard(ClipOrigin::Keybind, window, cx)
         });
@@ -1105,7 +1139,8 @@ mod tests {
 
     #[gpui::test]
     fn no_bus_shows_unavailable(cx: &mut TestAppContext) {
-        let (runner, cx) = runner(cx, Start::Clipboard);
+        let (runner, mut cx) = runner(cx, Start::Clipboard);
+        let cx = &mut cx;
         let state = runner.read_with(cx, |r, _| r.clip().map(|p| p.state));
         assert_eq!(state, Some(PageState::Unavailable));
         cx.dispatch_action(Activate);
@@ -1194,18 +1229,18 @@ mod tests {
         out.into_inner()
     }
 
-    fn preview_runner<'a>(
-        cx: &'a mut TestAppContext,
+    fn preview_runner(
+        cx: &mut TestAppContext,
         kind: EntryKind,
         ids: &[i64],
-    ) -> (Entity<Runner>, &'a mut VisualTestContext, Arc<AtomicUsize>) {
-        let (runner, cx) = runner(cx, Start::Clipboard);
+    ) -> (Entity<Runner>, VisualTestContext, Arc<AtomicUsize>) {
+        let (runner, mut cx) = runner(cx, Start::Clipboard);
         let calls = Arc::new(AtomicUsize::new(0));
         let counter = calls.clone();
         let image = kind == EntryKind::Image;
         let bytes = png();
         let ids: Vec<i64> = ids.to_vec();
-        runner.update_in(cx, |r, window, cx| {
+        runner.update_in(&mut cx, |r, window, cx| {
             let page = r.clip_mut().unwrap();
             page.fake = Some(Arc::new(move |id| {
                 counter.fetch_add(1, Ordering::SeqCst);
@@ -1230,7 +1265,7 @@ mod tests {
     }
 
     fn settle(cx: &mut VisualTestContext) {
-        cx.executor().advance_clock(preview::DEBOUNCE);
+        cx.advance_clock(preview::DEBOUNCE);
         cx.run_until_parked();
     }
 
@@ -1246,7 +1281,8 @@ mod tests {
 
     #[gpui::test]
     fn preview_follows_selection_after_debounce(cx: &mut TestAppContext) {
-        let (runner, cx, _) = preview_runner(cx, EntryKind::Text, &[1, 2]);
+        let (runner, mut cx, _) = preview_runner(cx, EntryKind::Text, &[1, 2]);
+        let cx = &mut cx;
         cx.run_until_parked();
         assert_eq!(shown(&runner, cx), None);
         settle(cx);
@@ -1255,7 +1291,8 @@ mod tests {
 
     #[gpui::test]
     fn stale_preview_dropped(cx: &mut TestAppContext) {
-        let (runner, cx, calls) = preview_runner(cx, EntryKind::Text, &[1, 2]);
+        let (runner, mut cx, calls) = preview_runner(cx, EntryKind::Text, &[1, 2]);
+        let cx = &mut cx;
         cx.dispatch_action(SelectNext);
         settle(cx);
         assert_eq!(shown(&runner, cx), Some((2, "two".into())));
@@ -1264,7 +1301,8 @@ mod tests {
 
     #[gpui::test]
     fn cached_preview_skips_fetch(cx: &mut TestAppContext) {
-        let (runner, cx, calls) = preview_runner(cx, EntryKind::Text, &[1, 2]);
+        let (runner, mut cx, calls) = preview_runner(cx, EntryKind::Text, &[1, 2]);
+        let cx = &mut cx;
         settle(cx);
         cx.dispatch_action(SelectNext);
         settle(cx);
@@ -1276,7 +1314,8 @@ mod tests {
 
     #[gpui::test]
     fn leaving_releases_images(cx: &mut TestAppContext) {
-        let (runner, cx, _) = preview_runner(cx, EntryKind::Image, &[1, 2, 3]);
+        let (runner, mut cx, _) = preview_runner(cx, EntryKind::Image, &[1, 2, 3]);
+        let cx = &mut cx;
         for _ in 0..2 {
             settle(cx);
             cx.dispatch_action(SelectNext);

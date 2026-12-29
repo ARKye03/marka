@@ -524,7 +524,7 @@ pub(crate) mod tests {
         feed(&store, cx, Event::Closed(1));
         assert!(history_ids(&store, cx).is_empty());
         assert!(visible(&store, cx).is_empty());
-        cx.executor().advance_clock(ANIM);
+        cx.advance_clock(ANIM);
         cx.run_until_parked();
         assert!(store.read_with(cx, |s, _| s.popups.is_empty() && s.get(1).is_none()));
     }
@@ -559,11 +559,11 @@ pub(crate) mod tests {
         assert_eq!(made.get(), 1);
         assert!(cached(&store, cx, 1));
         store.update(cx, |s, cx| s.hide_popup(1, cx));
-        cx.executor().advance_clock(ANIM);
+        cx.advance_clock(ANIM);
         cx.run_until_parked();
         assert!(cached(&store, cx, 1), "still in history");
         store.update(cx, |s, cx| s.dismiss(1, cx));
-        cx.executor().advance_clock(ANIM);
+        cx.advance_clock(ANIM);
         cx.run_until_parked();
         assert!(!cached(&store, cx, 1));
     }
@@ -596,7 +596,7 @@ pub(crate) mod tests {
             s.dismiss(1, cx);
             s.dismiss(2, cx);
         });
-        cx.executor().advance_clock(ANIM);
+        cx.advance_clock(ANIM);
         cx.run_until_parked();
         let drops = store.update(cx, |s, _| s.take_pending_drops());
         assert_eq!(drops.len(), 1);
@@ -617,10 +617,10 @@ pub(crate) mod tests {
     fn idle_has_no_wake_task(cx: &mut TestAppContext) {
         let (store, _dir) = setup(cx);
         feed(&store, cx, notified(note(1, Urgency::Normal)));
-        cx.executor().advance_clock(Duration::from_secs(5));
+        cx.advance_clock(Duration::from_secs(5));
         cx.run_until_parked();
         assert!(store.read_with(cx, |s, _| s.wake_task.is_some()));
-        cx.executor().advance_clock(ANIM);
+        cx.advance_clock(ANIM);
         cx.run_until_parked();
         assert!(store.read_with(cx, |s, _| s.popups.is_empty() && s.wake_task.is_none()));
         assert_eq!(history_ids(&store, cx), [1]);
@@ -632,7 +632,7 @@ pub(crate) mod tests {
         let mut n = note(5, Urgency::Normal);
         n.transient = true;
         feed(&store, cx, notified(n));
-        cx.executor().advance_clock(SAVE_DEBOUNCE);
+        cx.advance_clock(SAVE_DEBOUNCE);
         cx.run_until_parked();
         assert_eq!(persist::load(&dir.path().join("state")).next_id(), 6);
     }
@@ -657,7 +657,7 @@ pub(crate) mod tests {
         feed(&store, cx, notified(note(1, Urgency::Normal)));
         cx.run_until_parked();
         assert!(!file.exists());
-        cx.executor().advance_clock(SAVE_DEBOUNCE);
+        cx.advance_clock(SAVE_DEBOUNCE);
         cx.run_until_parked();
         assert!(file.exists());
         assert_eq!(persist::load(&dir.path().join("state")).items().len(), 1);
@@ -667,7 +667,7 @@ pub(crate) mod tests {
     }
 
     fn settle(cx: &mut TestAppContext, d: Duration) {
-        cx.executor().advance_clock(d);
+        cx.advance_clock(d);
         cx.run_until_parked();
     }
 

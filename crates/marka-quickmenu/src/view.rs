@@ -33,15 +33,16 @@ pub(crate) fn bind_keys(cx: &mut App) {
     cx.bind_keys([KeyBinding::new("escape", Close, Some(CONTEXT))]);
 }
 
-pub(crate) fn open_menu(cx: &mut App) -> gpui::Result<WindowHandle<QuickMenu>> {
+pub(crate) fn open_menu(cx: &mut App) -> Task<gpui::Result<WindowHandle<QuickMenu>>> {
     let visible = services::visible(cx);
     let shape = cx.theme().shape;
+    let requested = panel_size(visible, &shape);
     cx.open_window(
         WindowOptions {
             titlebar: None,
             window_bounds: Some(WindowBounds::Windowed(Bounds {
                 origin: point(px(0.), px(0.)),
-                size: panel_size(visible, &shape),
+                size: requested,
             })),
             app_id: Some("marka".to_string()),
             window_background: WindowBackgroundAppearance::Transparent,
@@ -56,7 +57,15 @@ pub(crate) fn open_menu(cx: &mut App) -> gpui::Result<WindowHandle<QuickMenu>> {
             }),
             ..Default::default()
         },
-        |window, cx| cx.new(|cx| QuickMenu::new(visible, window, cx)),
+        move |window, cx| {
+            let menu = cx.new(|cx| QuickMenu::new(visible, requested, window, cx));
+            // Catch changes made between the request and `QuickMenu::new` observing them.
+            let opened = menu.clone();
+            window.defer(cx, move |window, cx| {
+                opened.update(cx, |menu, cx| menu.sync_visible(window, cx));
+            });
+            menu
+        },
     )
 }
 
@@ -87,7 +96,12 @@ pub(crate) struct QuickMenu {
 }
 
 impl QuickMenu {
-    fn new(visible: Visible, window: &mut Window, cx: &mut Context<Self>) -> Self {
+    fn new(
+        visible: Visible,
+        size: gpui::Size<gpui::Pixels>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Self {
         let focus = cx.focus_handle();
         window.focus(&focus, cx);
         let up = read_uptime();
@@ -123,12 +137,7 @@ impl QuickMenu {
                 }
             }),
             cx.observe_in(&live, window, |this, _, window, cx| {
-                let v = services::visible(cx);
-                if v != this.visible {
-                    this.visible = v;
-                    // Unverified live: layer-shell resize after the first configure.
-                    this.refit(window, cx);
-                }
+                this.sync_visible(window, cx);
                 // Ignored mid-drag by the slider.
                 if let Some(f) = services::read_brightness(cx) {
                     this.brightness.update(cx, |s, cx| s.set_value(f, cx));
@@ -173,12 +182,19 @@ impl QuickMenu {
                 .filter(|p| p.exists()),
             uptime: up.map(format_uptime).unwrap_or_default().into(),
             visible,
-            size: panel_size(visible, &cx.theme().shape),
+            size,
             focus,
             leaving_network: false,
             _subscriptions: subscriptions,
             _tick: tick,
         }
+    }
+
+    fn sync_visible(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.visible = services::visible(cx);
+        // Unverified live: layer-shell resize after the first configure.
+        self.refit(window, cx);
+        cx.notify();
     }
 
     fn refit(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -295,5 +311,5 @@ impl Render for QuickMenu {
 
 pub(crate) fn close_window(window: &mut Window, cx: &mut App) {
     window.remove_window();
-    cx.global_mut::<Services>().window = None;
+    cx.global_mut::<Services>().window.clear();
 }

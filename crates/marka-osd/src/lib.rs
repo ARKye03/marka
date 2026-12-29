@@ -3,10 +3,11 @@ mod source;
 mod state;
 mod view;
 
-use gpui::{App, Global, Task, WindowHandle};
+use gpui::{App, Global, Task};
 use marka_compositor::{Compositor, Kind};
 use marka_sound::Player;
 use marka_ui::commands::{self, OsdOp, Request, Topic};
+use marka_ui::window_slot::{self, WindowSlot};
 
 pub use state::{BatteryEvent, Osd};
 use state::{HIDE_AFTER, OsdState};
@@ -14,7 +15,7 @@ use view::OsdView;
 
 pub(crate) struct Service {
     state: OsdState,
-    window: Option<WindowHandle<OsdView>>,
+    window: WindowSlot<OsdView>,
     hide: Option<Task<()>>,
     player: Option<Player>,
     comp: Option<Compositor>,
@@ -26,12 +27,16 @@ impl Service {
     pub(crate) fn new(player: Option<Player>, comp: Option<Compositor>) -> Self {
         Self {
             state: OsdState::default(),
-            window: None,
+            window: WindowSlot::default(),
             hide: None,
             player,
             comp,
         }
     }
+}
+
+fn slot(cx: &mut App) -> &mut WindowSlot<OsdView> {
+    &mut cx.global_mut::<Service>().window
 }
 
 pub fn init(cx: &mut App) {
@@ -67,20 +72,14 @@ pub fn show(osd: Osd, cx: &mut App) {
     if let (Some(req), Some(player)) = (svc.state.show(osd), &svc.player) {
         player.play(&req);
     }
-    let live = svc
-        .window
-        .filter(|h| cx.windows().iter().any(|w| w.window_id() == h.window_id()));
-    match live {
-        Some(h) => {
-            let _ = h.update(cx, |_, _, cx| cx.notify());
-        }
-        None => match view::open(cx) {
-            Ok(h) => cx.global_mut::<Service>().window = Some(h),
-            Err(e) => {
-                cx.global_mut::<Service>().window = None;
-                log::warn!("open osd: {e}");
-            }
-        },
+    let s = slot(cx);
+    let (handle, pending) = (s.handle(), s.is_pending());
+    let alive = handle.is_some_and(|h| cx.windows().iter().any(|w| w.window_id() == h.window_id()));
+    if pending || alive {
+        window_slot::when_open(cx, slot, |_, _, cx| cx.notify());
+    } else {
+        let opening = view::open(cx);
+        window_slot::open(cx, slot, opening, |e, _| log::warn!("open osd: {e}"));
     }
     // Replacing the task cancels the old one: that is the deadline push.
     let hide = cx.spawn(async move |cx| {
@@ -91,11 +90,8 @@ pub fn show(osd: Osd, cx: &mut App) {
 }
 
 fn hide_now(cx: &mut App) {
-    let svc = cx.global_mut::<Service>();
-    svc.state.hide();
-    if let Some(h) = svc.window.take() {
-        let _ = h.update(cx, |_, window, _| window.remove_window());
-    }
+    cx.global_mut::<Service>().state.hide();
+    window_slot::close(cx, slot);
 }
 
 #[cfg(test)]
@@ -117,8 +113,7 @@ mod tests {
         cx.update(|cx| cx.global::<Service>().state.card().cloned())
     }
 
-    #[gpui::test]
-    fn burst_keeps_one_window(cx: &mut TestAppContext) {
+    fn setup(cx: &mut TestAppContext) -> tempfile::TempDir {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("settings.toml");
         cx.update(|cx| {
@@ -126,8 +121,49 @@ mod tests {
             marka_ui::theme::apply(cx, builtin(), Mode::Dark);
             cx.set_global(Service::new(None, None));
         });
+        dir
+    }
+
+    #[gpui::test]
+    fn second_show_while_opening_reuses_the_window(cx: &mut TestAppContext) {
+        let _dir = setup(cx);
+        cx.update(|cx| {
+            show(Osd::Brightness(0.5), cx);
+            show(Osd::Brightness(0.52), cx);
+        });
+        while windows(cx) == 0 {
+            assert!(cx.tick());
+        }
+        let first = cx.update(|cx| {
+            assert!(slot(cx).is_pending());
+            let first = cx.windows();
+            show(Osd::Brightness(0.55), cx);
+            first
+        });
+        cx.run_until_parked();
+        assert_eq!(first.len(), 1);
+        assert_eq!(cx.update(|cx| cx.windows()), first);
+        assert_eq!(card(cx), Some(Osd::Brightness(0.55)));
+    }
+
+    #[gpui::test]
+    fn hide_while_opening_leaves_no_window(cx: &mut TestAppContext) {
+        let _dir = setup(cx);
+        cx.update(|cx| {
+            show(Osd::Brightness(0.5), cx);
+            assert!(slot(cx).is_pending());
+            hide_now(cx);
+        });
+        cx.run_until_parked();
+        assert_eq!(windows(cx), 0);
+        assert!(cx.update(|cx| slot(cx).handle().is_none()));
+    }
+
+    #[gpui::test]
+    fn burst_keeps_one_window(cx: &mut TestAppContext) {
+        let _dir = setup(cx);
         fn secs(cx: &mut TestAppContext, n: u64) {
-            cx.executor().advance_clock(Duration::from_secs(n));
+            cx.advance_clock(Duration::from_secs(n));
         }
 
         cx.update(|cx| show(Osd::Brightness(0.5), cx));

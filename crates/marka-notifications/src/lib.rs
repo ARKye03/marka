@@ -5,7 +5,8 @@ mod popup_view;
 pub mod popups;
 pub mod store;
 
-use gpui::{App, Global, WindowHandle};
+use gpui::{App, Global};
+use marka_ui::window_slot::{self, WindowSlot};
 use marka_ui::{commands, panel};
 
 use crate::center::CenterView;
@@ -14,8 +15,8 @@ pub use store::Store;
 
 #[derive(Default)]
 struct Services {
-    popup: Option<WindowHandle<PopupView>>,
-    center: Option<WindowHandle<CenterView>>,
+    popup: WindowSlot<PopupView>,
+    center: WindowSlot<CenterView>,
 }
 
 impl Global for Services {}
@@ -36,30 +37,29 @@ pub fn init(cx: &mut App) {
         .detach();
 }
 
+fn slot(cx: &mut App) -> &mut WindowSlot<CenterView> {
+    &mut cx.global_mut::<Services>().center
+}
+
 pub fn toggle(cx: &mut App) {
-    if let Some(handle) = cx.global_mut::<Services>().center.take()
-        && handle
-            .update(cx, |_, window, _| window.remove_window())
-            .is_ok()
-    {
+    if window_slot::close(cx, slot) {
         set_center_open(false, cx);
         return;
     }
     panel::opening(cx, "notifications");
     set_center_open(true, cx);
-    match center::open(cx) {
-        Ok(handle) => cx.global_mut::<Services>().center = Some(handle),
-        Err(e) => {
-            log::error!("open notification center: {e}");
-            set_center_open(false, cx);
-        }
-    }
+    let opening = center::open(cx);
+    window_slot::open(cx, slot, opening, |e, cx| {
+        log::error!("open notification center: {e}");
+        set_center_open(false, cx);
+    });
 }
 
 /// Dropping the window drops the view, so the next open starts on the current month.
 pub fn close(cx: &mut App) {
-    if let Some(handle) = cx.global_mut::<Services>().center.take() {
-        let _ = handle.update(cx, |_, window, _| window.remove_window());
+    let s = slot(cx);
+    if s.is_pending() || s.handle().is_some() {
+        window_slot::close(cx, slot);
         set_center_open(false, cx);
     }
 }

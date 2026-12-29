@@ -556,7 +556,7 @@ mod tests {
                 ui,
                 ..WallPage::default()
             });
-            cx.update_window(window.into(), |_, w, cx| w.draw(cx).clear(cx))
+            cx.update_window(window.into(), |_, w, cx| w.draw(cx))
                 .unwrap();
         }
     }

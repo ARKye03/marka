@@ -1,8 +1,11 @@
-use std::{sync::Arc, time::Duration};
+use std::time::Duration;
 
 use chrono::{DateTime, Datelike, Local, Timelike};
-use gpui::{Context, FontFeatures, IntoElement, Render, Task, Window, prelude::*, px};
-use marka_ui::{theme::ActiveTheme, widgets::pill};
+use gpui::{Context, IntoElement, Render, Task, Window, prelude::*, px};
+use marka_ui::{
+    theme::ActiveTheme,
+    widgets::{pill, tabular_figures},
+};
 
 pub fn format_clock(t: &DateTime<Local>) -> String {
     format!(
@@ -51,7 +54,7 @@ impl Render for Clock {
             .on_click(|_, _, cx| cx.defer(marka_notifications::toggle))
             .h(px(t.shape.control_height()))
             .px_2()
-            .font_features(FontFeatures(Arc::new(vec![("tnum".into(), 1)])))
+            .font_features(tabular_figures())
             .text_color(t.palette.foreground)
             .child(format_clock(&Local::now()))
     }

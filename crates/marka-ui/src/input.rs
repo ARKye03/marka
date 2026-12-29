@@ -4,11 +4,12 @@ use std::ops::Range;
 
 use crate::theme::ActiveTheme;
 use gpui::{
-    App, Bounds, ClipboardItem, Context, CursorStyle, ElementId, ElementInputHandler, Entity,
-    EntityInputHandler, EventEmitter, FocusHandle, Focusable, Global, GlobalElementId, KeyBinding,
-    LayoutId, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, PaintQuad, Pixels, Point,
-    ShapedLine, SharedString, Style, TextRun, UTF16Selection, UnderlineStyle, Window, actions, div,
-    fill, point, prelude::*, px, relative, size,
+    App, Bounds, ClipboardItem, ClipboardKind, Context, CursorStyle, ElementId,
+    ElementInputHandler, Entity, EntityInputHandler, EventEmitter, FocusHandle, Focusable, Global,
+    GlobalElementId, KeyBinding, LayoutId, MouseButton, MouseDownEvent, MouseMoveEvent,
+    MouseUpEvent, PaintQuad, Pixels, Point, ShapedLine, SharedString, Style, TextRun,
+    UTF16Selection, UnderlineStyle, Window, actions, div, fill, point, prelude::*, px, relative,
+    size,
 };
 use unicode_segmentation::*;
 
@@ -24,7 +25,6 @@ actions!(
         SelectAll,
         Home,
         End,
-        ShowCharacterPalette,
         Paste,
         Cut,
     ]
@@ -54,7 +54,6 @@ pub fn bind_keys(cx: &mut App) {
         KeyBinding::new("ctrl-x", Cut, ctx),
         KeyBinding::new("home", Home, ctx),
         KeyBinding::new("end", End, ctx),
-        KeyBinding::new("ctrl-cmd-space", ShowCharacterPalette, ctx),
     ]);
 }
 
@@ -258,26 +257,21 @@ impl TextInput {
         }
     }
 
-    fn show_character_palette(
-        &mut self,
-        _: &ShowCharacterPalette,
-        window: &mut Window,
-        _: &mut Context<Self>,
-    ) {
-        window.show_character_palette();
-    }
-
     fn paste(&mut self, _: &Paste, window: &mut Window, cx: &mut Context<Self>) {
-        if let Some(text) = cx.read_from_clipboard().and_then(|item| item.text()) {
+        if let Some(text) = cx
+            .read_clipboard(ClipboardKind::Standard)
+            .and_then(|item| item.text())
+        {
             self.replace_text_in_range(None, &text.replace("\n", " "), window, cx);
         }
     }
 
     fn cut(&mut self, _: &Cut, window: &mut Window, cx: &mut Context<Self>) {
         if !self.masked && !self.selected_range.is_empty() {
-            cx.write_to_clipboard(ClipboardItem::new_string(
-                self.content[self.selected_range.clone()].to_string(),
-            ));
+            cx.write_clipboard(
+                ClipboardKind::Standard,
+                ClipboardItem::new_string(self.content[self.selected_range.clone()].to_string()),
+            );
             self.replace_text_in_range(None, "", window, cx)
         }
     }
@@ -780,7 +774,6 @@ impl Render for TextInput {
             .on_action(cx.listener(Self::select_all))
             .on_action(cx.listener(Self::home))
             .on_action(cx.listener(Self::end))
-            .on_action(cx.listener(Self::show_character_palette))
             .on_action(cx.listener(Self::paste))
             .on_action(cx.listener(Self::cut))
             .on_mouse_down(MouseButton::Left, cx.listener(Self::on_mouse_down))
@@ -818,11 +811,12 @@ mod tests {
             crate::theme::apply(cx, crate::theme::builtin(), marka_settings::Mode::Dark);
             bind_keys(cx);
         });
-        let (input, cx) = cx.add_window_view(|_, cx| {
+        let (input, mut cx) = cx.add_window_view(|_, cx| {
             let mut input = TextInput::new("", cx);
             input.set_masked(true, cx);
             input
         });
+        let cx = &mut cx;
         cx.update(|window, cx| window.focus(&input.focus_handle(cx), cx));
         cx.run_until_parked();
         input.update_in(cx, |input, window, cx| {
@@ -831,7 +825,7 @@ mod tests {
         });
         cx.dispatch_action(Cut);
         input.read_with(cx, |input, _| assert_eq!(input.content(), "secret12"));
-        assert!(cx.read_from_clipboard().is_none());
+        cx.read(|cx| assert!(cx.read_clipboard(ClipboardKind::Standard).is_none()));
     }
 
     struct Host {
@@ -847,19 +841,19 @@ mod tests {
         }
     }
 
-    fn host(cx: &mut TestAppContext) -> (Entity<Host>, &mut gpui::VisualTestContext) {
+    fn host(cx: &mut TestAppContext) -> (Entity<Host>, gpui::VisualTestContext) {
         cx.update(|cx| {
             crate::theme::apply(cx, crate::theme::builtin(), marka_settings::Mode::Dark);
             bind_keys(cx);
         });
-        let (host, cx) = cx.add_window_view(|_, cx| Host {
+        let (host, mut cx) = cx.add_window_view(|_, cx| Host {
             input: cx.new(|cx| TextInput::new("", cx)),
             deletes: 0,
         });
-        let input = host.read_with(cx, |h, _| h.input.clone());
+        let input = host.read_with(&cx, |h, _| h.input.clone());
         cx.update(|window, cx| window.focus(&input.focus_handle(cx), cx));
         cx.run_until_parked();
-        input.update_in(cx, |input, window, cx| {
+        input.update_in(&mut cx, |input, window, cx| {
             input.replace_text_in_range(None, "ab", window, cx)
         });
         (host, cx)
@@ -873,14 +867,16 @@ mod tests {
 
     #[gpui::test]
     fn delete_at_end_propagates(cx: &mut TestAppContext) {
-        let (host, cx) = host(cx);
+        let (host, mut cx) = host(cx);
+        let cx = &mut cx;
         cx.dispatch_action(Delete);
         assert_eq!(state(&host, cx), ("ab".into(), 1));
     }
 
     #[gpui::test]
     fn delete_mid_text_deletes(cx: &mut TestAppContext) {
-        let (host, cx) = host(cx);
+        let (host, mut cx) = host(cx);
+        let cx = &mut cx;
         cx.dispatch_action(Home);
         cx.dispatch_action(Delete);
         assert_eq!(state(&host, cx), ("b".into(), 0));
@@ -888,7 +884,8 @@ mod tests {
 
     #[gpui::test]
     fn delete_with_selection_deletes(cx: &mut TestAppContext) {
-        let (host, cx) = host(cx);
+        let (host, mut cx) = host(cx);
+        let cx = &mut cx;
         cx.dispatch_action(SelectAll);
         cx.dispatch_action(Delete);
         assert_eq!(state(&host, cx), ("".into(), 0));
@@ -896,7 +893,8 @@ mod tests {
 
     #[gpui::test]
     fn set_placeholder_replaces(cx: &mut TestAppContext) {
-        let (host, cx) = host(cx);
+        let (host, mut cx) = host(cx);
+        let cx = &mut cx;
         let input = host.read_with(cx, |h, _| h.input.clone());
         input.update(cx, |input, cx| input.set_placeholder("x", cx));
         input.read_with(cx, |input, _| assert_eq!(input.placeholder, "x"));
