@@ -12,6 +12,7 @@ use marka_ui::widgets::{icon, pill};
 
 use crate::art::PILL_ART;
 use crate::store::MediaStore;
+use crate::wave::Wave;
 
 const MIN_W: f32 = 120.;
 const MAX_W: f32 = 360.;
@@ -22,6 +23,7 @@ const TEXT_MAX: usize = 200;
 
 pub(crate) struct Pill {
     store: Entity<MediaStore>,
+    pub wave: Entity<Wave>,
     /// Widths taken by the bar's left and right groups, measured from the screen edges.
     sides: (f32, f32),
     /// Outlives the player while the pill fades out.
@@ -39,6 +41,7 @@ impl Pill {
     pub fn new(store: Entity<MediaStore>, cx: &mut Context<Self>) -> Self {
         cx.observe(&store, |_, _, cx| cx.notify()).detach();
         Self {
+            wave: cx.new(|cx| Wave::new(store.clone(), marka_volume::levels, cx)),
             store,
             sides: (0., 0.),
             content: None,
@@ -127,9 +130,10 @@ impl Render for Pill {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         self.advance(window, cx);
         let Some(content) = &self.content else {
+            self.wave.update(cx, |w, cx| w.set_shown(false, cx));
             return Empty.into_any_element();
         };
-        let t = cx.theme();
+        let t = &cx.theme().clone();
         let (label, runs) = label(content, t, window);
         let style = window.text_style();
         let text_w = window
@@ -152,14 +156,17 @@ impl Render for Pill {
             around + f32::from(text_w).ceil() + 1.,
         );
         let Some(width) = width else {
+            self.wave.update(cx, |w, cx| w.set_shown(false, cx));
             return Empty.into_any_element();
         };
+        self.wave.update(cx, |w, cx| w.set_shown(true, cx));
         pill(t)
             .h(px(t.shape.control_height()))
             .w(px(width))
             .px(px(PAD_X))
             .gap(px(gap))
             .justify_center()
+            .child(div().absolute().inset_0().child(self.wave.clone()))
             .debug_selector(|| "media-pill".into())
             .opacity(self.fade.value(cx.background_executor().now()))
             .child(self.picture(content, t, cx))
@@ -380,5 +387,34 @@ mod tests {
         assert_eq!(fade.value(half), before);
         assert!(fade.done(half + FADE));
         assert_eq!(fade.value(half + FADE), 0.);
+    }
+
+    #[gpui::test]
+    fn wave_is_shown_only_while_the_pill_is(cx: &mut TestAppContext) {
+        cx.update(|cx| {
+            marka_ui::theme::apply(cx, marka_ui::theme::builtin(), marka_settings::Mode::Dark);
+        });
+        let store = cx.new(MediaStore::new);
+        let (view, mut cx) = cx.add_window_view(|_, cx| Pill::new(store.clone(), cx));
+        cx.simulate_resize(gpui::size(px(1000.), px(40.)));
+        let shown = |cx: &mut VisualTestContext| {
+            draw(cx);
+            view.read_with(cx, |p, cx| p.wave.read(cx).shown())
+        };
+        assert!(!shown(&mut cx));
+
+        let p = player("a", Status::Playing);
+        let bus = p.bus.clone();
+        store.update(&mut cx, |s, cx| s.apply(&Event::Updated(p), cx));
+        assert!(shown(&mut cx));
+        view.update(&mut cx, |p, cx| p.set_sides((450., 450.), cx));
+        assert!(!shown(&mut cx));
+        view.update(&mut cx, |p, cx| p.set_sides((100., 100.), cx));
+        assert!(shown(&mut cx));
+
+        store.update(&mut cx, |s, cx| s.apply(&Event::Removed(bus), cx));
+        draw(&mut cx);
+        cx.advance_clock(FADE);
+        assert!(!shown(&mut cx));
     }
 }

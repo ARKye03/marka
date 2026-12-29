@@ -4618,11 +4618,13 @@ dependencies = [
  "image",
  "log",
  "marka-apps",
+ "marka-audio",
  "marka-mpris",
  "marka-notifd",
  "marka-runner",
  "marka-settings",
  "marka-ui",
+ "marka-volume",
  "tempfile",
 ]
 

@@ -3,6 +3,7 @@
 mod art;
 mod pill;
 mod store;
+mod wave;
 
 use gpui::{AnyView, App, AppContext as _, Entity, Global};
 
@@ -40,4 +41,15 @@ pub fn set_sides(left: f32, right: f32, cx: &mut App) {
     if pill.read(cx).sides() != (left, right) {
         cx.defer(move |cx| pill.update(cx, |p, cx| p.set_sides((left, right), cx)));
     }
+}
+
+/// Whether sound moves the wave behind the pill, as long as the bar can be seen.
+pub fn wave_wanted(cx: &App) -> bool {
+    wave::wanted(&cx.global::<Services>().store, cx)
+}
+
+/// Tells the wave whether something hides the whole bar, so that it does not run for nothing.
+pub fn set_covered(covered: bool, cx: &mut App) {
+    let wave = cx.global::<Services>().pill.read(cx).wave.clone();
+    wave.update(cx, |w, cx| w.set_covered(covered, cx));
 }

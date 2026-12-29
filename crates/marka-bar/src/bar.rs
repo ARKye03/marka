@@ -1,6 +1,7 @@
 use gpui::{
-    App, AppContext as _, Bounds, Context, Entity, IntoElement, Render, Size, Task, Window,
-    WindowBackgroundAppearance, WindowBounds, WindowHandle, WindowKind, WindowOptions, div,
+    App, AppContext as _, Bounds, Context, Entity, IntoElement, Render, Size, StyleRefinement,
+    Task, Window, WindowBackgroundAppearance, WindowBounds, WindowHandle, WindowKind,
+    WindowOptions, div,
     layer_shell::{Anchor, KeyboardInteractivity, Layer, LayerShellOptions},
     point,
     prelude::*,
@@ -22,6 +23,48 @@ use crate::{
 };
 
 pub struct Bar {
+    groups: Entity<Groups>,
+}
+
+impl Bar {
+    pub fn new(cx: &mut Context<Self>) -> Self {
+        Self {
+            groups: cx.new(Groups::new),
+        }
+    }
+}
+
+impl Render for Bar {
+    fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let t = cx.theme();
+        div()
+            .size_full()
+            .relative()
+            .bg(t.palette.background)
+            .text_color(t.palette.foreground)
+            .text_sm()
+            .when_some(t.font.clone(), |d, f| d.font_family(f))
+            // Cached, because each frame of the media pill's wave draws this view again.
+            .child(
+                self.groups
+                    .clone()
+                    .cached(StyleRefinement::default().size_full()),
+            )
+            // Laid over the bar, so it is centred on the screen and not between the groups.
+            .child(
+                div()
+                    .absolute()
+                    .inset_0()
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .child(marka_media::pill(cx)),
+            )
+    }
+}
+
+/// The left and right sides of the bar. Everything drawn here must notify when it changes.
+struct Groups {
     workspaces: Entity<Workspaces>,
     app: Entity<AppName>,
     battery: Entity<BatteryPill>,
@@ -30,8 +73,8 @@ pub struct Bar {
     capture_chip: Entity<Chip>,
 }
 
-impl Bar {
-    pub fn new(cx: &mut Context<Self>) -> Self {
+impl Groups {
+    fn new(cx: &mut Context<Self>) -> Self {
         let store = cx.new(CompositorStore::new);
         let workspaces = cx.new(|cx| Workspaces::new(store.clone(), cx));
         let app = cx.new(|cx| AppName::new(store, cx));
@@ -52,7 +95,7 @@ impl Bar {
     }
 }
 
-impl Render for Bar {
+impl Render for Groups {
     fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let t = cx.theme().clone();
         // Left out entirely without an app or a battery: an empty child would still add a gap.
@@ -70,15 +113,10 @@ impl Render for Bar {
 
         div()
             .size_full()
-            .relative()
             .flex()
             .items_center()
             .justify_between()
             .px(px(t.shape.padding))
-            .bg(t.palette.background)
-            .text_color(t.palette.foreground)
-            .text_sm()
-            .when_some(t.font.clone(), |d, f| d.font_family(f))
             .on_children_prepainted(|children, window, cx| {
                 let [left, right, ..] = children[..] else {
                     return;
@@ -123,16 +161,6 @@ impl Render for Bar {
                     .child(icon_button(&t, "power", "icons/power.svg", |_, _, cx| {
                         cx.defer(marka_quickmenu::toggle)
                     })),
-            )
-            // Laid over the bar, so it is centred on the screen and not between the groups.
-            .child(
-                div()
-                    .absolute()
-                    .inset_0()
-                    .flex()
-                    .items_center()
-                    .justify_center()
-                    .child(marka_media::pill(cx)),
             )
     }
 }

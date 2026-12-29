@@ -19,6 +19,20 @@ pub struct Palette {
     pub vacant: Hsla,
 }
 
+impl Palette {
+    /// How strongly `primary` may be painted over `surface` behind text in `foreground`.
+    pub fn wave_opacity(&self) -> f32 {
+        let surface = over(self.surface, self.background, 1.);
+        let readable = |percent: &u8| {
+            let wave = over(self.primary, surface, f32::from(*percent) / 100.);
+            contrast(over(self.foreground, wave, 1.), wave) >= MIN_TEXT_CONTRAST
+        };
+        // Fainter edges of the wave must be readable too, so this stops at the first failure.
+        let steps = (0..=MAX_WAVE_PERCENT).take_while(readable);
+        f32::from(steps.last().unwrap_or(0)) / 100.
+    }
+}
+
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Shape {
     pub radius: f32,
@@ -62,6 +76,9 @@ impl ThemeDef {
 /// Contrast tiers for workspace icons against the background.
 const VACANT_CONTRAST: f32 = 1.7;
 const MIN_OCCUPIED_CONTRAST: f32 = 2.;
+
+const MIN_TEXT_CONTRAST: f32 = 4.5;
+const MAX_WAVE_PERCENT: u8 = 34;
 
 fn rgb(c: Hsla) -> [f32; 3] {
     let c = Rgba::from(c);
@@ -250,6 +267,50 @@ mod tests {
                 assert!(pri >= occ, "{at}: occupied above primary");
             }
         }
+    }
+
+    #[test]
+    fn wave_keeps_text_readable() {
+        for t in builtins() {
+            for (mode, p) in [("light", t.light), ("dark", t.dark)] {
+                let max = (p.wave_opacity() * 100.).round() as i32;
+                assert!((0..=34).contains(&max), "{}/{mode}: {max}%", t.id);
+                for percent in 0..=max {
+                    let wave = over(p.primary, p.surface, percent as f32 / 100.);
+                    let ratio = contrast(p.foreground, wave);
+                    assert!(ratio >= 4.5, "{}/{mode}: {ratio} at {percent}%", t.id);
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn wave_opacity_values() {
+        let dark = |id: &str| builtins().iter().find(|t| t.id == id).unwrap().dark;
+        assert_eq!(dark("modern-minimal").wave_opacity(), 0.34);
+        let lowered = dark("retro-arcade").wave_opacity();
+        assert!((0.17..=0.19).contains(&lowered), "{lowered}");
+    }
+
+    #[test]
+    fn unreadable_palette_has_no_wave() {
+        let src = "[dark]\nsurface = \"#777777\"\nforeground = \"#888888\"";
+        assert_eq!(parse("x", src).unwrap().dark.wave_opacity(), 0.);
+    }
+
+    #[test]
+    fn wave_opacity_counts_see_through_colors() {
+        let p = |foreground: &str, surface: &str| {
+            let src = format!(
+                "[dark]\nbackground = \"#000000\"\nprimary = \"#000000\"\n\
+                 surface = \"{surface}\"\nforeground = \"{foreground}\""
+            );
+            parse("x", &src).unwrap().dark.wave_opacity()
+        };
+        assert_eq!(p("#ffffff", "#000000"), 0.34);
+        assert_eq!(p("#ffffff40", "#000000"), 0.);
+        assert_eq!(p("#ffffff", "#ffffff"), 0.);
+        assert_eq!(p("#ffffff", "#ffffff10"), 0.34);
     }
 
     #[test]

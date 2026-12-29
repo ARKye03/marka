@@ -281,6 +281,7 @@ theme = "Theme"
 
 [prefs.bar]
 corners = "Rounded corners under the bar"
+visualizer = "Sound wave behind what is playing"
 
 [prefs.dock]
 position = "Position"

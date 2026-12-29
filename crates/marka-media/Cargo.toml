@@ -12,10 +12,12 @@ marka-mpris = { path = "../marka-mpris" }
 marka-notifd = { path = "../marka-notifd" }
 marka-runner = { path = "../marka-runner" }
 marka-ui = { path = "../marka-ui" }
+marka-volume = { path = "../marka-volume" }
 
 [dev-dependencies]
 gpui = { workspace = true, features = ["test-support"] }
 image = { version = "0.25", default-features = false, features = ["png"] }
+marka-audio = { path = "../marka-audio" }
 marka-settings = { path = "../marka-settings" }
 tempfile.workspace = true
 

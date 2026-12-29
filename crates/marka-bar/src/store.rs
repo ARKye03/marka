@@ -3,11 +3,14 @@ use std::sync::Arc;
 
 use gpui::{App, AppContext as _, AsyncApp, Context, Task, WeakEntity};
 use marka_compositor::{Action, BarState, Change, Compositor, Window};
+use marka_ui::settings_store::SettingsStore;
 use smol::channel::{Receiver, unbounded};
 
 pub struct CompositorStore {
     pub state: BarState,
     comp: Option<Arc<Compositor>>,
+    wave_wanted: bool,
+    cover_check: Option<Task<()>>,
     _tasks: Vec<Task<()>>,
 }
 
@@ -31,9 +34,15 @@ impl CompositorStore {
             let comp = comp.clone();
             tasks.push(cx.spawn(async move |this, cx| run(this, comp, rx, cx).await));
         }
+        cx.observe(&marka_media::store(cx), |this, _, cx| this.follow_wave(cx))
+            .detach();
+        cx.observe_global::<SettingsStore>(Self::follow_wave)
+            .detach();
         Self {
             state: BarState::default(),
             comp,
+            wave_wanted: false,
+            cover_check: None,
             _tasks: tasks,
         }
     }
@@ -48,6 +57,30 @@ impl CompositorStore {
             }
         })
         .detach();
+    }
+
+    fn follow_wave(&mut self, cx: &mut Context<Self>) {
+        let wanted = marka_media::wave_wanted(cx);
+        if self.wave_wanted != wanted {
+            self.wave_wanted = wanted;
+            self.check_covered(cx);
+        }
+    }
+
+    /// Asks the compositor only while the answer matters. A newer check replaces a running one.
+    fn check_covered(&mut self, cx: &mut Context<Self>) {
+        self.cover_check = self.wave_wanted.then(|| {
+            let windows = self.windows(cx);
+            cx.spawn(async move |this, cx| {
+                let windows = match windows.await {
+                    Ok(w) => w,
+                    Err(e) => return log::error!("windows: {e}"),
+                };
+                let _ = this.update(cx, |this, cx| {
+                    marka_media::set_covered(covered(&windows, this.state.focused_ws), cx);
+                });
+            })
+        });
     }
 
     pub(crate) fn windows(&self, cx: &App) -> Task<io::Result<Vec<Window>>> {
@@ -82,9 +115,25 @@ impl CompositorStore {
         Self {
             state,
             comp: None,
+            wave_wanted: false,
+            cover_check: None,
             _tasks: Vec::new(),
         }
     }
+}
+
+/// Whether a fullscreen window hides the bar.
+fn covered(windows: &[Window], focused_ws: i32) -> bool {
+    windows
+        .iter()
+        .any(|w| w.fullscreen && w.workspace == focused_ws)
+}
+
+fn may_cover(c: &Change) -> bool {
+    matches!(
+        c,
+        Change::Connected | Change::Windows | Change::Workspace(_) | Change::ActiveWindow(_)
+    )
 }
 
 fn applies(a: &Action, windows: &[Window]) -> bool {
@@ -112,6 +161,7 @@ async fn run(
     if !reseed(&this, &comp, cx).await {
         return;
     }
+    let _ = this.update(cx, CompositorStore::check_covered);
 
     while let Ok(first) = rx.recv().await {
         let mut batch = vec![first];
@@ -136,6 +186,9 @@ async fn run(
         }
         if changed && this.update(cx, |_, cx| cx.notify()).is_err() {
             return;
+        }
+        if batch.iter().any(may_cover) {
+            let _ = this.update(cx, CompositorStore::check_covered);
         }
     }
 }
@@ -201,6 +254,35 @@ mod tests {
         };
         assert!(!applies(&unset, &open));
         assert!(applies(&Action::FocusWorkspace(1), &open));
+    }
+
+    #[test]
+    fn covered_by_a_fullscreen_window_on_the_focused_workspace() {
+        let window = |workspace, fullscreen| Window {
+            workspace,
+            fullscreen,
+            ..test_window("1", "foot")
+        };
+        assert!(covered(&[window(2, false), window(2, true)], 2));
+        assert!(!covered(&[window(3, true), window(2, false)], 2));
+        assert!(!covered(&[], 2));
+    }
+
+    #[test]
+    fn titles_and_layouts_never_cover() {
+        for c in [
+            Change::Connected,
+            Change::Windows,
+            Change::Workspace(2),
+            Change::ActiveWindow(None),
+        ] {
+            assert!(may_cover(&c), "{c:?}");
+        }
+        assert!(!may_cover(&Change::WindowTitle {
+            id: "1".into(),
+            title: "t".into()
+        }));
+        assert!(!may_cover(&Change::ActiveClass(None)));
     }
 
     #[test]

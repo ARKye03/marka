@@ -110,11 +110,16 @@ impl Default for DockSettings {
 pub struct BarSettings {
     #[serde(deserialize_with = "lenient_true")]
     pub corners: bool,
+    #[serde(deserialize_with = "lenient_true")]
+    pub visualizer: bool,
 }
 
 impl Default for BarSettings {
     fn default() -> Self {
-        Self { corners: true }
+        Self {
+            corners: true,
+            visualizer: true,
+        }
     }
 }
 
@@ -729,6 +734,22 @@ mod tests {
         std::fs::write(&p, "theme = \"nord\"\n[bar]\ncorners = \"x\"").unwrap();
         let s = Settings::load(&p);
         assert!(s.bar.corners);
+        assert_eq!(s.theme, "nord");
+    }
+
+    #[test]
+    fn bar_visualizer() {
+        let d = tempfile::tempdir().unwrap();
+        let p = d.path().join("s.toml");
+        std::fs::write(&p, "[bar]\ncorners = false").unwrap();
+        assert!(Settings::load(&p).bar.visualizer);
+        std::fs::write(&p, "[bar]\nvisualizer = false").unwrap();
+        let s = Settings::load(&p);
+        assert!(!s.bar.visualizer);
+        assert!(s.bar.corners);
+        std::fs::write(&p, "theme = \"nord\"\n[bar]\nvisualizer = \"x\"").unwrap();
+        let s = Settings::load(&p);
+        assert!(s.bar.visualizer);
         assert_eq!(s.theme, "nord");
     }
 
