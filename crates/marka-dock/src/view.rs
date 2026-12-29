@@ -811,6 +811,27 @@ mod tests {
     }
 
     #[gpui::test]
+    fn menu_closes_when_its_item_goes_while_opening(cx: &mut TestAppContext) {
+        let dock = open_dock(cx);
+        cx.update(|cx| {
+            request_menu(cx, dock);
+            assert!(menus(cx).is_empty());
+            let store = dock.read(cx).unwrap().store.clone();
+            store.update(cx, |store, cx| {
+                store.items.clear();
+                cx.notify();
+            });
+        });
+        cx.run_until_parked();
+        cx.update(|cx| {
+            assert!(menus(cx).is_empty());
+            assert!(!menu::slot(cx).is_pending());
+            assert!(menu::slot(cx).handle().is_none());
+            assert!(!held(cx, dock));
+        });
+    }
+
+    #[gpui::test]
     fn late_close_of_a_replaced_menu_is_ignored(cx: &mut TestAppContext) {
         let dock = open_dock(cx);
         cx.update(|cx| request_menu(cx, dock));

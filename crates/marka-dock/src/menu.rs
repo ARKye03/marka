@@ -207,7 +207,15 @@ pub(crate) fn open(
             ..Default::default()
         },
         move |window, cx| {
-            cx.new(|cx| DockMenu::new(serial, store, dock, key, entry, name, entries, window, cx))
+            let menu = cx.new(|cx| {
+                DockMenu::new(serial, store, dock, key, entry, name, entries, window, cx)
+            });
+            // The item may have gone between the request and `DockMenu::new` observing the store.
+            let opened = menu.clone();
+            window.defer(cx, move |window, cx| {
+                opened.update(cx, |menu, cx| menu.close_if_item_gone(window, cx));
+            });
+            menu
         },
     ))
 }
@@ -254,10 +262,8 @@ impl DockMenu {
                     this.dismiss_unless_hovered(window, cx);
                 }
             }),
-            cx.observe_in(&store, window, |this, store, window, cx| {
-                if !store.read(cx).items.iter().any(|i| i.key == this.key) {
-                    this.close(window, cx);
-                }
+            cx.observe_in(&store, window, |this, _, window, cx| {
+                this.close_if_item_gone(window, cx);
             }),
         ];
         Self {
@@ -289,6 +295,12 @@ impl DockMenu {
                 }
             });
         }));
+    }
+
+    fn close_if_item_gone(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if !self.store.read(cx).items.iter().any(|i| i.key == self.key) {
+            self.close(window, cx);
+        }
     }
 
     pub(crate) fn close(&mut self, window: &mut Window, cx: &mut Context<Self>) {
