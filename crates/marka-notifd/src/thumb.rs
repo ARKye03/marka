@@ -183,6 +183,8 @@ pub fn load_png(path: &Path) -> Option<Thumb> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use rustix::fs::{CWD, Mode, mkfifoat};
+
     #[test]
     fn small_image_kept() {
         let data = [
@@ -310,8 +312,7 @@ mod tests {
     }
 
     fn mkfifo(path: &Path) {
-        let c = std::ffi::CString::new(path.as_os_str().as_encoded_bytes()).unwrap();
-        assert_eq!(unsafe { libc::mkfifo(c.as_ptr(), 0o600) }, 0);
+        mkfifoat(CWD, path, Mode::RUSR | Mode::WUSR).unwrap();
     }
 
     #[test]

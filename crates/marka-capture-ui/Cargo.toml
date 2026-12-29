@@ -23,3 +23,6 @@ marka-i18n = { path = "../marka-i18n" }
 marka-i18n = { path = "../marka-i18n", features = ["test-util"] }
 gpui = { workspace = true, features = ["test-support"] }
 marka-settings = { path = "../marka-settings" }
+
+[lints]
+workspace = true

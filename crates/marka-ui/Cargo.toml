@@ -18,3 +18,6 @@ marka-i18n = { path = "../marka-i18n", features = ["test-util"] }
 smol.workspace = true
 tempfile.workspace = true
 gpui = { workspace = true, features = ["test-support"] }
+
+[lints]
+workspace = true

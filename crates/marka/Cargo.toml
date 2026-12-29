@@ -33,3 +33,6 @@ marka-caffeine = { path = "../marka-caffeine" }
 marka-prefs = { path = "../marka-prefs" }
 marka-capture-ui = { path = "../marka-capture-ui" }
 marka-colourpicker = { path = "../marka-colourpicker" }
+
+[lints]
+workspace = true

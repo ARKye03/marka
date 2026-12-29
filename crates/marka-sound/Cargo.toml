@@ -11,3 +11,6 @@ marka-notifd = { path = "../marka-notifd" }
 
 [dev-dependencies]
 tempfile.workspace = true
+
+[lints]
+workspace = true
