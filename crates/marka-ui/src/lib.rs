@@ -4,6 +4,7 @@ pub mod input;
 pub mod panel;
 pub mod pointer;
 pub mod popover;
+pub mod rolling;
 pub mod segmented;
 pub mod session;
 pub mod settings_store;
