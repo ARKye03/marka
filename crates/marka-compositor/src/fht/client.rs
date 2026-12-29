@@ -110,6 +110,16 @@ impl Fht {
     }
 
     pub async fn dispatch(&self, a: &Action) -> io::Result<()> {
+        // Unsetting a window that is not fullscreen makes fht drop another window's fullscreen.
+        if let Action::SetFullscreen { id, on: false } = a
+            && let Ok(id) = id.parse::<usize>()
+            && let Some(w) = self
+                .query::<Option<wire::Window>>(&format!(r#"{{"window":{id}}}"#), "window")
+                .await?
+            && !w.fullscreened
+        {
+            return Ok(());
+        }
         let (space, occupied) = match a {
             Action::FocusWindow(_)
             | Action::CloseWindow(_)
@@ -211,6 +221,19 @@ mod tests {
         let reply = smol::block_on(Fht::new(sock).request("\"windows\"")).unwrap();
         assert_eq!(reply, "\"noop\"");
         assert_eq!(smol::block_on(server.recv()).unwrap(), "\"windows\"\n");
+    }
+
+    #[test]
+    fn unset_fullscreen_skips_window_not_fullscreen() {
+        let window = include_str!("fixtures/window.json").trim();
+        let dir = tempfile::tempdir().unwrap();
+        let (sock, server) = serve(dir.path(), format!("{{\"window\":{window}}}\n"));
+        let unset = Action::SetFullscreen {
+            id: "5".into(),
+            on: false,
+        };
+        smol::block_on(Fht::new(sock).dispatch(&unset)).unwrap();
+        assert_eq!(smol::block_on(server.recv()).unwrap(), "{\"window\":5}\n");
     }
 
     #[test]
