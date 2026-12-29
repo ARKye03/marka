@@ -64,9 +64,8 @@ pub fn parse_client_event(line: &str) -> Option<ClientEvent> {
     let line = line.trim_end_matches(['\n', '\r']);
     let (name, _) = line.split_once(">>")?;
     match name {
-        "openwindow" | "closewindow" | "movewindowv2" | "windowtitlev2" | "changefloatingmode" => {
-            Some(ClientEvent::Refetch)
-        }
+        "openwindow" | "closewindow" | "movewindowv2" | "windowtitlev2" | "changefloatingmode"
+        | "fullscreen" => Some(ClientEvent::Refetch),
         _ => None,
     }
 }
@@ -186,6 +185,8 @@ mod tests {
             "movewindowv2>>abc,2,2",
             "windowtitlev2>>abc,t",
             "changefloatingmode>>abc,1",
+            "fullscreen>>1",
+            "fullscreen>>0",
         ] {
             assert_eq!(parse_client_event(l), Some(ClientEvent::Refetch), "{l}");
         }

@@ -11,6 +11,7 @@ pub struct Window {
     pub at: (i32, i32),
     pub size: (i32, i32),
     pub floating: bool,
+    pub fullscreen: bool,
     pub hidden: bool,
     pub focus_history: i32,
     pub identifier: Option<String>,
@@ -47,6 +48,8 @@ pub enum Action {
     MoveWindow { id: String, slot: i32 },
     FocusWindow(String),
     CloseWindow(String),
+    SetFullscreen { id: String, on: bool },
+    SetFloating { id: String, on: bool },
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

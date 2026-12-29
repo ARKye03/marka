@@ -237,6 +237,7 @@ pub(crate) fn test_window(id: &str, class: &str) -> Window {
         at: (0, 0),
         size: (0, 0),
         floating: false,
+        fullscreen: false,
         hidden: false,
         focus_history: 0,
         identifier: None,

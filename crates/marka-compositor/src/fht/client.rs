@@ -111,9 +111,10 @@ impl Fht {
 
     pub async fn dispatch(&self, a: &Action) -> io::Result<()> {
         let (space, occupied) = match a {
-            Action::FocusWindow(_) | Action::CloseWindow(_) => {
-                (Space::default(), [false; WORKSPACE_COUNT])
-            }
+            Action::FocusWindow(_)
+            | Action::CloseWindow(_)
+            | Action::SetFullscreen { .. }
+            | Action::SetFloating { .. } => (Space::default(), [false; WORKSPACE_COUNT]),
             Action::FocusRelative { .. } => {
                 let (space, windows) = self.space_and_windows().await?;
                 let occupied = occupancy(&space, &windows);

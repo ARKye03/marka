@@ -72,6 +72,7 @@ pub struct ClientRect {
     pub at: (i32, i32),
     pub size: (i32, i32),
     pub floating: bool,
+    pub fullscreen: bool,
     pub hidden: bool,
     pub focus_history: i32,
     pub stable_id: u64,
@@ -86,6 +87,8 @@ struct RawClientRect {
     hidden: bool,
     #[serde(default)]
     floating: bool,
+    #[serde(default)]
+    fullscreen: u8,
     at: (i32, i32),
     size: (i32, i32),
     #[serde(default, deserialize_with = "null_as_empty")]
@@ -116,6 +119,8 @@ pub fn parse_client_rects(json: &str) -> serde_json::Result<Vec<ClientRect>> {
                 at: c.at,
                 size: c.size,
                 floating: c.floating,
+                // Bitmask: 1 is maximized, 2 is fullscreen.
+                fullscreen: c.fullscreen & 2 != 0,
                 hidden: c.hidden,
                 focus_history: c.focus_history,
                 stable_id,
@@ -304,6 +309,7 @@ mod tests {
                 at: (100, 50),
                 size: (800, 600),
                 floating: true,
+                fullscreen: false,
                 hidden: false,
                 focus_history: 1,
                 stable_id: 0x18000004,
@@ -312,5 +318,13 @@ mod tests {
         assert!(
             c[1].hidden && !c[1].floating && c[1].class.is_empty() && c[1].initial_class.is_empty()
         );
+        for (mode, want) in [(0, false), (1, false), (2, true), (3, true)] {
+            let json = json.replace(
+                r#""floating":true"#,
+                &format!(r#""floating":true,"fullscreen":{mode}"#),
+            );
+            let c = parse_client_rects(&json).unwrap();
+            assert_eq!(c[0].fullscreen, want, "{mode}");
+        }
     }
 }
