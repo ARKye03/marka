@@ -4,7 +4,7 @@ use std::time::Instant;
 
 use gpui::{
     AnyElement, App, AppContext as _, Bounds, Context, ElementId, Entity, IntoElement, Pixels,
-    Render, Subscription, Window, WindowBackgroundAppearance, WindowBounds, WindowHandle,
+    Render, Subscription, Task, Window, WindowBackgroundAppearance, WindowBounds, WindowHandle,
     WindowKind, WindowOptions, div, ease_in_out,
     layer_shell::{Anchor, KeyboardInteractivity, Layer, LayerShellOptions},
     point,
@@ -13,6 +13,7 @@ use gpui::{
 };
 use marka_ui::pointer::{OUTSIDE, clear_stale_pointer};
 use marka_ui::theme::ActiveTheme;
+use marka_ui::window_slot::{self, WindowSlot};
 
 use crate::Services;
 use crate::card::{CardMode, card};
@@ -24,37 +25,34 @@ const SLIDE: f32 = 12.;
 /// First-frame guess per card; the window is refitted to the measured stack.
 const EST_CARD: f32 = 96.;
 
-/// Opens the popup window while popups exist and removes it once the last one is gone.
-pub(crate) fn sync_window(cx: &mut App) {
-    let empty = Store::global(cx).read(cx).popups.is_empty();
-    if let Some(handle) = cx.global::<Services>().popup {
-        let alive = cx
-            .windows()
-            .iter()
-            .any(|w| w.window_id() == handle.window_id());
-        if alive && !empty {
-            return;
-        }
-        if alive {
-            let _ = handle.update(cx, |_, window, _| window.remove_window());
-        }
-        cx.global_mut::<Services>().popup = None;
-    }
-    if empty {
-        return;
-    }
-    match open(cx) {
-        Ok(handle) => cx.global_mut::<Services>().popup = Some(handle),
-        Err(e) => log::error!("open notification popups: {e}"),
-    }
+fn slot(cx: &mut App) -> &mut WindowSlot<PopupView> {
+    &mut cx.global_mut::<Services>().popup
 }
 
-fn open(cx: &mut App) -> gpui::Result<WindowHandle<PopupView>> {
+/// Opens the popup window while popups exist and removes it once the last one is gone.
+pub(crate) fn sync_window(cx: &mut App) {
+    if Store::global(cx).read(cx).popups.is_empty() {
+        window_slot::close(cx, slot);
+        return;
+    }
+    let s = slot(cx);
+    let (handle, pending) = (s.handle(), s.is_pending());
+    let alive = handle.is_some_and(|h| cx.windows().iter().any(|w| w.window_id() == h.window_id()));
+    if pending || alive {
+        return;
+    }
+    let opening = open(cx);
+    window_slot::open(cx, slot, opening, |e, _| {
+        log::error!("open notification popups: {e}")
+    });
+}
+
+fn open(cx: &mut App) -> Task<gpui::Result<WindowHandle<PopupView>>> {
     let store = Store::global(cx);
     let count = store.read(cx).popups.iter().count().max(1);
     let gap = cx.theme().shape.gap;
     let height = px(EST_CARD * count as f32);
-    cx.open_window(
+    Task::ready(cx.open_window(
         WindowOptions {
             titlebar: None,
             focus: false,
@@ -77,7 +75,7 @@ fn open(cx: &mut App) -> gpui::Result<WindowHandle<PopupView>> {
             ..Default::default()
         },
         |_, cx| cx.new(|cx| PopupView::new(store, height, cx)),
-    )
+    ))
 }
 
 pub(crate) struct PopupView {
@@ -213,7 +211,7 @@ mod tests {
     }
 
     fn handle(cx: &mut TestAppContext) -> Option<WindowHandle<PopupView>> {
-        cx.update(|cx| cx.global::<Services>().popup)
+        cx.update(|cx| slot(cx).handle())
     }
 
     fn draw(cx: &mut TestAppContext) {
@@ -251,6 +249,25 @@ mod tests {
         cx.run_until_parked();
         draw(cx);
         assert!(store.read_with(cx, |s, _| s.popups.ids().eq([3])));
+    }
+
+    #[gpui::test]
+    fn popups_gone_while_opening_leave_no_window(cx: &mut TestAppContext) {
+        let (store, _dir) = setup(cx);
+        store.update(cx, |s, cx| {
+            s.on_event(notified(note(1, Urgency::Normal)), cx)
+        });
+        assert!(cx.update(|cx| slot(cx).is_pending()));
+        let opened = cx.update(|cx| cx.windows());
+        store.update(cx, |s, cx| {
+            s.on_event(notified(note(2, Urgency::Normal)), cx)
+        });
+        assert_eq!(cx.update(|cx| cx.windows()), opened);
+
+        store.update(cx, |s, cx| s.set_center_open(true, cx));
+        cx.run_until_parked();
+        assert!(handle(cx).is_none());
+        assert!(cx.update(|cx| cx.windows().is_empty()));
     }
 
     fn fitted(cx: &mut TestAppContext) -> Pixels {

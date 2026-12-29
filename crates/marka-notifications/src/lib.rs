@@ -5,7 +5,7 @@ mod popup_view;
 pub mod popups;
 pub mod store;
 
-use gpui::{App, Global, WindowHandle};
+use gpui::{App, Global};
 use marka_ui::window_slot::{self, WindowSlot};
 use marka_ui::{commands, panel};
 
@@ -15,7 +15,7 @@ pub use store::Store;
 
 #[derive(Default)]
 struct Services {
-    popup: Option<WindowHandle<PopupView>>,
+    popup: WindowSlot<PopupView>,
     center: WindowSlot<CenterView>,
 }
 

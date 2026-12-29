@@ -7,8 +7,7 @@ use gpui::{
     Animation, AnimationExt, AnyElement, App, AppContext as _, Bounds, ClickEvent, Context, Div,
     ElementId, Entity, Hsla, IntoElement, MouseButton, MouseUpEvent, Pixels, Render, ScrollEvent,
     SharedString, Size, SpringAnimation, SpringConfig, Subscription, Task, Window,
-    WindowBackgroundAppearance, WindowBounds, WindowHandle, WindowId, WindowKind, WindowOptions,
-    div, img,
+    WindowBackgroundAppearance, WindowBounds, WindowKind, WindowOptions, div, img,
     layer_shell::{KeyboardInteractivity, Layer, LayerShellOptions},
     point,
     prelude::*,
@@ -21,11 +20,12 @@ use marka_ui::pointer::clear_stale_pointer;
 use marka_ui::settings_store::{self, SettingsStore};
 use marka_ui::theme::{ActiveTheme, Theme};
 use marka_ui::widgets::pill;
+use marka_ui::window_slot;
 
 use crate::geometry::{
     DOT, DOT_ROW, ICON, SLOT, Surface, anchor, divider_width, margin, surface_thickness,
 };
-use crate::menu::{self, DockMenu};
+use crate::menu;
 use crate::model::{AppKey, DockItem, ScrollAccum, is_empty_dock};
 use crate::reveal::{HIDE_DELAY_MS, Reveal, SHOW_DELAY_MS, Slide};
 use crate::store::DockStore;
@@ -61,7 +61,6 @@ pub(crate) struct Dock {
     animate: bool,
     show_task: Option<Task<()>>,
     hide_task: Option<Task<()>>,
-    menu: Option<WindowHandle<DockMenu>>,
     /// Item bounds in window coordinates from the last prepaint, divider excluded.
     item_bounds: Rc<RefCell<Vec<Bounds<Pixels>>>>,
     scroll: ScrollAccum,
@@ -112,7 +111,6 @@ impl Dock {
             animate,
             show_task: None,
             hide_task: None,
-            menu: None,
             item_bounds: Rc::default(),
             scroll: ScrollAccum::default(),
             _subscriptions: subscriptions,
@@ -251,29 +249,29 @@ impl Dock {
             }
         };
         let store = self.store.clone();
-        let opened = menu::open(cx, store, dock, key, self.position, center.into(), display);
-        if let Some(handle) = opened {
-            self.menu = Some(handle);
-            self.set_menu_open(true, window, cx);
-        }
+        let Some(opening) = menu::open(cx, store, dock, key, self.position, center.into(), display)
+        else {
+            return;
+        };
+        self.set_menu_open(true, window, cx);
+        window_slot::open(cx, menu::slot, opening, move |e, cx| {
+            log::error!("dock: cannot open menu: {e}");
+            let _ = dock.update(cx, |dock, window, cx| dock.set_menu_open(false, window, cx));
+        });
     }
 
     fn close_menu(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if let Some(handle) = self.menu.take() {
-            let _ = handle.update(cx, |menu, window, cx| menu.close(window, cx));
+        let slot = menu::slot(cx);
+        if slot.is_pending() || slot.handle().is_some() {
+            window_slot::close(cx, menu::slot);
             self.set_menu_open(false, window, cx);
         }
     }
 
     /// A menu closed itself; ignored when it was already replaced.
-    pub(crate) fn menu_closed(
-        &mut self,
-        id: WindowId,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        if self.menu.is_some_and(|h| h.window_id() == id) {
-            self.menu = None;
+    pub(crate) fn menu_closed(&mut self, serial: u64, window: &mut Window, cx: &mut Context<Self>) {
+        if menu::is_current(cx, serial) {
+            menu::slot(cx).clear();
             self.set_menu_open(false, window, cx);
         }
     }
@@ -668,7 +666,7 @@ pub(crate) fn open(cx: &mut App) {
     let applied = surface(&store.read(cx).items, position, visibility, cx);
     let shape = cx.theme().shape;
     menu::bind_keys(cx);
-    let opened = cx.open_window(
+    let opening = Task::ready(cx.open_window(
         WindowOptions {
             titlebar: None,
             window_bounds: Some(WindowBounds::Windowed(Bounds {
@@ -693,17 +691,113 @@ pub(crate) fn open(cx: &mut App) {
         |window, cx| {
             cx.new(|cx| Dock::new(store, position, visibility, animate, applied, window, cx))
         },
-    );
-    if let Err(e) = opened {
-        log::error!("dock: cannot open window: {e}");
-    }
+    ));
+    cx.spawn(async move |_| {
+        if let Err(e) = opening.await {
+            log::error!("dock: cannot open window: {e}");
+        }
+    })
+    .detach();
 }
 
 #[cfg(test)]
 mod tests {
-    use gpui::SpringState;
+    use gpui::{SpringState, TestAppContext, WindowHandle};
+    use marka_apps::parse_entry;
 
     use super::*;
+    use crate::menu::DockMenu;
+
+    fn open_dock(cx: &mut TestAppContext) -> WindowHandle<Dock> {
+        let src = "[Desktop Entry]\nType=Application\nName=App\nExec=app\n";
+        let app = Arc::new(parse_entry("app.desktop", src, "Hyprland").unwrap());
+        let store = cx.new(|cx| DockStore::for_test(vec![app], vec!["app.desktop".into()], cx));
+        let (pos, vis) = (Position::Bottom, Visibility::Always);
+        let dock = cx.update(|cx| {
+            marka_ui::theme::apply(cx, marka_ui::theme::builtin(), Default::default());
+            let applied = surface(&store.read(cx).items, pos, vis, cx);
+            cx.open_window(WindowOptions::default(), |window, cx| {
+                cx.new(|cx| Dock::new(store, pos, vis, false, applied, window, cx))
+            })
+            .unwrap()
+        });
+        cx.run_until_parked();
+        cx.update_window(dock.into(), |_, window, cx| window.draw(cx).clear(cx))
+            .unwrap();
+        dock
+    }
+
+    fn request_menu(cx: &mut App, dock: WindowHandle<Dock>) {
+        dock.update(cx, |dock, window, cx| dock.open_menu(0, window, cx))
+            .unwrap();
+        assert!(menu::slot(cx).is_pending());
+    }
+
+    fn menus(cx: &App) -> Vec<WindowHandle<DockMenu>> {
+        cx.windows()
+            .iter()
+            .filter_map(|w| w.downcast::<DockMenu>())
+            .collect()
+    }
+
+    /// Whether an open menu keeps the dock from hiding.
+    fn held(cx: &mut App, dock: WindowHandle<Dock>) -> bool {
+        dock.update(cx, |dock, _, _| {
+            dock.reveal.enter();
+            let epoch = dock.reveal.leave();
+            !dock.reveal.hide_if(epoch)
+        })
+        .unwrap()
+    }
+
+    #[gpui::test]
+    fn menu_closed_while_opening_leaves_no_window(cx: &mut TestAppContext) {
+        let dock = open_dock(cx);
+        cx.update(|cx| {
+            request_menu(cx, dock);
+            assert!(held(cx, dock));
+            dock.update(cx, |dock, window, cx| dock.close_menu(window, cx))
+                .unwrap();
+            assert!(!held(cx, dock));
+        });
+        cx.run_until_parked();
+        cx.update(|cx| assert!(menus(cx).is_empty()));
+    }
+
+    #[gpui::test]
+    fn menu_closing_itself_while_opening_releases_the_dock(cx: &mut TestAppContext) {
+        let dock = open_dock(cx);
+        cx.update(|cx| {
+            request_menu(cx, dock);
+            menus(cx)[0]
+                .update(cx, |menu, window, cx| menu.close(window, cx))
+                .unwrap();
+        });
+        cx.run_until_parked();
+        cx.update(|cx| {
+            assert!(!held(cx, dock));
+            assert!(menu::slot(cx).handle().is_none());
+        });
+    }
+
+    #[gpui::test]
+    fn late_close_of_a_replaced_menu_is_ignored(cx: &mut TestAppContext) {
+        let dock = open_dock(cx);
+        cx.update(|cx| request_menu(cx, dock));
+        cx.run_until_parked();
+        cx.update(|cx| {
+            menus(cx)[0]
+                .update(cx, |menu, window, cx| menu.close(window, cx))
+                .unwrap();
+            request_menu(cx, dock);
+        });
+        cx.run_until_parked();
+        cx.update(|cx| {
+            assert!(held(cx, dock));
+            assert_eq!(menu::slot(cx).handle().as_slice(), menus(cx));
+            assert_eq!(menus(cx).len(), 1);
+        });
+    }
 
     fn step_spring(mut state: SpringState, target: f32, frames: usize) -> Vec<SpringState> {
         (0..frames)

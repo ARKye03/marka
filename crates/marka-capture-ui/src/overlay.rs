@@ -1,6 +1,6 @@
 use gpui::{
     App, Bounds, Context, FocusHandle, IntoElement, KeyBinding, MouseButton, MouseDownEvent,
-    MouseMoveEvent, MouseUpEvent, ObjectFit, Pixels, Render, Subscription, Window,
+    MouseMoveEvent, MouseUpEvent, ObjectFit, Pixels, Render, Subscription, Task, Window,
     WindowBackgroundAppearance, WindowBounds, WindowHandle, WindowKind, WindowOptions, actions,
     black, div, img,
     layer_shell::{Anchor, KeyboardInteractivity, Layer, LayerShellOptions},
@@ -18,7 +18,7 @@ use marka_i18n::{Msg, tr};
 use marka_ui::theme::{ActiveTheme, Theme};
 
 use crate::freeze::{self, Scene};
-use crate::services::state;
+use crate::services::{overlay_slot, state};
 use crate::{recording, shot, toolbar};
 
 actions!(capture_overlay, [Cancel, Commit]);
@@ -69,7 +69,7 @@ pub fn open_window(
     scene: Scene,
     mode: Option<Mode>,
     delay: Option<u32>,
-) -> gpui::Result<WindowHandle<Overlay>> {
+) -> Task<gpui::Result<WindowHandle<Overlay>>> {
     // Anchored on all four edges the compositor sets the real size; the monitor's logical size
     // is only the initial request.
     let requested = scene
@@ -77,7 +77,7 @@ pub fn open_window(
         .as_ref()
         .map(|m| size(px(m.width as f32 / m.scale), px(m.height as f32 / m.scale)))
         .unwrap_or_default();
-    let handle = cx.open_window(
+    Task::ready(cx.open_window(
         WindowOptions {
             titlebar: None,
             window_bounds: Some(WindowBounds::Windowed(Bounds {
@@ -97,9 +97,7 @@ pub fn open_window(
             ..Default::default()
         },
         |window, cx| cx.new(|cx| Overlay::new(scene, mode, delay, window, cx)),
-    )?;
-    state(cx).update(cx, |c, _| c.overlay = Some(handle.into()));
-    Ok(handle)
+    ))
 }
 
 pub struct Overlay {
@@ -199,7 +197,7 @@ impl Overlay {
     }
 
     pub(crate) fn close(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        state(cx).update(cx, |c, _| c.overlay = None);
+        overlay_slot(cx).clear();
         self.dismiss(window);
     }
 
@@ -635,6 +633,7 @@ mod tests {
     use gpui::{Modifiers, RenderImage, TestAppContext, VisualTestContext};
     use marka_capture::frame::Format;
     use marka_capture::windows::Candidate;
+    use marka_ui::window_slot;
 
     use super::*;
     use crate::services::{Capture, State};
@@ -683,9 +682,12 @@ mod tests {
             cx.set_global(State(capture));
             bind_keys(cx);
         });
-        let handle = cx
-            .update(|cx| open_window(cx, scene, Some(mode), None))
-            .unwrap();
+        cx.update(|cx| {
+            let opening = open_window(cx, scene, Some(mode), None);
+            window_slot::open(cx, overlay_slot, opening, |e, _| panic!("{e}"));
+        });
+        cx.run_until_parked();
+        let handle = cx.update(|cx| overlay_slot(cx).handle()).unwrap();
         let vcx = VisualTestContext::from_window(handle.into(), cx).into_mut();
         draw(vcx);
         (handle, vcx)
@@ -708,6 +710,36 @@ mod tests {
         vcx.simulate_keystrokes("escape");
         vcx.run_until_parked();
         assert_eq!(vcx.cx.update(|cx| cx.windows().len()), 0);
+        assert!(image.upgrade().is_none());
+        assert!(vcx.cx.update(|cx| overlay_slot(cx).handle().is_none()));
+    }
+
+    #[gpui::test]
+    fn close_overlay_drops_the_image_of_an_open_window(cx: &mut TestAppContext) {
+        let (scene, image) = scene(None);
+        let (_, vcx) = open(cx, scene, Mode::ShotRegion);
+        assert!(vcx.cx.update(freeze::close_overlay));
+        vcx.cx.run_until_parked();
+        assert_eq!(vcx.cx.update(|cx| cx.windows().len()), 0);
+        assert!(image.upgrade().is_none());
+        assert!(!vcx.cx.update(freeze::close_overlay));
+    }
+
+    #[gpui::test]
+    fn overlay_closed_while_opening_leaves_no_window(cx: &mut TestAppContext) {
+        let (scene, image) = scene(None);
+        cx.update(|cx| {
+            marka_ui::theme::apply(cx, marka_ui::theme::builtin(), marka_settings::Mode::Dark);
+            let capture = cx.new(|_| Capture::new(Default::default(), None));
+            cx.set_global(State(capture));
+            let opening = open_window(cx, scene, None, None);
+            window_slot::open(cx, overlay_slot, opening, |e, _| panic!("{e}"));
+            assert!(overlay_slot(cx).is_pending());
+            assert!(freeze::close_overlay(cx));
+            assert!(!freeze::close_overlay(cx));
+        });
+        cx.run_until_parked();
+        assert_eq!(cx.update(|cx| cx.windows().len()), 0);
         assert!(image.upgrade().is_none());
     }
 

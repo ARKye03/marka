@@ -2,7 +2,7 @@ use std::sync::Arc;
 
 use gpui::{
     App, Bounds, Context, FocusHandle, IntoElement, KeyBinding, MouseButton, MouseMoveEvent,
-    MouseUpEvent, ObjectFit, Pixels, Point, Render, RenderImage, Subscription, Window,
+    MouseUpEvent, ObjectFit, Pixels, Point, Render, RenderImage, Subscription, Task, Window,
     WindowBackgroundAppearance, WindowBounds, WindowHandle, WindowKind, WindowOptions, actions,
     div, img,
     layer_shell::{Anchor, KeyboardInteractivity, Layer, LayerShellOptions},
@@ -15,7 +15,7 @@ use marka_compositor::Output;
 use marka_ui::settings_store::settings;
 use marka_ui::theme::{ActiveTheme, Theme};
 
-use crate::services::{Picker, copy};
+use crate::services::{copy, slot};
 use crate::{format, grid, pixel, to_physical};
 
 actions!(colourpicker, [Cancel]);
@@ -38,12 +38,12 @@ pub(crate) fn open(
     frame: Frame,
     image: Arc<RenderImage>,
     monitor: Option<&Output>,
-) -> gpui::Result<WindowHandle<Overlay>> {
+) -> Task<gpui::Result<WindowHandle<Overlay>>> {
     // All four anchors let the compositor set the real size; this is only the initial request.
     let requested = monitor
         .map(|m| size(px(m.width as f32 / m.scale), px(m.height as f32 / m.scale)))
         .unwrap_or_default();
-    cx.open_window(
+    Task::ready(cx.open_window(
         WindowOptions {
             titlebar: None,
             window_bounds: Some(WindowBounds::Windowed(Bounds {
@@ -64,7 +64,7 @@ pub(crate) fn open(
             ..Default::default()
         },
         |window, cx| cx.new(|cx| Overlay::new(frame, image, window, cx)),
-    )
+    ))
 }
 
 pub struct Overlay {
@@ -99,7 +99,7 @@ impl Overlay {
     }
 
     fn close(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        cx.global_mut::<Picker>().window = None;
+        slot(cx).clear();
         self.dismiss(window);
     }
 
@@ -241,6 +241,7 @@ impl Render for Overlay {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::services::Picker;
 
     #[test]
     fn loupe_sits_right_below_the_cursor() {
@@ -268,7 +269,7 @@ mod tests {
     }
 
     #[gpui::test]
-    fn escape_closes_overlay(cx: &mut gpui::TestAppContext) {
+    async fn escape_closes_overlay(cx: &mut gpui::TestAppContext) {
         use marka_capture::frame::Format;
         let frame = Frame {
             width: 4,
@@ -284,7 +285,7 @@ mod tests {
             cx.set_global(Picker::default());
             bind_keys(cx);
         });
-        let handle = cx.update(|cx| open(cx, frame, image, None)).unwrap();
+        let handle = cx.update(|cx| open(cx, frame, image, None)).await.unwrap();
         let vcx = gpui::VisualTestContext::from_window(handle.into(), cx).into_mut();
         vcx.run_until_parked();
         vcx.update(|window, cx| window.draw(cx).clear(cx));

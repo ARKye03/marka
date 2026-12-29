@@ -100,7 +100,14 @@ fn run_shell() -> ExitCode {
             marka_caffeine::init(cx);
             marka_capture_ui::init(cx);
             marka_colourpicker::init(cx);
-            open_bar(cx).expect("open bar");
+            let bar = open_bar(cx);
+            cx.spawn(async move |_| {
+                if let Err(e) = bar.await {
+                    log::error!("open bar: {e}");
+                    std::process::exit(1);
+                }
+            })
+            .detach();
             marka_runner::init(cx);
             marka_dock::init(cx);
             marka_overview::init(cx);

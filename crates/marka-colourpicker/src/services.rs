@@ -1,7 +1,7 @@
 use std::sync::Arc;
 use std::time::Duration;
 
-use gpui::{App, Global, RenderImage, WindowHandle};
+use gpui::{App, Global, RenderImage};
 use image::{ImageBuffer, Rgba};
 use marka_capture::desktop::{Desktop, Note};
 use marka_capture::frame::Frame;
@@ -10,6 +10,7 @@ use marka_compositor::{Compositor, Output};
 use marka_i18n::{Msg, tr, trf};
 use marka_system::{Clipboard, bounded};
 use marka_ui::commands::register_window;
+use marka_ui::window_slot::{self, WindowSlot};
 
 use crate::overlay::{self, Overlay};
 
@@ -19,13 +20,17 @@ const DBUS_LIMIT: Duration = Duration::from_secs(5);
 
 #[derive(Default)]
 pub(crate) struct Picker {
-    pub window: Option<WindowHandle<Overlay>>,
-    pub pending: bool,
+    pub window: WindowSlot<Overlay>,
+    pub capturing: bool,
     pub clipboard: Option<Arc<Clipboard>>,
     pub desktop: Option<Arc<Desktop>>,
 }
 
 impl Global for Picker {}
+
+pub(crate) fn slot(cx: &mut App) -> &mut WindowSlot<Overlay> {
+    &mut cx.global_mut::<Picker>().window
+}
 
 pub fn init(cx: &mut App) {
     cx.set_global(Picker::default());
@@ -71,41 +76,44 @@ pub fn toggle(cx: &mut App) {
             Err(e) => Err(e),
         };
         cx.update(|cx| {
-            cx.global_mut::<Picker>().pending = false;
-            let opened = shot.and_then(|(frame, image)| {
-                overlay::open(cx, frame, image, monitor.as_ref()).map_err(|e| e.to_string())
-            });
-            match opened {
-                Ok(handle) => cx.global_mut::<Picker>().window = Some(handle),
-                Err(e) => notify(
-                    cx,
-                    Note {
-                        summary: tr(Msg::ColourpickerUnavailable).into(),
-                        body: e,
-                        image: None,
-                        file_actions: false,
-                    },
-                ),
+            cx.global_mut::<Picker>().capturing = false;
+            match shot {
+                Ok((frame, image)) => {
+                    let opening = overlay::open(cx, frame, image, monitor.as_ref());
+                    window_slot::open(cx, slot, opening, |e, cx| unavailable(cx, e.to_string()));
+                }
+                Err(e) => unavailable(cx, e),
             }
         });
     })
     .detach();
 }
 
-/// False when the overlay is open or a capture is already in flight.
+fn unavailable(cx: &mut App, body: String) {
+    notify(
+        cx,
+        Note {
+            summary: tr(Msg::ColourpickerUnavailable).into(),
+            body,
+            image: None,
+            file_actions: false,
+        },
+    );
+}
+
+/// False when the overlay is open or opening, or a capture is already in flight.
 pub(crate) fn begin_open(p: &mut Picker) -> bool {
-    if p.window.is_some() || p.pending {
+    if p.capturing || p.window.is_pending() || p.window.handle().is_some() {
         return false;
     }
-    p.pending = true;
+    p.capturing = true;
     true
 }
 
 pub(crate) fn close(cx: &mut App) -> bool {
-    let Some(handle) = cx.global_mut::<Picker>().window.take() else {
-        return false;
-    };
-    handle.update(cx, |o, window, _| o.dismiss(window)).is_ok()
+    let handle = slot(cx).handle();
+    let dismissed = handle.is_some_and(|h| h.update(cx, |o, window, _| o.dismiss(window)).is_ok());
+    window_slot::close(cx, slot) || dismissed
 }
 
 pub(crate) fn copy(cx: &mut App, value: String) {
@@ -191,14 +199,14 @@ mod tests {
     }
 
     #[test]
-    fn second_open_while_pending_is_ignored() {
+    fn second_open_while_capturing_is_ignored() {
         let mut p = Picker::default();
         assert!(begin_open(&mut p));
         assert!(!begin_open(&mut p));
     }
 
     #[gpui::test]
-    fn open_is_ignored_while_window_exists(cx: &mut gpui::TestAppContext) {
+    fn open_is_ignored_while_window_opens_or_exists(cx: &mut gpui::TestAppContext) {
         use marka_capture::frame::Format;
         let frame = Frame {
             width: 1,
@@ -210,13 +218,20 @@ mod tests {
         let image = Arc::new(render_image(&frame).unwrap());
         cx.update(|cx| {
             marka_ui::theme::apply(cx, marka_ui::theme::builtin(), marka_settings::Mode::Dark);
-            let handle = overlay::open(cx, frame, image, None).unwrap();
-            let mut p = Picker {
-                window: Some(handle),
-                ..Default::default()
-            };
-            assert!(!begin_open(&mut p));
-            assert!(!p.pending);
+            cx.set_global(Picker::default());
+            let opening = overlay::open(cx, frame, image, None);
+            window_slot::open(cx, slot, opening, |e, _| panic!("{e}"));
+            assert!(slot(cx).is_pending());
+            assert!(!begin_open(cx.global_mut::<Picker>()));
+        });
+        cx.run_until_parked();
+        cx.update(|cx| {
+            assert!(slot(cx).handle().is_some());
+            assert!(!begin_open(cx.global_mut::<Picker>()));
+            assert!(!cx.global::<Picker>().capturing);
+            assert!(close(cx));
+            assert!(!close(cx));
+            assert!(begin_open(cx.global_mut::<Picker>()));
         });
     }
 }
