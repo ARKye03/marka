@@ -5,6 +5,7 @@ use gpui::{AnyElement, Hsla, IntoElement, RenderImage, div, img, prelude::*, px,
 use image::{Frame, ImageFormat, RgbaImage};
 use marka_apps::icons;
 use marka_sni::{Icon, Item, Pixmap, argb_to_bgra, best};
+use marka_ui::scaled_img::scaled_img;
 
 pub(crate) const ICON_PX: i32 = 22;
 
@@ -111,7 +112,7 @@ pub(crate) fn icon_element(icon: &TrayIcon, side: f32, color: Hsla) -> AnyElemen
             .into_any_element()
     };
     let inner = match icon {
-        TrayIcon::Path(p) => img(p.clone())
+        TrayIcon::Path(p) => scaled_img(p.clone(), px(side))
             .size_full()
             .with_fallback(generic)
             .into_any_element(),

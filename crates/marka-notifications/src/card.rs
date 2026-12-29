@@ -11,6 +11,7 @@ use gpui::{
 use image::{Frame, RgbaImage};
 use marka_apps::icons;
 use marka_notifd::model::{Icon, Markup, Notification, Thumb, Urgency, is_icon_name};
+use marka_ui::scaled_img::scaled_img;
 use marka_ui::theme::Theme;
 use marka_ui::widgets::icon;
 
@@ -124,7 +125,7 @@ fn icon_element(i: CardIcon, color: Hsla) -> AnyElement {
             .into_any_element()
     };
     match i {
-        CardIcon::Path(p) => img(p)
+        CardIcon::Path(p) => scaled_img(p, px(ICON_SIZE))
             .size(px(ICON_SIZE))
             .flex_none()
             .with_fallback(bell)

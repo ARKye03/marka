@@ -4,6 +4,11 @@ use std::sync::OnceLock;
 const SIZE: u16 = 32;
 
 pub fn resolve(icon_name: &str) -> Option<PathBuf> {
+    resolve_sized(icon_name, SIZE)
+}
+
+/// Prefers the file made for `size`, then the closest one.
+pub fn resolve_sized(icon_name: &str, size: u16) -> Option<PathBuf> {
     if icon_name.starts_with('/') {
         let p = Path::new(icon_name);
         return p.exists().then(|| p.to_path_buf());
@@ -14,7 +19,7 @@ pub fn resolve(icon_name: &str) -> Option<PathBuf> {
     // No `.with_cache()`: its process-global cache never expires, so rebuilds would go stale.
     // The library already falls back to hicolor.
     freedesktop_icons::lookup(icon_name)
-        .with_size(SIZE)
+        .with_size(size)
         .with_theme(theme)
         .find()
 }
@@ -54,6 +59,7 @@ pub fn pixels_to_bgra(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::testutil::TempDir;
 
     #[test]
     fn missing_absolute_path_is_none() {
@@ -64,6 +70,43 @@ mod tests {
     fn absolute_path_used_as_is() {
         let exe = std::env::current_exe().unwrap();
         assert_eq!(resolve(exe.to_str().unwrap()), Some(exe));
+    }
+
+    /// Theme directories are read from the environment once per process, so this runs itself
+    /// again with its own.
+    #[test]
+    fn sized_lookup_picks_the_matching_file() {
+        const DIR: &str = "MARKA_TEST_ICON_DIR";
+        if let Some(dir) = std::env::var_os(DIR) {
+            let file = |size| Path::new(&dir).join(format!("icons/hicolor/{size}/apps/app.png"));
+            assert_eq!(resolve("app"), Some(file("32x32")));
+            assert_eq!(resolve_sized("app", 128), Some(file("128x128")));
+            return;
+        }
+        let dir = TempDir::new("icon-size");
+        let theme = dir.path().join("icons/hicolor");
+        let mut index =
+            "[Icon Theme]\nName=Hicolor\nDirectories=32x32/apps,128x128/apps\n".to_owned();
+        for size in [32, 128] {
+            let apps = theme.join(format!("{size}x{size}/apps"));
+            std::fs::create_dir_all(&apps).unwrap();
+            std::fs::write(apps.join("app.png"), b"").unwrap();
+            index += &format!("\n[{size}x{size}/apps]\nSize={size}\nType=Threshold\n");
+        }
+        std::fs::write(theme.join("index.theme"), index).unwrap();
+        let out = std::process::Command::new(std::env::current_exe().unwrap())
+            .args([
+                "--exact",
+                "icons::tests::sized_lookup_picks_the_matching_file",
+            ])
+            .env(DIR, dir.path())
+            .env("HOME", dir.path())
+            .env("XDG_DATA_HOME", dir.path())
+            .env("XDG_DATA_DIRS", dir.path())
+            .output()
+            .unwrap();
+        let log = String::from_utf8_lossy(&out.stdout);
+        assert!(out.status.success() && log.contains("1 passed"), "{log}");
     }
 
     #[test]

@@ -3,13 +3,14 @@ use std::path::PathBuf;
 
 use gpui::{
     AnyElement, AppContext as _, Context, Div, Entity, Hsla, IntoElement, Render, Subscription,
-    Window, div, img, prelude::*, px,
+    Window, div, prelude::*, px,
 };
 use marka_apps::icons::resolve;
 use marka_audio::{Device, Kind, Origin, Snapshot, Stream, Target, display_fraction};
 use marka_i18n::{Msg, tr};
 use marka_ui::{
     popover::{menu_item, menu_label, popover},
+    scaled_img::scaled_img,
     settings_store,
     slider::{Slider, SliderEvent},
     theme::{self, ActiveTheme, Theme},
@@ -237,7 +238,7 @@ fn percent_label(text: String) -> Div {
 fn app_icon(path: Option<PathBuf>, color: Hsla) -> AnyElement {
     let fallback = move || icon("icons/media.svg", color).into_any_element();
     match path {
-        Some(p) => img(p)
+        Some(p) => scaled_img(p, px(theme::ICON))
             .size(px(theme::ICON))
             .flex_none()
             .with_fallback(fallback)

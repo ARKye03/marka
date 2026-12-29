@@ -4865,6 +4865,7 @@ version = "0.1.0"
 dependencies = [
  "anyhow",
  "gpui",
+ "image",
  "log",
  "marka-i18n",
  "marka-ipc",

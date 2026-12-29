@@ -5,6 +5,8 @@ use std::path::{Path, PathBuf};
 use crate::entry::{AppEntry, parse_entry};
 use crate::icons;
 
+/// Covers a hovered dock icon on a scale 2 output.
+const ICON_SIZE: u16 = 128;
 const MAX_DEPTH: usize = 8;
 
 #[derive(Debug, Clone, PartialEq)]
@@ -74,7 +76,10 @@ pub fn scan(dirs: &[PathBuf], opts: &ScanOptions) -> Vec<AppEntry> {
             if app.terminal && !opts.terminal_exec {
                 continue;
             }
-            app.icon = app.icon_name.as_deref().and_then(icons::resolve);
+            app.icon = app
+                .icon_name
+                .as_deref()
+                .and_then(|name| icons::resolve_sized(name, ICON_SIZE));
             apps.push(app);
         }
     }

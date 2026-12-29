@@ -7,7 +7,7 @@ use gpui::{
     Animation, AnimationExt, AnyElement, App, AppContext as _, Bounds, ClickEvent, Context, Div,
     ElementId, Entity, Hsla, IntoElement, MouseButton, MouseUpEvent, Pixels, Render, ScrollEvent,
     SharedString, Size, SpringAnimation, SpringConfig, Subscription, Task, Window,
-    WindowBackgroundAppearance, WindowBounds, WindowKind, WindowOptions, div, img,
+    WindowBackgroundAppearance, WindowBounds, WindowKind, WindowOptions, div,
     layer_shell::{KeyboardInteractivity, Layer, LayerShellOptions},
     point,
     prelude::*,
@@ -17,6 +17,7 @@ use marka_apps::AppEntry;
 use marka_i18n::{Msg, tr};
 use marka_settings::{DockSettings, Position, Visibility};
 use marka_ui::pointer::clear_stale_pointer;
+use marka_ui::scaled_img::scaled_img;
 use marka_ui::settings_store::{self, SettingsStore};
 use marka_ui::theme::{ActiveTheme, Theme};
 use marka_ui::widgets::pill;
@@ -656,7 +657,7 @@ fn icon_element(entry: Option<&AppEntry>, color: Hsla) -> Div {
             .into_any_element()
     };
     let inner = match entry.and_then(|e| e.icon.clone()) {
-        Some(path) => img(path)
+        Some(path) => scaled_img(path, px(SLOT))
             .size_full()
             .with_fallback(generic)
             .into_any_element(),

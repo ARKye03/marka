@@ -6,6 +6,7 @@ edition.workspace = true
 [dependencies]
 anyhow = "1"
 gpui.workspace = true
+image = { version = "0.25", default-features = false, features = ["bmp", "gif", "ico", "jpeg", "png", "webp"] }
 marka-i18n = { path = "../marka-i18n" }
 marka-ipc = { path = "../marka-ipc" }
 marka-settings = { path = "../marka-settings" }

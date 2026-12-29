@@ -19,6 +19,7 @@ use marka_capture_ui::thumbnail::render_image;
 use marka_compositor::{Action, Change, Compositor, Kind, WORKSPACE_COUNT, Window as CompWindow};
 use marka_i18n::{Msg, tr};
 use marka_runner::AppIndex;
+use marka_ui::scaled_img::scaled_img;
 use marka_ui::theme::{ActiveTheme, WORKSPACE_ICONS};
 use marka_ui::widgets::icon;
 use smol::lock::Semaphore;
@@ -346,7 +347,7 @@ fn app_icon_el(path: Option<PathBuf>, size_px: f32, color: gpui::Hsla) -> AnyEle
             .into_any_element()
     };
     match path {
-        Some(p) => img(p)
+        Some(p) => scaled_img(p, px(size_px))
             .size(px(size_px))
             .flex_none()
             .with_fallback(generic)

@@ -22,6 +22,7 @@ use marka_system::{
     clipboard::{Entry, LIST_LIMIT},
 };
 use marka_ui::{
+    scaled_img::scaled_img,
     theme::{ActiveTheme, Theme},
     widgets::pill,
 };
@@ -984,7 +985,7 @@ fn row_icon(icon: RowIcon, fallback: &'static str, color: Hsla) -> AnyElement {
             .into_any_element()
     };
     match icon {
-        RowIcon::Path(p) => img(p)
+        RowIcon::Path(p) => scaled_img(p, px(ICON_SIZE))
             .size(px(ICON_SIZE))
             .flex_none()
             .with_fallback(generic)

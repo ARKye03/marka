@@ -1,13 +1,14 @@
 use std::path::PathBuf;
 
 use gpui::{
-    AnyElement, ClickEvent, Context, Div, Hsla, IntoElement, SharedString, div, img, prelude::*, px,
+    AnyElement, ClickEvent, Context, Div, Hsla, IntoElement, SharedString, div, prelude::*, px,
 };
 use marka_gamma::Status;
 use marka_i18n::{Msg, tr};
 use marka_system::degraded_message;
 use marka_ui::{
     commands,
+    scaled_img::scaled_img,
     segmented::segmented,
     session::{confirm_accepts, row_actions},
     theme::{ActiveTheme, Palette},
@@ -306,7 +307,7 @@ fn avatar(path: Option<PathBuf>, initials: SharedString, p: Palette) -> AnyEleme
         return initials_circle(initials, p).into_any_element();
     };
     let (a, b) = (initials.clone(), initials);
-    img(path)
+    scaled_img(path, px(AVATAR))
         .size(px(AVATAR))
         .flex_none()
         .rounded_full()
