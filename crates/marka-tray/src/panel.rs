@@ -1,5 +1,7 @@
+use std::cell::Cell;
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
+use std::rc::Rc;
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -26,7 +28,7 @@ use crate::menu::{
     Load, MenuView, ROW_H, item_gone, missing_icons, resolve_menu_icon, row, separator,
 };
 use crate::model::{Entry, Tray};
-use crate::{Services, right_margin};
+use crate::{Services, right_margin, tip};
 
 actions!(tray, [Close]);
 
@@ -40,7 +42,7 @@ const CELL: f32 = 40.;
 const LINE: f32 = 20.;
 const MENU_W: f32 = 280.;
 const MENU_MAX_H: f32 = 480.;
-const TOOLTIP_MAX_W: f32 = 280.;
+const TOOLTIP_DELAY: Duration = Duration::from_millis(500);
 // Matches the scroll step SNI expects: one wheel notch.
 const NOTCH: f32 = 120.;
 
@@ -223,6 +225,14 @@ async fn perform(host: Host, id: ItemId, act: Act) -> Result<(), String> {
     }
 }
 
+/// The hovered cell, from the moment its tooltip is scheduled.
+struct Hover {
+    id: ItemId,
+    ix: usize,
+    bounds: Bounds<Pixels>,
+    _delay: Task<()>,
+}
+
 pub(crate) struct TrayPanel {
     tray: gpui::Entity<Tray>,
     page: Page,
@@ -239,6 +249,7 @@ pub(crate) struct TrayPanel {
     was_active: bool,
     window_hovered: bool,
     dismiss_task: Option<Task<()>>,
+    hover: Option<Hover>,
     /// Layer-shell right margin the panel was opened with.
     margin: f32,
     _subscriptions: [Subscription; 2],
@@ -269,6 +280,14 @@ impl TrayPanel {
                 {
                     this.leave_menu(window, cx);
                 }
+                let entries = &tray.read(cx).entries;
+                if this
+                    .hover
+                    .as_ref()
+                    .is_some_and(|h| entries.get(h.ix).is_none_or(|e| e.item.id != h.id))
+                {
+                    this.hide_tip(cx);
+                }
                 cx.notify();
             }),
         ];
@@ -284,6 +303,7 @@ impl TrayPanel {
             was_active: false,
             window_hovered: false,
             dismiss_task: None,
+            hover: None,
             margin,
             _subscriptions: subscriptions,
         }
@@ -300,7 +320,54 @@ impl TrayPanel {
         }));
     }
 
+    fn show_tip(
+        &mut self,
+        id: ItemId,
+        ix: usize,
+        bounds: Bounds<Pixels>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.hide_tip(cx);
+        let delay = cx.spawn_in(window, async move |this, cx| {
+            cx.background_executor().timer(TOOLTIP_DELAY).await;
+            let _ = this.update_in(cx, |this, window, cx| this.open_tip(window, cx));
+        });
+        self.hover = Some(Hover {
+            id,
+            ix,
+            bounds,
+            _delay: delay,
+        });
+    }
+
+    fn open_tip(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(hover) = &self.hover else {
+            return;
+        };
+        let Some(entry) = self.tray.read(cx).get(&hover.id) else {
+            return;
+        };
+        let text = entry.item.tooltip_text();
+        let text = text.trim();
+        if !text.is_empty() {
+            tip::open(
+                SharedString::from(text.to_owned()),
+                hover.bounds,
+                window,
+                cx,
+            );
+        }
+    }
+
+    fn hide_tip(&mut self, cx: &mut Context<Self>) {
+        if self.hover.take().is_some() {
+            tip::close(cx);
+        }
+    }
+
     fn close(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.hide_tip(cx);
         let me = window.window_handle().window_id();
         let services = cx.global_mut::<Services>();
         if services.panel.handle().is_some_and(|h| h.window_id() == me) {
@@ -576,9 +643,10 @@ impl TrayPanel {
             Some(a) if e.item.status == Status::NeedsAttention => a,
             _ => &e.icons.icon,
         };
-        let tip = SharedString::from(e.item.tooltip_text());
-        let (click_id, aux_id, scroll_id) = (id.clone(), id.clone(), id);
-        div()
+        let (click_id, aux_id, scroll_id) = (id.clone(), id.clone(), id.clone());
+        let bounds = Rc::new(Cell::new(Bounds::default()));
+        let hover_bounds = bounds.clone();
+        let cell = div()
             .id(ElementId::NamedInteger("tray-item".into(), ix as u64))
             .relative()
             .flex()
@@ -589,7 +657,17 @@ impl TrayPanel {
             .rounded(px(t.shape.inner_radius().max(4.)))
             .cursor_pointer()
             .hover(|s| s.bg(t.palette.foreground.opacity(0.12)))
-            .tooltip(move |_, cx| cx.new(|_| Tip(tip.clone())).into())
+            .on_hover(cx.listener(move |this, hovered: &bool, window, cx| {
+                if *hovered {
+                    this.show_tip(id.clone(), ix, hover_bounds.get(), window, cx);
+                    return;
+                }
+                // Another icon may already have taken over.
+                if this.hover.as_ref().is_some_and(|h| h.id == id) {
+                    this.hide_tip(cx);
+                }
+            }))
+            .on_any_mouse_down(cx.listener(|this, _, _, cx| this.hide_tip(cx)))
             .on_click(cx.listener(move |this, ev: &ClickEvent, window, cx| {
                 if !ev.standard_click() {
                     return;
@@ -610,6 +688,7 @@ impl TrayPanel {
                 }
             }))
             .on_scroll(cx.listener(move |this, ev: &ScrollEvent, _, cx| {
+                this.hide_tip(cx);
                 let (dx, dy) = scroll_units(ev.delta);
                 for (delta, o) in this.scroll.push(dx, dy) {
                     this.act(scroll_id.clone(), Act::Scroll(delta, o), cx);
@@ -624,7 +703,15 @@ impl TrayPanel {
                         .bottom(px((CELL - ICON_PX as f32) / 2.))
                         .child(icon_element(o, ICON_PX as f32 / 2., t.palette.foreground)),
                 )
+            });
+        div()
+            .flex_none()
+            .on_children_prepainted(move |children, _, _| {
+                if let Some(cell) = children.first() {
+                    bounds.set(*cell);
+                }
             })
+            .child(cell)
     }
 
     fn grid(&self, cx: &Context<Self>) -> AnyElement {
@@ -664,28 +751,6 @@ impl TrayPanel {
             .gap(px(t.shape.gap))
             .children(rows)
             .into_any_element()
-    }
-}
-
-struct Tip(SharedString);
-
-impl Render for Tip {
-    fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let t = cx.theme();
-        div()
-            .max_w(px(TOOLTIP_MAX_W))
-            .px(px(t.shape.padding))
-            .py(px(t.shape.padding / 2.))
-            .rounded(px(t.shape.inner_radius().max(4.)))
-            .border(px(t.shape.border_width))
-            .border_color(t.palette.border)
-            .bg(t.palette.surface)
-            .text_color(t.palette.foreground)
-            .text_sm()
-            .when_some(t.font.clone(), |d, f| d.font_family(f))
-            .overflow_hidden()
-            .text_ellipsis()
-            .child(self.0.clone())
     }
 }
 
@@ -746,11 +811,13 @@ impl Render for TrayPanel {
 
 #[cfg(test)]
 mod tests {
-    use gpui::TestAppContext;
-    use marka_sni::{Kind, Toggle};
+    use gpui::{Modifiers, MouseButton, MouseExitEvent, TestAppContext, VisualTestContext};
+    use marka_sni::{Item, Kind, Toggle};
 
     use super::*;
     use crate::button::TrayButton;
+    use crate::model::Update;
+    use crate::model::tests::{item, upsert};
 
     #[test]
     fn grid_width_caps_at_four_columns() {
@@ -779,25 +846,36 @@ mod tests {
         }
     }
 
-    fn open_panel(cx: &mut TestAppContext) -> WindowHandle<TrayPanel> {
-        let item = ItemId {
-            bus: ":1.1".into(),
-            path: "/StatusNotifierItem".into(),
-        };
+    fn open_grid(cx: &mut TestAppContext, items: Vec<Item>) -> WindowHandle<TrayPanel> {
         let tray = cx.update(|cx| {
             marka_ui::theme::apply(cx, marka_ui::theme::builtin(), marka_settings::Mode::Dark);
             let tray = cx.new(|_| Tray::new());
+            tray.update(cx, |tray, _| {
+                for item in items {
+                    tray.apply(upsert(item));
+                }
+            });
             let button = cx.new(|cx| TrayButton::new(tray.clone(), cx));
             cx.set_global(Services {
                 tray: tray.clone(),
                 button,
                 panel: Default::default(),
+                tip: Default::default(),
                 anchor: crate::Anchor::default(),
             });
             tray
         });
         let handle = cx.add_window(|window, cx| TrayPanel::new(tray, 8., window, cx));
         cx.update(|cx| cx.global_mut::<Services>().panel.set(handle));
+        handle
+    }
+
+    fn open_panel(cx: &mut TestAppContext) -> WindowHandle<TrayPanel> {
+        let handle = open_grid(cx, Vec::new());
+        let item = ItemId {
+            bus: ":1.1".into(),
+            path: "/StatusNotifierItem".into(),
+        };
         handle
             .update(cx, |panel, _, _| {
                 let mut view = MenuView::new(item, "app".into());
@@ -895,5 +973,220 @@ mod tests {
             (1920. - 120. - 200., BAR_HEIGHT + 8.)
         );
         assert_eq!(panel_origin(0., 8., 8., 200.).0, 0.);
+    }
+
+    const PAST_DELAY: Duration = Duration::from_millis(600);
+
+    fn app(name: &str) -> Item {
+        item(name, &format!("{name} title"), Status::Active)
+    }
+
+    /// Centre of a cell in the first row.
+    fn cell_center(col: usize, cx: &mut VisualTestContext) -> Point<Pixels> {
+        let s = cx.update(|_, cx| cx.theme().shape);
+        let start = s.gap + s.border_width;
+        point(
+            px(start + col as f32 * (CELL + s.gap) + CELL / 2.),
+            px(start + CELL / 2.),
+        )
+    }
+
+    fn hover(cx: &mut VisualTestContext, col: usize) {
+        let at = cell_center(col, cx);
+        cx.simulate_mouse_move(at, None, Modifiers::default());
+    }
+
+    fn wait(cx: &mut VisualTestContext, time: Duration) {
+        cx.advance_clock(time);
+        cx.run_until_parked();
+    }
+
+    fn windows(cx: &mut VisualTestContext) -> usize {
+        cx.update(|_, cx| cx.windows().len())
+    }
+
+    /// A panel whose first item shows its tooltip.
+    fn with_tooltip(cx: &mut TestAppContext, items: &[&str]) -> VisualTestContext {
+        let handle = open_grid(cx, items.iter().map(|name| app(name)).collect());
+        let mut cx = VisualTestContext::from_window(handle.into(), cx);
+        cx.run_until_parked();
+        hover(&mut cx, 0);
+        wait(&mut cx, PAST_DELAY);
+        assert_eq!(windows(&mut cx), 2, "tooltip did not open");
+        cx
+    }
+
+    #[gpui::test]
+    fn single_item_tooltip_opens_its_own_window(cx: &mut TestAppContext) {
+        let mut cx = with_tooltip(cx, &["a"]);
+        let center = cell_center(0, &mut cx);
+        let anchor = cx.cx.update(|cx| {
+            let panel = cx.global::<Services>().panel.handle().unwrap();
+            panel.read(cx).unwrap().hover.as_ref().unwrap().bounds
+        });
+        assert_eq!(anchor.center(), center);
+        assert_eq!(anchor.size, size(px(CELL), px(CELL)));
+    }
+
+    #[gpui::test]
+    fn tooltip_closes_on_leave(cx: &mut TestAppContext) {
+        let mut cx = with_tooltip(cx, &["a"]);
+        let position = cell_center(0, &mut cx);
+        cx.simulate_event(MouseExitEvent {
+            position,
+            pressed_button: None,
+            modifiers: Modifiers::default(),
+        });
+        assert_eq!(windows(&mut cx), 1);
+    }
+
+    #[gpui::test]
+    fn tooltip_closes_on_click(cx: &mut TestAppContext) {
+        for button in [MouseButton::Left, MouseButton::Right, MouseButton::Middle] {
+            let mut cx = with_tooltip(cx, &["a"]);
+            let at = cell_center(0, &mut cx);
+            cx.simulate_mouse_down(at, button, Modifiers::default());
+            assert_eq!(windows(&mut cx), 1);
+            cx.simulate_mouse_up(at, button, Modifiers::default());
+            wait(&mut cx, PAST_DELAY);
+            assert_eq!(windows(&mut cx), 1);
+            cx.update(|window, _| window.remove_window());
+            cx.run_until_parked();
+        }
+    }
+
+    #[gpui::test]
+    fn tooltip_closes_on_scroll(cx: &mut TestAppContext) {
+        let mut cx = with_tooltip(cx, &["a"]);
+        let at = cell_center(0, &mut cx);
+        cx.simulate_scroll(at, point(px(0.), px(5.)));
+        assert_eq!(windows(&mut cx), 1);
+        wait(&mut cx, PAST_DELAY);
+        assert_eq!(windows(&mut cx), 1);
+    }
+
+    #[gpui::test]
+    fn tooltip_closes_with_panel(cx: &mut TestAppContext) {
+        let toggled = with_tooltip(cx, &["a"]);
+        toggled.cx.update(crate::toggle);
+        cx.run_until_parked();
+        assert_eq!(cx.windows().len(), 0);
+
+        with_tooltip(cx, &["a"]).cx.update(crate::close);
+        cx.run_until_parked();
+        assert_eq!(cx.windows().len(), 0);
+
+        with_tooltip(cx, &["a"]);
+        let panel = cx.update(|cx| cx.global::<Services>().panel.handle());
+        panel
+            .unwrap()
+            .update(cx, |p, window, cx| p.escape(window, cx))
+            .unwrap();
+        cx.run_until_parked();
+        assert_eq!(cx.windows().len(), 0);
+    }
+
+    #[gpui::test]
+    fn closing_the_panel_cancels_an_opening_tooltip(cx: &mut TestAppContext) {
+        let handle = open_grid(cx, vec![app("a")]);
+        handle
+            .update(cx, |p, window, cx| {
+                let id = app("a").id;
+                p.show_tip(id, 0, Bounds::default(), window, cx);
+                p.open_tip(window, cx);
+                p.close(window, cx);
+            })
+            .unwrap();
+        cx.run_until_parked();
+        assert_eq!(cx.windows().len(), 0);
+    }
+
+    fn remove(cx: &mut VisualTestContext, name: &str) {
+        cx.update(|_, cx| {
+            let tray = cx.global::<Services>().tray.clone();
+            tray.update(cx, |tray, cx| {
+                assert!(tray.apply(Update::Removed(app(name).id)));
+                cx.notify();
+            });
+        });
+        cx.run_until_parked();
+    }
+
+    #[gpui::test]
+    fn tooltip_closes_when_item_is_removed(cx: &mut TestAppContext) {
+        let mut cx = with_tooltip(cx, &["a"]);
+        remove(&mut cx, "a");
+        assert_eq!(windows(&mut cx), 1);
+    }
+
+    #[gpui::test]
+    fn tooltip_closes_when_its_icon_moves(cx: &mut TestAppContext) {
+        let mut cx = with_tooltip(cx, &["a", "b"]);
+        hover(&mut cx, 1);
+        wait(&mut cx, PAST_DELAY);
+        assert_eq!(windows(&mut cx), 2);
+        remove(&mut cx, "a");
+        assert_eq!(windows(&mut cx), 1);
+    }
+
+    #[gpui::test]
+    fn removing_the_item_before_the_delay_opens_nothing(cx: &mut TestAppContext) {
+        let handle = open_grid(cx, vec![app("a"), app("b")]);
+        let mut cx = VisualTestContext::from_window(handle.into(), cx);
+        cx.run_until_parked();
+        hover(&mut cx, 0);
+        remove(&mut cx, "a");
+        wait(&mut cx, PAST_DELAY);
+        assert_eq!(windows(&mut cx), 1);
+    }
+
+    #[gpui::test]
+    fn leaving_before_delay_opens_nothing(cx: &mut TestAppContext) {
+        let handle = open_grid(cx, vec![app("a")]);
+        let mut cx = VisualTestContext::from_window(handle.into(), cx);
+        cx.run_until_parked();
+        hover(&mut cx, 0);
+        wait(&mut cx, PAST_DELAY / 3);
+        cx.simulate_mouse_move(point(px(1.), px(1.)), None, Modifiers::default());
+        wait(&mut cx, PAST_DELAY);
+        assert_eq!(windows(&mut cx), 1);
+    }
+
+    #[gpui::test]
+    fn empty_tooltip_opens_nothing(cx: &mut TestAppContext) {
+        let handle = open_grid(cx, vec![item("a", " ", Status::Active)]);
+        let mut cx = VisualTestContext::from_window(handle.into(), cx);
+        cx.run_until_parked();
+        hover(&mut cx, 0);
+        wait(&mut cx, PAST_DELAY);
+        assert_eq!(windows(&mut cx), 1);
+    }
+
+    #[gpui::test]
+    fn moving_to_another_icon_shows_only_the_new_tooltip(cx: &mut TestAppContext) {
+        let mut cx = with_tooltip(cx, &["a", "b"]);
+        hover(&mut cx, 1);
+        assert_eq!(windows(&mut cx), 1);
+        wait(&mut cx, PAST_DELAY);
+        assert_eq!(windows(&mut cx), 2);
+        let text = cx.update(|_, cx| {
+            let tip = cx.global::<Services>().tip.handle().unwrap();
+            tip.read(cx).unwrap().text.clone()
+        });
+        assert_eq!(text, "b title");
+    }
+
+    #[gpui::test]
+    fn tooltip_does_not_deactivate_or_dismiss_the_panel(cx: &mut TestAppContext) {
+        let handle = open_grid(cx, vec![app("a")]);
+        let mut cx = VisualTestContext::from_window(handle.into(), cx);
+        cx.update(|window, _| window.activate_window());
+        cx.run_until_parked();
+        hover(&mut cx, 0);
+        wait(&mut cx, PAST_DELAY);
+        assert_eq!(windows(&mut cx), 2);
+        assert!(cx.update(|window, _| window.is_window_active()));
+        wait(&mut cx, 2 * DISMISS_GRACE);
+        assert_eq!(windows(&mut cx), 2);
     }
 }

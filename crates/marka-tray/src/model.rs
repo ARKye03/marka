@@ -132,12 +132,12 @@ pub(crate) fn spawn_host(tray: Entity<Tray>, cx: &mut App) {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use marka_sni::{Icon, ItemId};
 
     use super::*;
 
-    fn item(name: &str, title: &str, status: Status) -> Item {
+    pub(crate) fn item(name: &str, title: &str, status: Status) -> Item {
         Item {
             id: ItemId {
                 bus: format!(":1.{name}"),
@@ -155,7 +155,7 @@ mod tests {
         }
     }
 
-    fn upsert(item: Item) -> Update {
+    pub(crate) fn upsert(item: Item) -> Update {
         let icons = resolve(&item);
         Update::Upsert(item, icons)
     }

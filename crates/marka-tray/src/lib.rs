@@ -3,6 +3,7 @@ mod icon;
 mod menu;
 mod model;
 mod panel;
+mod tip;
 
 use gpui::{AnyView, App, AppContext as _, Entity, Global};
 use marka_ui::window_slot::{self, WindowSlot};
@@ -11,6 +12,7 @@ use marka_ui::{commands, panel as exclusive};
 use crate::button::TrayButton;
 use crate::model::{Tray, spawn_host};
 use crate::panel::TrayPanel;
+use crate::tip::Tip;
 
 /// Where the bar button sits, so the panel opens under it.
 #[derive(Clone, Copy, Default)]
@@ -29,6 +31,7 @@ pub(crate) struct Services {
     pub tray: Entity<Tray>,
     pub button: Entity<TrayButton>,
     pub panel: WindowSlot<TrayPanel>,
+    pub tip: WindowSlot<Tip>,
     pub anchor: Anchor,
 }
 
@@ -42,6 +45,7 @@ pub fn init(cx: &mut App) {
         tray: tray.clone(),
         button,
         panel: WindowSlot::default(),
+        tip: WindowSlot::default(),
         anchor: Anchor::default(),
     });
     spawn_host(tray, cx);
@@ -54,7 +58,7 @@ fn slot(cx: &mut App) -> &mut WindowSlot<TrayPanel> {
 }
 
 pub fn toggle(cx: &mut App) {
-    if window_slot::close(cx, slot) {
+    if close_panel(cx) {
         return;
     }
     if !cx.global::<Services>().tray.read(cx).available {
@@ -68,7 +72,13 @@ pub fn toggle(cx: &mut App) {
 }
 
 pub fn close(cx: &mut App) {
-    window_slot::close(cx, slot);
+    close_panel(cx);
+}
+
+/// The tooltip goes first: it is a popup of the panel.
+fn close_panel(cx: &mut App) -> bool {
+    tip::close(cx);
+    window_slot::close(cx, slot)
 }
 
 pub fn button(cx: &App) -> AnyView {
