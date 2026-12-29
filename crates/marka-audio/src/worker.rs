@@ -11,11 +11,15 @@ use libpulse_binding::context::subscribe::{
     Facility as PaFacility, InterestMaskSet, Operation as PaOperation,
 };
 use libpulse_binding::context::{Context, FlagSet, State};
+use libpulse_binding::def::BufferAttr;
 use libpulse_binding::mainloop::threaded::Mainloop;
-use libpulse_binding::proplist::properties;
+use libpulse_binding::proplist::{Proplist, properties};
+use libpulse_binding::sample::{Format, Spec};
+use libpulse_binding::stream::{self, PeekResult, Stream};
 use libpulse_binding::volume::ChannelVolumes;
 use smol::channel::Sender as AckTx;
 
+use crate::levels::{Analyser, Demand, FRAME, Plan, RATE, Request, next_id, plan};
 use crate::model::{Change, Kind, Origin, Snapshot, Status, Target};
 use crate::props::app_identity;
 use crate::reducer::{DeviceUpdate, Event, Facility, Model, StreamUpdate};
@@ -60,6 +64,10 @@ pub(crate) enum Cmd {
         sink: u32,
     },
     SetMax(f32),
+    StartLevels(Request),
+    StopLevels(u64),
+    SyncLevels,
+    CaptureLost(u64),
     Lost,
     Quit,
 }
@@ -74,11 +82,13 @@ pub(crate) fn backoff(prev: Option<Duration>) -> Duration {
 struct Out {
     snaps: AckTx<Arc<Snapshot>>,
     changes: AckTx<Change>,
+    worker: Sender<Cmd>,
 }
 
 fn publish(m: &mut Model, out: &Out) {
     let Some(snapshot) = m.flush() else { return };
     let _ = out.snaps.try_send(Arc::new(snapshot));
+    let _ = out.worker.send(Cmd::SyncLevels);
     for change in m.changes(Instant::now()) {
         let _ = out.changes.try_send(change);
     }
@@ -96,6 +106,13 @@ struct Link {
 struct Conn {
     ctx: Rc<RefCell<Context>>,
     ready: Rc<Cell<bool>>,
+    capture: Option<Capture>,
+}
+
+struct Capture {
+    id: u64,
+    source: String,
+    stream: Rc<RefCell<Stream>>,
 }
 
 struct Locked<'a>(&'a mut Mainloop);
@@ -347,11 +364,16 @@ fn open(ml: &Mainloop, model: &Rc<RefCell<Model>>, out: &Out, tx: &Sender<Cmd>) 
     let (flag, tx) = (ready.clone(), tx.clone());
     ctx.borrow_mut()
         .set_state_callback(Some(Box::new(move || link.on_state(&flag, &tx))));
-    Some(Conn { ctx, ready })
+    Some(Conn {
+        ctx,
+        ready,
+        capture: None,
+    })
 }
 
-fn teardown(ml: &mut Mainloop, conn: Conn) {
+fn teardown(ml: &mut Mainloop, mut conn: Conn) {
     let _lock = Locked::new(ml);
+    stop_capture(&mut conn);
     {
         let mut ctx = conn.ctx.borrow_mut();
         ctx.set_state_callback(None);
@@ -359,6 +381,127 @@ fn teardown(ml: &mut Mainloop, conn: Conn) {
         ctx.disconnect();
     }
     drop(conn);
+}
+
+fn is_monitor(name: &str) -> bool {
+    name.ends_with(".monitor")
+}
+
+fn start_capture(
+    ctx: &RefCell<Context>,
+    source: String,
+    request: &Request,
+    tx: &Sender<Cmd>,
+) -> Option<Capture> {
+    let spec = Spec {
+        format: Format::FLOAT32NE,
+        channels: 1,
+        rate: RATE,
+    };
+    let mut props = Proplist::new()?;
+    // Tells the desktop that this is not a microphone recording.
+    props.set_str("stream.monitor", "true").ok()?;
+    let stream =
+        Stream::new_with_proplist(&mut ctx.borrow_mut(), "Visualizer", &spec, None, &mut props)?;
+    let stream = Rc::new(RefCell::new(stream));
+    let id = next_id();
+
+    let mut analyser = Analyser::new(request.bars);
+    let mut samples = Vec::new();
+    let (weak, frames) = (Rc::downgrade(&stream), request.clone());
+    let on_read = move |_| {
+        let Some(stream) = weak.upgrade() else { return };
+        let Ok(mut stream) = stream.try_borrow_mut() else {
+            return;
+        };
+        samples.clear();
+        loop {
+            match stream.peek() {
+                Ok(PeekResult::Data(bytes)) => {
+                    samples.extend(bytes.as_chunks().0.iter().map(|b| f32::from_ne_bytes(*b)));
+                }
+                Ok(PeekResult::Hole(len)) => samples.resize(samples.len() + len / 4, 0.0),
+                Ok(PeekResult::Empty) | Err(_) => break,
+            }
+            if stream.discard().is_err() {
+                break;
+            }
+        }
+        if let Some(frame) = analyser.push(&samples) {
+            frames.send(frame);
+        }
+    };
+
+    let (weak, lost) = (Rc::downgrade(&stream), tx.clone());
+    let on_state = move || {
+        let Some(stream) = weak.upgrade() else { return };
+        let Ok(stream) = stream.try_borrow() else {
+            return;
+        };
+        let keep = match stream.get_state() {
+            stream::State::Ready => stream.get_device_name().is_none_or(|n| is_monitor(&n)),
+            stream::State::Failed | stream::State::Terminated => false,
+            _ => true,
+        };
+        if !keep {
+            let _ = lost.send(Cmd::CaptureLost(id));
+        }
+    };
+
+    let attr = BufferAttr {
+        maxlength: u32::MAX,
+        tlength: u32::MAX,
+        prebuf: u32::MAX,
+        minreq: u32::MAX,
+        fragsize: (FRAME * size_of::<f32>()) as u32,
+    };
+    let flags = stream::FlagSet::DONT_MOVE | stream::FlagSet::ADJUST_LATENCY;
+    {
+        let mut s = stream.borrow_mut();
+        if let Err(e) = s.connect_record(Some(&source), Some(&attr), flags) {
+            log::warn!("audio: capture {source}: {e}");
+            return None;
+        }
+        // Set after connect, which reports state changes synchronously.
+        s.set_read_callback(Some(Box::new(on_read)));
+        s.set_state_callback(Some(Box::new(on_state)));
+    }
+    Some(Capture { id, source, stream })
+}
+
+/// Needs the mainloop locked, like everything that touches a stream.
+fn stop_capture(conn: &mut Conn) {
+    let Some(capture) = conn.capture.take() else {
+        return;
+    };
+    let mut stream = capture.stream.borrow_mut();
+    stream.set_read_callback(None);
+    stream.set_state_callback(None);
+    let _ = stream.disconnect();
+}
+
+fn sync_levels(conn: &mut Conn, model: &RefCell<Model>, demand: &Demand, tx: &Sender<Cmd>) {
+    let ready = conn.ctx.borrow().get_state() == State::Ready;
+    let sink = model.borrow().default_sink().map(str::to_string);
+    let current = conn.capture.as_ref().map(|c| c.source.as_str());
+    let next = plan(
+        demand.current().is_some(),
+        sink.as_deref().filter(|_| ready),
+        current,
+    );
+    match next {
+        Plan::Keep => {}
+        Plan::Stop => {
+            stop_capture(conn);
+            demand.flatten();
+        }
+        Plan::Start(source) => {
+            stop_capture(conn);
+            conn.capture = demand
+                .current()
+                .and_then(|r| start_capture(&conn.ctx, source, r, tx));
+        }
+    }
 }
 
 fn op_done(what: &'static str, ack: Option<AckTx<bool>>) -> Box<dyn FnMut(bool)> {
@@ -482,7 +625,13 @@ fn execute(ctx: &mut Context, model: &mut Model, cmd: Cmd, max: f32) {
             let cb = Some(op_done("move stream", None));
             let _ = intro.move_sink_input_by_index(index, sink, cb);
         }
-        Cmd::SetMax(_) | Cmd::Lost | Cmd::Quit => {}
+        Cmd::SetMax(_)
+        | Cmd::StartLevels(_)
+        | Cmd::StopLevels(_)
+        | Cmd::SyncLevels
+        | Cmd::CaptureLost(_)
+        | Cmd::Lost
+        | Cmd::Quit => {}
     }
 }
 
@@ -499,7 +648,11 @@ pub(crate) fn run(
     snaps: AckTx<Arc<Snapshot>>,
     changes: AckTx<Change>,
 ) {
-    let out = Out { snaps, changes };
+    let out = Out {
+        snaps,
+        changes,
+        worker: tx.clone(),
+    };
     let model = Rc::new(RefCell::new(Model::new(std::process::id())));
     let Some(mut ml) = start_mainloop() else {
         log::error!("audio: cannot start the pulse mainloop");
@@ -511,6 +664,7 @@ pub(crate) fn run(
 
     let mut max = MAX_NORMAL;
     let mut conn: Option<Conn> = None;
+    let mut demand = Demand::default();
     let mut delay: Option<Duration> = None;
     let mut retry_at = Instant::now();
 
@@ -549,6 +703,34 @@ pub(crate) fn run(
                 delay = Some(next);
                 retry_at = Instant::now() + next;
                 teardown(&mut ml, lost);
+            }
+            Some(Cmd::StartLevels(request)) => {
+                demand.start(request);
+                if let Some(c) = &mut conn {
+                    let _lock = Locked::new(&mut ml);
+                    // The running capture feeds the request that was just replaced.
+                    stop_capture(c);
+                    sync_levels(c, &model, &demand, &tx);
+                }
+            }
+            Some(cmd @ (Cmd::StopLevels(_) | Cmd::SyncLevels)) => {
+                if let Cmd::StopLevels(id) = cmd {
+                    demand.stop(id);
+                }
+                if let Some(c) = &mut conn {
+                    let _lock = Locked::new(&mut ml);
+                    sync_levels(c, &model, &demand, &tx);
+                }
+            }
+            Some(Cmd::CaptureLost(id)) => {
+                if let Some(c) = &mut conn
+                    && c.capture.as_ref().is_some_and(|c| c.id == id)
+                {
+                    log::debug!("audio: lost the visualizer stream");
+                    let _lock = Locked::new(&mut ml);
+                    stop_capture(c);
+                    demand.flatten();
+                }
             }
             Some(cmd) => {
                 if let Some(c) = &conn {

@@ -7,6 +7,7 @@ edition.workspace = true
 libpulse-binding = "2.30"
 log.workspace = true
 marka-system = { path = "../marka-system" }
+realfft = "3.5"
 smol.workspace = true
 
 [lints]
