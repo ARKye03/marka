@@ -2,14 +2,14 @@ use std::ffi::{OsStr, OsString};
 use std::future::Future;
 use std::io;
 use std::os::unix::fs::PermissionsExt;
-use std::os::unix::process::{CommandExt, ExitStatusExt};
+use std::os::unix::process::ExitStatusExt;
 use std::path::{Path, PathBuf};
 use std::process::Stdio;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
-use rustix::process::{Pid, Signal, kill_process, set_parent_process_death_signal};
+use rustix::process::{Pid, Signal, kill_process};
 use smol::future::or;
 use smol::io::AsyncReadExt;
 use smol::process::Command;
@@ -136,15 +136,14 @@ impl Recording {
         args: Vec<OsString>,
         path: PathBuf,
     ) -> io::Result<(Recording, impl Future<Output = Outcome> + Send + 'static)> {
-        let mut std_cmd = std::process::Command::new(bin);
-        std_cmd.args(args);
-        // SAFETY: only an async-signal-safe prctl runs between fork and exec.
-        unsafe {
-            std_cmd.pre_exec(|| {
-                set_parent_process_death_signal(Some(Signal::INT)).map_err(io::Error::from)
-            });
+        if !executable(bin) {
+            return Err(io::Error::new(
+                io::ErrorKind::NotFound,
+                format!("{} is not an executable file", bin.display()),
+            ));
         }
-        let mut cmd = Command::from(std_cmd);
+        let mut cmd = Command::new("setpriv");
+        cmd.args(["--pdeathsig", "INT", "--"]).arg(bin).args(args);
         cmd.stdin(Stdio::null())
             .stdout(Stdio::null())
             .stderr(Stdio::piped());
@@ -479,6 +478,16 @@ mod tests {
     }
 
     #[test]
+    fn missing_recorder_is_err() {
+        let result = Recording::start(
+            Path::new("/nonexistent/wl-screenrec"),
+            Vec::new(),
+            PathBuf::from("/nonexistent/out.mp4"),
+        );
+        assert_eq!(result.err().unwrap().kind(), io::ErrorKind::NotFound);
+    }
+
+    #[test]
     fn child_survives_spawning_scope() {
         let (rec, exit, _dir) = start("exec sleep 5");
         let mut exit = Box::pin(exit);
@@ -496,7 +505,18 @@ mod tests {
 
     #[test]
     fn child_gets_sigint_when_spawning_thread_exits() {
-        let (rec, exit, _dir) = std::thread::spawn(|| start("exec sleep 5")).join().unwrap();
+        let (rec, exit, _dir) = std::thread::spawn(|| {
+            let started = start("exec sleep 5");
+            let comm = format!("/proc/{}/comm", started.0.pid());
+            let deadline = Instant::now() + Duration::from_secs(2);
+            while std::fs::read_to_string(&comm).unwrap().trim_end() == "setpriv" {
+                assert!(Instant::now() < deadline, "recorder never started");
+                std::thread::sleep(Duration::from_millis(1));
+            }
+            started
+        })
+        .join()
+        .unwrap();
         let t = Instant::now();
         let outcome = smol::block_on(exit);
         assert!(t.elapsed() < Duration::from_secs(3));

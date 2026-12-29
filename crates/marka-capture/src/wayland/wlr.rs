@@ -36,7 +36,7 @@ pub(super) fn capture_output(
     wl.wait(|s| s.wlr.result.is_some())?;
     match wl.state.wlr.result.take() {
         Some(Ok(())) => {
-            let mut f = buf.into_frame();
+            let mut f = buf.into_frame()?;
             if wl.state.wlr.y_invert {
                 f.flip_y();
             }

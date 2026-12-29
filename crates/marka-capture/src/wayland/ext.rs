@@ -115,7 +115,7 @@ fn copy_source(
     frame.capture();
     wl.wait(|s| !matches!(s.ext.frame, FrameState::Pending))?;
     match std::mem::take(&mut wl.state.ext.frame) {
-        FrameState::Ready => Ok(buf.into_frame()),
+        FrameState::Ready => buf.into_frame(),
         FrameState::Failed(reason) => Err(CaptureError::Failed(reason)),
         FrameState::Pending => unreachable!(),
     }
