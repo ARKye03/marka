@@ -509,7 +509,7 @@ mod tests {
             let started = start("exec sleep 5");
             let comm = format!("/proc/{}/comm", started.0.pid());
             let deadline = Instant::now() + Duration::from_secs(2);
-            while std::fs::read_to_string(&comm).unwrap().trim_end() == "setpriv" {
+            while std::fs::read_to_string(&comm).unwrap().trim_end() != "sleep" {
                 assert!(Instant::now() < deadline, "recorder never started");
                 std::thread::sleep(Duration::from_millis(1));
             }
