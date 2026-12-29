@@ -200,6 +200,12 @@ impl Model {
         map.values().find(|d| d.name == name)
     }
 
+    /// `None` until the sink itself is known, so nothing connects to one that is not there.
+    pub(crate) fn default_sink(&self) -> Option<&str> {
+        self.default_update(Target::Speaker)
+            .map(|d| d.name.as_str())
+    }
+
     pub(crate) fn default_cv(&self, t: Target) -> Option<(u32, ChannelVolumes, bool)> {
         self.default_update(t).map(|d| (d.index, d.cv, d.muted))
     }
@@ -364,6 +370,17 @@ mod tests {
         let s = m.flush().unwrap();
         assert_eq!(s.default_sink.as_deref(), Some("a"));
         assert!(s.sinks.is_empty());
+    }
+
+    #[test]
+    fn default_sink_is_named_only_while_present() {
+        let mut m = Model::new(1);
+        set_default_sink(&mut m, "a");
+        assert_eq!(m.default_sink(), None);
+        m.apply(Event::Sink(dev(1, "a")));
+        assert_eq!(m.default_sink(), Some("a"));
+        m.apply(Event::Removed(Facility::Sink, 1));
+        assert_eq!(m.default_sink(), None);
     }
 
     fn set_default_sink(m: &mut Model, name: &str) {

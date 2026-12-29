@@ -262,6 +262,7 @@ system = "SYSTEM"
 services = "SERVICES"
 appearance = "Appearance"
 wallpaper = "Wallpaper"
+bar = "Bar"
 dock = "Dock"
 display = "Display"
 lock = "Lock"
@@ -277,6 +278,9 @@ light = "Light"
 dark = "Dark"
 language = "Language"
 theme = "Theme"
+
+[prefs.bar]
+corners = "Rounded corners under the bar"
 
 [prefs.dock]
 position = "Position"

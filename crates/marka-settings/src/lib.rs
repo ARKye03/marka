@@ -105,6 +105,19 @@ impl Default for DockSettings {
     }
 }
 
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct BarSettings {
+    #[serde(deserialize_with = "lenient_true")]
+    pub corners: bool,
+}
+
+impl Default for BarSettings {
+    fn default() -> Self {
+        Self { corners: true }
+    }
+}
+
 fn lenient_true<'de, D: serde::Deserializer<'de>>(d: D) -> Result<bool, D::Error> {
     let raw = serde_json::Value::deserialize(d)?;
     Ok(raw.as_bool().unwrap_or_else(|| {
@@ -255,6 +268,7 @@ pub struct Settings {
     pub theme: String,
     #[serde(deserialize_with = "lenient")]
     pub mode: Mode,
+    pub bar: BarSettings,
     pub dock: DockSettings,
     pub audio_boost: bool,
     pub hyprland: hypr::Hyprland,
@@ -273,6 +287,7 @@ impl Default for Settings {
             night_temp: 4000,
             theme: "mocha".into(),
             mode: Mode::default(),
+            bar: BarSettings::default(),
             dock: DockSettings::default(),
             audio_boost: false,
             hyprland: hypr::Hyprland::default(),
@@ -701,6 +716,20 @@ mod tests {
         let p = d.path().join("s.toml");
         Settings::default().save(&p).unwrap();
         assert_eq!(std::fs::read_dir(d.path()).unwrap().count(), 1);
+    }
+
+    #[test]
+    fn bar_corners() {
+        let d = tempfile::tempdir().unwrap();
+        let p = d.path().join("s.toml");
+        std::fs::write(&p, "theme = \"nord\"").unwrap();
+        assert!(Settings::load(&p).bar.corners);
+        std::fs::write(&p, "[bar]\ncorners = false").unwrap();
+        assert!(!Settings::load(&p).bar.corners);
+        std::fs::write(&p, "theme = \"nord\"\n[bar]\ncorners = \"x\"").unwrap();
+        let s = Settings::load(&p);
+        assert!(s.bar.corners);
+        assert_eq!(s.theme, "nord");
     }
 
     #[test]

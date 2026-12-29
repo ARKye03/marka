@@ -1,4 +1,5 @@
 pub(crate) mod appearance;
+pub(crate) mod bar;
 pub(crate) mod binds;
 pub(crate) mod clipboard;
 pub(crate) mod display;
@@ -41,6 +42,7 @@ pub(crate) fn render(
 ) -> AnyElement {
     match section {
         Section::Appearance => appearance::render(themes, t, cx).into_any_element(),
+        Section::Bar => bar::render(t, cx).into_any_element(),
         Section::Dock => dock::render(t, cx).into_any_element(),
         Section::Display => display::render(t, night, cx).into_any_element(),
         Section::Lock => lock.clone().into_any_element(),

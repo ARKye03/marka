@@ -39,6 +39,7 @@ impl Default for Hyprland {
 
 const LAYER_RULES: &[(&str, &str)] = &[
     ("marka.bar", "animation = \"slide\""),
+    ("marka.bar.corners", "no_anim = true"),
     ("marka.bar.menu", "animation = \"popin 80%\""),
     ("marka.dock", "animation = \"slide\""),
     ("marka.dock.menu", "animation = \"popin 80%\""),
@@ -232,6 +233,15 @@ mod tests {
         assert!(!lua.contains("hl.gesture"));
         assert!(lua.contains(r#"namespace = "marka.overview""#));
         assert!(lua.trim_end().ends_with(r#"pcall(require, "marka-extra")"#));
+    }
+
+    #[test]
+    fn bar_corners_do_not_animate() {
+        let lua = render(&Hyprland::default());
+        assert!(
+            lua.contains(r#"match = { namespace = "marka.bar.corners" }, no_anim = true"#),
+            "{lua}"
+        );
     }
 
     #[test]

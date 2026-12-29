@@ -262,6 +262,7 @@ system = "SISTEMA"
 services = "SERVICIOS"
 appearance = "Apariencia"
 wallpaper = "Fondo de pantalla"
+bar = "Barra"
 dock = "Dock"
 display = "Pantalla"
 lock = "Bloqueo"
@@ -277,6 +278,9 @@ light = "Claro"
 dark = "Oscuro"
 language = "Idioma"
 theme = "Tema"
+
+[prefs.bar]
+corners = "Esquinas redondeadas bajo la barra"
 
 [prefs.dock]
 position = "Posición"
