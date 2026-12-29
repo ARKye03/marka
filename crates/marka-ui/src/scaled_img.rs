@@ -53,8 +53,10 @@ impl Asset for Loader {
                 return Ok(shrink_image(image, side));
             }
             let size = svg.parse_svg(&bytes)?.intrinsic_size();
-            // The margin keeps float error from truncating the raster to one pixel less.
-            let scale = (side as f32 + 0.01) / size.width.max(size.height);
+            // The margins keep float error from truncating the raster to one pixel less, and a
+            // side shorter than one pixel is an error.
+            let scale = ((side as f32 + 0.01) / size.width.max(size.height))
+                .max(1.01 / size.width.min(size.height));
             // Unlike `render_parsed`, this lets GPUI redraw the SVG at each size it is painted at.
             Ok(svg.render_single_frame(&bytes, scale / SMOOTH_SVG_SCALE_FACTOR)?)
         }
@@ -231,6 +233,7 @@ mod tests {
             ("0 0 1024 1024", (48, 48)),
             ("0 0 16 16", (48, 48)),
             ("0 0 300 900", (16, 48)),
+            ("0 0 1000 1", (1010, 1)),
         ] {
             std::fs::write(
                 &path,
