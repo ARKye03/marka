@@ -1,5 +1,5 @@
 use gpui::{
-    AnimationExt, AnyElement, Div, ElementId, Pixels, SpringAnimation, SpringConfig, Stateful, div,
+    AnimationExt, AnyElement, App, ElementId, Pixels, SpringAnimation, SpringConfig, Window, div,
     prelude::*,
 };
 
@@ -40,18 +40,37 @@ fn cells(text: &str) -> Vec<Cell> {
 
 /// One line of text whose digits roll when they change. Use a different `id` for each quantity
 /// shown in the same spot, or one rolls into the other.
-pub fn rolling(id: impl Into<ElementId>, text: &str, line_height: Pixels) -> Stateful<Div> {
-    div()
-        .id(id)
-        .flex()
-        .flex_none()
-        .h(line_height)
-        .line_height(line_height)
-        .whitespace_nowrap()
-        .children(cells(text).into_iter().map(|cell| match cell {
-            Cell::Digit { place, value } => digit_column(place, value, line_height),
-            Cell::Text(text) => div().flex_none().child(text).into_any_element(),
-        }))
+pub fn rolling(id: impl Into<ElementId>, text: &str, line_height: Pixels) -> Rolling {
+    Rolling {
+        id: id.into(),
+        cells: cells(text),
+        line_height,
+    }
+}
+
+#[derive(IntoElement)]
+pub struct Rolling {
+    id: ElementId,
+    cells: Vec<Cell>,
+    line_height: Pixels,
+}
+
+impl RenderOnce for Rolling {
+    fn render(self, window: &mut Window, _: &mut App) -> impl IntoElement {
+        // GPUI rounds each row to device pixels, so an unsnapped offset drifts from the rows.
+        let line_height = window.pixel_snap(self.line_height);
+        div()
+            .id(self.id)
+            .flex()
+            .flex_none()
+            .h(line_height)
+            .line_height(line_height)
+            .whitespace_nowrap()
+            .children(self.cells.into_iter().map(|cell| match cell {
+                Cell::Digit { place, value } => digit_column(place, value, line_height),
+                Cell::Text(text) => div().flex_none().child(text).into_any_element(),
+            }))
+    }
 }
 
 fn digit_column(place: usize, value: u8, line_height: Pixels) -> AnyElement {
@@ -67,6 +86,7 @@ fn digit_column(place: usize, value: u8, line_height: Pixels) -> AnyElement {
             move |column, position| column.top(-line_height * position),
         );
     div()
+        .debug_selector(|| format!("digit-window-{place}"))
         .flex_none()
         .h(line_height)
         .overflow_hidden()
@@ -78,9 +98,7 @@ fn digit_column(place: usize, value: u8, line_height: Pixels) -> AnyElement {
 mod tests {
     use std::time::Duration;
 
-    use gpui::{
-        Context, Entity, Render, SpringState, TestAppContext, VisualTestContext, Window, px,
-    };
+    use gpui::{Context, Entity, Render, SpringState, TestAppContext, VisualTestContext, px};
 
     use super::*;
 
@@ -153,16 +171,16 @@ mod tests {
         assert!((settled.position - 3.).abs() < 0.01, "{settled:?}");
     }
 
-    struct Number(String);
+    struct Number(String, Pixels);
 
     impl Render for Number {
         fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
-            div().child(rolling("number", &self.0, LINE))
+            div().child(rolling("number", &self.0, self.1))
         }
     }
 
     fn open(text: &str, cx: &mut TestAppContext) -> (Entity<Number>, VisualTestContext) {
-        let (view, cx) = cx.add_window_view(|_, _| Number(text.into()));
+        let (view, cx) = cx.add_window_view(|_, _| Number(text.into(), LINE));
         cx.run_until_parked_with_frame();
         (view, cx)
     }
@@ -237,5 +255,17 @@ mod tests {
         assert_eq!(shown("digit-1", &mut cx), 0.);
         assert_eq!(shown("digit-0", &mut cx), 0.);
         assert_eq!(requested_frames(&mut cx), 0);
+    }
+
+    #[gpui::test]
+    fn digits_rest_in_line_when_the_line_height_is_not_whole_device_pixels(
+        cx: &mut TestAppContext,
+    ) {
+        let (_, mut cx) = cx.add_window_view(|_, _| Number("9".into(), px(20.3)));
+        cx.run_until_parked_with_frame();
+        let column = cx.debug_bounds("digit-0").unwrap();
+        let window = cx.debug_bounds("digit-window-0").unwrap();
+        // 9 is the last row, so the column ends where its window does.
+        assert_eq!(column.bottom(), window.bottom());
     }
 }
