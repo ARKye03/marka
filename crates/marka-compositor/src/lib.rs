@@ -79,6 +79,17 @@ impl Compositor {
         }
     }
 
+    /// Names of the outputs whose visible workspace shows a fullscreen window.
+    pub async fn covered_outputs(&self) -> io::Result<Vec<String>> {
+        match self {
+            Self::Hyprland(_) => {
+                let windows = self.windows().await?;
+                Ok(hypr::covered(&windows, self.outputs().await?))
+            }
+            Self::Fht(f) => f.covered_outputs().await,
+        }
+    }
+
     pub async fn bar_state(&self) -> io::Result<BarState> {
         match self {
             Self::Hyprland(h) => {

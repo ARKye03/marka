@@ -31,6 +31,15 @@ impl Palette {
         let steps = (0..=MAX_WAVE_PERCENT).take_while(readable);
         f32::from(steps.last().unwrap_or(0)) / 100.
     }
+
+    /// Unfilled part of a slider: visible on `background` and on `surface`.
+    pub fn track(&self) -> Hsla {
+        let grounds = [self.background, self.surface].map(|c| over(c, self.background, 1.));
+        (1..=20)
+            .map(|i| over(self.foreground, grounds[0], i as f32 / 20.))
+            .find(|c| grounds.iter().all(|bg| contrast(*c, *bg) >= TRACK_CONTRAST))
+            .unwrap_or(self.muted_foreground)
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -77,6 +86,7 @@ impl ThemeDef {
 const VACANT_CONTRAST: f32 = 1.7;
 const MIN_OCCUPIED_CONTRAST: f32 = 2.;
 
+const TRACK_CONTRAST: f32 = 1.5;
 const MIN_TEXT_CONTRAST: f32 = 4.5;
 const MAX_WAVE_PERCENT: u8 = 34;
 
@@ -265,6 +275,21 @@ mod tests {
                 assert!(vac >= 1.5, "{at}: vacant invisible");
                 assert!(occ >= vac * 1.15, "{at}: occupied not above vacant");
                 assert!(pri >= occ, "{at}: occupied above primary");
+            }
+        }
+    }
+
+    #[test]
+    fn slider_track_is_visible() {
+        for t in builtins() {
+            for (mode, p) in [("light", t.light), ("dark", t.dark)] {
+                let track = p.track();
+                for bg in [p.background, p.surface] {
+                    let ratio = contrast(track, bg);
+                    assert!(ratio >= 1.5, "{}/{mode}: {ratio}", t.id);
+                }
+                let filled = contrast(p.primary, track);
+                assert!(filled >= 1.3, "{}/{mode}: fill {filled}", t.id);
             }
         }
     }

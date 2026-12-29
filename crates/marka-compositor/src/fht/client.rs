@@ -10,7 +10,7 @@ use smol::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
 use smol::net::unix::UnixStream;
 use smol::stream::StreamExt;
 
-use super::mirror::{Mirror, active_monitor, slot_of, to_output, to_window};
+use super::mirror::{Mirror, active_monitor, covered, slot_of, to_output, to_window};
 use super::wire::{self, Space, action_json, parse_event, parse_response};
 use crate::{Action, BarState, Change, Output, WORKSPACE_COUNT, Window, occupied_slots};
 
@@ -88,6 +88,11 @@ impl Fht {
         let space = self.space().await?;
         let outputs: HashMap<String, wire::Output> = self.query("\"outputs\"", "outputs").await?;
         Ok(outputs.values().map(|o| to_output(o, &space)).collect())
+    }
+
+    pub async fn covered_outputs(&self) -> io::Result<Vec<String>> {
+        let (space, windows) = self.space_and_windows().await?;
+        Ok(covered(&space, windows.values()))
     }
 
     pub async fn occupancy(&self) -> io::Result<[bool; WORKSPACE_COUNT]> {

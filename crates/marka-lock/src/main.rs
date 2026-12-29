@@ -2,7 +2,13 @@ use marka_lock::app;
 use marka_lock::look::Look;
 use marka_lock::user;
 use marka_settings::{Settings, default_path, theme};
+use std::alloc::System;
 use std::process::ExitCode;
+use zeroizing_alloc::ZeroAlloc;
+
+/// `pam-client` copies the password into strings it frees without wiping.
+#[global_allocator]
+static WIPE_ON_FREE: ZeroAlloc<System> = ZeroAlloc(System);
 
 fn main() -> ExitCode {
     env_logger::init();

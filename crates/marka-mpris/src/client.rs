@@ -209,7 +209,8 @@ struct Known {
     owner: OwnedUniqueName,
     /// `Updated` was sent, so `Removed` has to follow.
     shown: bool,
-    _task: smol::Task<()>,
+    /// `None` when this is just another name of a player that is already followed.
+    task: Option<smol::Task<()>>,
 }
 
 struct Players<'a> {
@@ -220,16 +221,20 @@ struct Players<'a> {
 
 impl Players<'_> {
     fn start(&mut self, bus: String, owner: OwnedUniqueName) {
-        let task = smol::spawn(follow(
-            self.mpris.clone(),
-            bus.clone(),
-            owner.clone(),
-            self.tx.clone(),
-        ));
+        // Every player sits at the same path, so one connection has only one, whatever its names.
+        let followed = |k: &Known| k.owner == owner && k.task.is_some();
+        let task = (!self.known.values().any(followed)).then(|| {
+            smol::spawn(follow(
+                self.mpris.clone(),
+                bus.clone(),
+                owner.clone(),
+                self.tx.clone(),
+            ))
+        });
         let known = Known {
             owner,
             shown: false,
-            _task: task,
+            task,
         };
         self.known.insert(bus, known);
     }
@@ -240,7 +245,14 @@ impl Players<'_> {
         if owner.is_some() && owner.as_ref() == self.known.get(bus).map(|k| &k.owner) {
             return false;
         }
-        let shown = self.known.remove(bus).is_some_and(|k| k.shown);
+        let old = self.known.remove(bus);
+        let shown = old.as_ref().is_some_and(|k| k.shown);
+        if let Some(old) = old.filter(|k| k.task.is_some()) {
+            let other = self.known.iter().find(|(_, k)| k.owner == old.owner);
+            if let Some(other) = other.map(|(name, _)| name.clone()) {
+                self.start(other, old.owner);
+            }
+        }
         if let Some(owner) = owner {
             self.start(bus.into(), owner);
         }
@@ -662,6 +674,26 @@ mod tests {
             );
             let position = mpris.position(ONE).await;
             assert_eq!(position, Ok(Duration::from_millis(1500)));
+        });
+    }
+
+    #[test]
+    fn second_name_of_a_player_is_not_another_player() {
+        const TWO: &str = "org.mpris.MediaPlayer2.two";
+        let Some(bus) = TestBus::start() else { return };
+        smol::block_on(async {
+            let mpris = client(&bus, LIMIT).await;
+            let (_task, rx) = watch(&mpris);
+            let one = fake(&bus, "one").await;
+            assert_eq!(updated(&rx).await.bus, ONE);
+            one.conn.request_name(TWO).await.unwrap();
+            quiet(&rx).await;
+
+            one.conn.release_name(ONE).await.unwrap();
+            assert_eq!(next(&rx).await, Event::Removed(ONE.into()));
+            assert_eq!(updated(&rx).await.bus, TWO);
+            one.conn.release_name(TWO).await.unwrap();
+            assert_eq!(next(&rx).await, Event::Removed(TWO.into()));
         });
     }
 

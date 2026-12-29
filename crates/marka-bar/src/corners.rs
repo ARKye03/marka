@@ -1,8 +1,8 @@
 //! Two concave corners under the bar, at the screen edges.
 
 use gpui::{
-    App, Bounds, Context, DisplayId, Global, Hsla, IntoElement, PathBuilder, Pixels, Point, Render,
-    Size, Task, Window, WindowBackgroundAppearance, WindowBounds, WindowHandle, WindowKind,
+    App, Bounds, Context, Global, Hsla, IntoElement, PathBuilder, Pixels, Point, Render, Size,
+    Task, Window, WindowBackgroundAppearance, WindowBounds, WindowHandle, WindowKind,
     WindowOptions, black, canvas,
     layer_shell::{Anchor, KeyboardInteractivity, Layer, LayerShellOptions},
     point,
@@ -15,7 +15,7 @@ use marka_ui::{
     window_slot::{self, WindowSlot},
 };
 
-use crate::Bar;
+use crate::bar::bar_display;
 
 #[derive(Default)]
 struct Service {
@@ -36,6 +36,15 @@ pub fn init(cx: &mut App) {
     cx.observe_global::<SettingsStore>(sync).detach();
     cx.observe_global::<Theme>(sync).detach();
     sync(cx);
+}
+
+/// Opens the corners again on the bar's new display.
+pub(crate) fn reopen(cx: &mut App) {
+    if cx.has_global::<Service>() {
+        window_slot::close(cx, slot);
+        cx.global_mut::<Service>().applied = None;
+        sync(cx);
+    }
 }
 
 fn wanted(on: bool, radius: f32) -> Option<f32> {
@@ -77,22 +86,14 @@ fn surface_size(radius: f32) -> Size<Pixels> {
     Size::new(px(0.), px(radius.ceil()))
 }
 
-/// The output showing the bar. `None` until the bar is mapped, when the compositor picks the same
-/// output for both.
-fn bar_display(cx: &mut App) -> Option<DisplayId> {
-    let bar = cx.windows().into_iter().find_map(|w| w.downcast::<Bar>())?;
-    bar.update(cx, |_, window, cx| window.display(cx).map(|d| d.id()))
-        .ok()
-        .flatten()
-}
-
 /// The bar's surface is opaque, so a translucent background shows there as if over black.
 fn fill(background: Hsla) -> Hsla {
     black().blend(background)
 }
 
 fn open(radius: f32, cx: &mut App) -> Task<gpui::Result<WindowHandle<Corners>>> {
-    let display_id = bar_display(cx);
+    // `None` until the bar is mapped, when the compositor picks the same output for both.
+    let display_id = bar_display(cx).map(|d| d.id());
     cx.open_window(
         WindowOptions {
             titlebar: None,
@@ -251,6 +252,16 @@ mod tests {
         cx.update(|cx| assert!(slot(cx).is_pending()));
         apply_radius(cx, 12.);
         assert_eq!(heights(cx), [px(12.)]);
+    }
+
+    #[gpui::test]
+    fn reopening_replaces_the_surface(cx: &mut TestAppContext) {
+        setup(cx, 8.);
+        let first = cx.windows();
+        cx.update(reopen);
+        cx.run_until_parked();
+        assert_eq!(heights(cx), [px(8.)]);
+        assert_ne!(cx.windows(), first);
     }
 
     #[gpui::test]

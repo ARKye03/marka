@@ -6,7 +6,7 @@ mod pill;
 mod store;
 mod wave;
 
-use gpui::{AnyView, App, AppContext as _, Entity, Global};
+use gpui::{App, AppContext as _, Entity, Global, IntoElement, canvas, div, prelude::*};
 
 use crate::pill::Pill;
 
@@ -32,17 +32,32 @@ pub fn store(cx: &App) -> Entity<MediaStore> {
     cx.global::<Services>().store.clone()
 }
 
-pub fn pill(cx: &App) -> AnyView {
-    cx.global::<Services>().pill.clone().into()
+/// The pill in the centre of its parent. Add it after the bar's side groups.
+pub fn pill(cx: &App) -> impl IntoElement + use<> {
+    centred(cx.global::<Services>().pill.clone())
+}
+
+/// Lays the pill out only once the elements before it have their final place, so that it fits
+/// between them in the same frame.
+fn centred(pill: Entity<Pill>) -> impl IntoElement {
+    canvas(
+        |bounds, window, cx| {
+            let layer = div().size_full().flex().items_center().justify_center();
+            let mut layer = layer.child(pill).into_any_element();
+            layer.prepaint_as_root(bounds.origin, bounds.size.into(), window, cx);
+            layer
+        },
+        |_, mut layer, window, cx| layer.paint(window, cx),
+    )
+    .absolute()
+    .inset_0()
 }
 
 /// Tells the pill how far the bar's side groups reach in from the left and right screen edges.
-/// Safe to call while drawing, and does nothing when neither changed.
+/// Call it while they are prepainted.
 pub fn set_sides(left: f32, right: f32, cx: &mut App) {
     let pill = cx.global::<Services>().pill.clone();
-    if pill.read(cx).sides() != (left, right) {
-        cx.defer(move |cx| pill.update(cx, |p, cx| p.set_sides((left, right), cx)));
-    }
+    pill.update(cx, |p, _| p.set_sides((left, right)));
 }
 
 /// Whether sound moves the wave behind the pill, as long as the bar can be seen.

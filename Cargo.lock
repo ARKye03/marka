@@ -4392,6 +4392,7 @@ dependencies = [
  "marka-ui",
  "marka-volume",
  "smol",
+ "uuid",
 ]
 
 [[package]]
@@ -4604,6 +4605,7 @@ dependencies = [
  "smol",
  "tiny-skia 0.11.4",
  "zeroize",
+ "zeroizing-alloc",
 ]
 
 [[package]]
@@ -10151,6 +10153,12 @@ dependencies = [
  "quote",
  "syn 2.0.119",
 ]
+
+[[package]]
+name = "zeroizing-alloc"
+version = "0.1.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "1b5564c80013ee0edbfc4e4d7d66d1a5a44b8adaffbf0103069f51ce0efc5031"
 
 [[package]]
 name = "zerotrie"

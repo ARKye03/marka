@@ -6,6 +6,7 @@ use std::process::ExitCode;
 
 use clap::Parser;
 use cli::Cli;
+use gpui::QuitMode;
 use gpui::{App, AppContext as _};
 use marka_bar::{corners, open_bar};
 use marka_ipc::{BindError, Reply, Request, Responder, SendError, bind, send, serve, socket_path};
@@ -76,7 +77,10 @@ fn run_shell() -> ExitCode {
             marka_capture_ui::init(cx);
             marka_media::init(cx);
             marka_colourpicker::init(cx);
+            // Removing the last display closes every window; the bar and dock return with the next.
+            cx.set_quit_mode(QuitMode::Explicit);
             marka_bar::init(cx);
+            marka_bar::keep_open(cx);
             let bar = open_bar(cx);
             cx.spawn(async move |_| {
                 if let Err(e) = bar.await {

@@ -3,8 +3,8 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use gpui::{
-    App, Asset, AssetLogger, ImageCacheError, ImageDecodeLimits, Img, Pixels, RenderImage,
-    SMOOTH_SVG_SCALE_FACTOR, Window, img,
+    App, Asset, AssetLogger, ImageAssetLoader, ImageCacheError, ImageDecodeLimits, Img, Pixels,
+    RenderImage, Resource, SMOOTH_SVG_SCALE_FACTOR, Window, img,
 };
 use image::imageops::{self, FilterType};
 use image::{Frame, ImageBuffer, Rgba, RgbaImage};
@@ -47,10 +47,15 @@ impl Asset for Loader {
     ) -> impl Future<Output = Loaded> + Send + 'static {
         let svg = cx.svg_renderer();
         let decoder = cx.image_decoder().clone();
+        // Only this can load the files an SVG links to, but at the SVG's own size.
+        let linked = ImageAssetLoader::load(Resource::Path(path.clone()), cx);
         async move {
             let bytes = read(&path)?;
             if let Some(image) = decoder.decode(&bytes, None, ImageDecodeLimits::default())? {
                 return Ok(shrink_image(image, side));
+            }
+            if links_to_files(&bytes) {
+                return linked.await;
             }
             let size = svg.parse_svg(&bytes)?.intrinsic_size();
             // The margins keep float error from truncating the raster to one pixel less, and a
@@ -61,6 +66,18 @@ impl Asset for Loader {
             Ok(svg.render_single_frame(&bytes, scale / SMOOTH_SVG_SCALE_FACTOR)?)
         }
     }
+}
+
+/// Whether an SVG shows images from other files, instead of embedded ones.
+fn links_to_files(svg: &[u8]) -> bool {
+    let svg = String::from_utf8_lossy(svg);
+    svg.split("<image").skip(1).any(|rest| {
+        let tag = rest.split('>').next().unwrap_or_default();
+        tag.split("href=").skip(1).any(|value| {
+            let link = value.trim_start_matches(['"', '\'']).trim_start();
+            !link.starts_with("data:") && !link.starts_with('#')
+        })
+    })
 }
 
 fn read(path: &Path) -> io::Result<Vec<u8>> {
@@ -245,6 +262,29 @@ mod tests {
             let image = load(&path, 48, cx).await.unwrap();
             assert_eq!(dimensions(&image), expected, "{view_box}");
         }
+    }
+
+    #[gpui::test]
+    async fn svg_shows_an_image_from_another_file(cx: &mut TestAppContext) {
+        let dir = tempfile::tempdir().unwrap();
+        let red = RgbaImage::from_pixel(8, 8, Rgba([255, 0, 0, 255]));
+        red.save(dir.path().join("logo.png")).unwrap();
+        let path = dir.path().join("icon.svg");
+        let svg = r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 48 48" width="48" height="48"><image width="48" height="48" href="logo.png"/></svg>"#;
+        std::fs::write(&path, svg).unwrap();
+        let image = load(&path, 48, cx).await.unwrap();
+        let (w, h) = dimensions(&image);
+        let middle = 4 * (h / 2 * w + w / 2) as usize;
+        assert_eq!(image.as_bytes(0).unwrap()[middle..][..4], [0, 0, 255, 255]);
+    }
+
+    #[test]
+    fn embedded_images_are_not_links() {
+        assert!(links_to_files(b"<image xlink:href='a.png'/>"));
+        assert!(!links_to_files(
+            b"<image href=\"data:image/png;base64,AA\"/>"
+        ));
+        assert!(!links_to_files(b"<use href=\"#a\"/><a href=\"x\"/>"));
     }
 
     #[gpui::test]

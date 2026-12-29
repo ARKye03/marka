@@ -9,6 +9,7 @@ Settings → Keybinds manages `~/.config/hypr/marka.lua` (keep `require("marka")
 - Binds live in `settings.toml` under `[[hyprland.binds]]` (`keys`, `command`, `release`, `locked`, `repeating`); `hyprland.overview_gesture` adds the swipe snippet below.
 - First open imports the binds from the existing `marka.lua` (one-line `hl.bind(.., hl.dsp.exec_cmd(..))` calls only).
 - Apply rewrites `marka.lua` (through a symlink) with every Marka layer rule, then runs `hyprctl reload`. A hand-written file is first copied to `~/.local/state/marka/backup/marka.lua`.
+- After an update, Marka brings the layer rules in a generated `marka.lua` up to date when it starts, and leaves the binds alone.
 - Own Lua goes in `~/.config/hypr/marka-extra.lua`; the generated file loads it if present.
 - Editing `settings.toml` by hand takes effect on the next Apply.
 

@@ -1,7 +1,9 @@
+use std::rc::Rc;
+
 use gpui::{
-    App, AppContext as _, Bounds, Context, Entity, IntoElement, Render, Size, StyleRefinement,
-    Task, Window, WindowBackgroundAppearance, WindowBounds, WindowHandle, WindowKind,
-    WindowOptions, div,
+    App, AppContext as _, Bounds, Context, Entity, IntoElement, PlatformDisplay, Render, Size,
+    StyleRefinement, Task, Window, WindowBackgroundAppearance, WindowBounds, WindowHandle,
+    WindowKind, WindowOptions, div,
     layer_shell::{Anchor, KeyboardInteractivity, Layer, LayerShellOptions},
     point,
     prelude::*,
@@ -18,6 +20,7 @@ use crate::{
     app::AppName,
     battery::BatteryPill,
     clock::Clock,
+    corners,
     store::CompositorStore,
     workspaces::{Workspaces, workspace_pad_x},
 };
@@ -51,15 +54,7 @@ impl Render for Bar {
                     .cached(StyleRefinement::default().size_full()),
             )
             // Laid over the bar, so it is centred on the screen and not between the groups.
-            .child(
-                div()
-                    .absolute()
-                    .inset_0()
-                    .flex()
-                    .items_center()
-                    .justify_center()
-                    .child(marka_media::pill(cx)),
-            )
+            .child(marka_media::pill(cx))
     }
 }
 
@@ -163,6 +158,26 @@ impl Render for Groups {
                     })),
             )
     }
+}
+
+/// The display showing the bar. `None` until the bar is mapped.
+pub(crate) fn bar_display(cx: &mut App) -> Option<Rc<dyn PlatformDisplay>> {
+    let bar = cx.windows().into_iter().find_map(|w| w.downcast::<Bar>())?;
+    bar.update(cx, |_, window, cx| window.display(cx))
+        .ok()
+        .flatten()
+}
+
+/// Opens the bar again after the compositor closed it, which happens when its display goes away.
+pub fn keep_open(cx: &mut App) {
+    marka_ui::keep_open::<Bar>(cx, |cx| {
+        let opening = open_bar(cx);
+        cx.spawn(async move |cx| {
+            opening.await?;
+            cx.update(corners::reopen);
+            Ok(())
+        })
+    });
 }
 
 pub fn open_bar(cx: &mut App) -> Task<gpui::Result<WindowHandle<Bar>>> {

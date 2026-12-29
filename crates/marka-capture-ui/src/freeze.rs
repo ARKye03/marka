@@ -85,18 +85,32 @@ async fn windows(comp: &Compositor, output: &Output) -> Option<Vec<Candidate>> {
 }
 
 pub fn open(cx: &mut App, mode: Option<Mode>, delay: Option<u32>) {
-    let scene = prepare(cx);
-    cx.spawn(async move |cx| match scene.await {
-        Ok(scene) => cx.update(|cx| {
-            close_overlay(cx);
-            let opening = overlay::open_window(cx, scene, mode, delay);
-            window_slot::open(cx, overlay_slot, opening, |e, _| {
-                log::error!("capture: open overlay: {e}")
-            });
-        }),
-        Err(e) => cx.update(|cx| fail(cx, &e)),
-    })
-    .detach();
+    open_with(cx, prepare, mode, delay);
+}
+
+fn open_with(
+    cx: &mut App,
+    prepare: impl FnOnce(&mut App) -> Task<Result<Scene, CaptureError>> + 'static,
+    mode: Option<Mode>,
+    delay: Option<u32>,
+) {
+    let reopened = close_overlay(cx);
+    // The slot is pending from here on, so a toggle during the screen grab cancels it.
+    let opening = cx.spawn(async move |cx| {
+        if reopened {
+            // The closed overlay must be off the screen before it is grabbed.
+            cx.background_executor().timer(REPAINT).await;
+        }
+        let scene = cx.update(prepare).await?;
+        cx.update(|cx| overlay::open_window(cx, scene, mode, delay))
+            .await
+    });
+    window_slot::open(cx, overlay_slot, opening, |e, cx| {
+        match e.downcast_ref::<CaptureError>() {
+            Some(e) => fail(cx, e),
+            None => log::error!("capture: open overlay: {e}"),
+        }
+    });
 }
 
 /// Returns whether an open or still opening overlay was closed.
@@ -127,4 +141,36 @@ pub(crate) fn fail(cx: &mut App, e: &CaptureError) {
         },
         None,
     );
+}
+
+#[cfg(test)]
+mod tests {
+    use gpui::TestAppContext;
+    use smol::channel::bounded;
+
+    use super::*;
+
+    #[gpui::test]
+    fn toggle_during_the_screen_grab_cancels_it(cx: &mut TestAppContext) {
+        let (grabbed, wait) = bounded(1);
+        cx.update(|cx| {
+            let grab = move |cx: &mut App| {
+                cx.spawn(async move |_| {
+                    let _ = wait.recv().await;
+                    Err(CaptureError::Timeout)
+                })
+            };
+            open_with(cx, grab, None, None);
+        });
+        cx.run_until_parked();
+        cx.update(|cx| {
+            assert!(overlay_slot(cx).is_pending());
+            toggle(cx);
+            assert!(!overlay_slot(cx).is_pending());
+        });
+        // A cancelled grab must not report its failure, which would need the capture services.
+        grabbed.try_send(()).unwrap();
+        cx.run_until_parked();
+        assert!(cx.windows().is_empty());
+    }
 }

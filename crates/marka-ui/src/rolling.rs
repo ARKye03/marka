@@ -7,7 +7,39 @@ use gpui::{
 const ROLL_SPRING: SpringConfig = SpringConfig::new(2500., 100., 1.);
 /// In digits, a fraction of a pixel: stops asking for frames once nothing visibly moves.
 const EPSILON: f32 = 0.01;
-const DIGITS: [&str; 10] = ["0", "1", "2", "3", "4", "5", "6", "7", "8", "9"];
+/// The second 0 lets a 9 roll on to 0 without going back through the column.
+const DIGITS: [&str; 11] = ["0", "1", "2", "3", "4", "5", "6", "7", "8", "9", "0"];
+/// Beyond this many digits rolled one way, `f32` positions would get too coarse.
+const MAX_ROLLED: i32 = 10_000;
+
+/// Where a column rolls to, counting every digit it passed: 0 after 9 is 10.
+#[derive(Clone, Copy, Debug, PartialEq)]
+struct Reel {
+    target: i32,
+    /// Changes when the count starts again, which gives the column a new spring at rest.
+    round: usize,
+}
+
+impl Reel {
+    fn new(value: u8) -> Self {
+        Self {
+            target: value.into(),
+            round: 0,
+        }
+    }
+
+    /// Takes the shorter way round to `value`.
+    fn roll_to(&mut self, value: u8) {
+        let ahead = (i32::from(value) - self.target).rem_euclid(10);
+        self.target += if ahead > 5 { ahead - 10 } else { ahead };
+        if self.target.abs() > MAX_ROLLED {
+            *self = Self {
+                target: value.into(),
+                round: self.round + 1,
+            };
+        }
+    }
+}
 
 #[derive(Debug, PartialEq)]
 enum Cell {
@@ -56,9 +88,25 @@ pub struct Rolling {
 }
 
 impl RenderOnce for Rolling {
-    fn render(self, window: &mut Window, _: &mut App) -> impl IntoElement {
+    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
         // GPUI rounds each row to device pixels, so an unsnapped offset drifts from the rows.
         let line_height = window.pixel_snap(self.line_height);
+        let cells: Vec<_> = self
+            .cells
+            .into_iter()
+            .map(|cell| match cell {
+                Cell::Digit { place, value } => {
+                    let id = (self.id.clone(), format!("reel-{place}"));
+                    let reel = window.use_keyed_state(id, cx, |_, _| Reel::new(value));
+                    let reel = reel.update(cx, |reel, _| {
+                        reel.roll_to(value);
+                        *reel
+                    });
+                    digit_column(place, reel, line_height)
+                }
+                Cell::Text(text) => div().flex_none().child(text).into_any_element(),
+            })
+            .collect();
         div()
             .id(self.id)
             .flex()
@@ -66,24 +114,21 @@ impl RenderOnce for Rolling {
             .h(line_height)
             .line_height(line_height)
             .whitespace_nowrap()
-            .children(self.cells.into_iter().map(|cell| match cell {
-                Cell::Digit { place, value } => digit_column(place, value, line_height),
-                Cell::Text(text) => div().flex_none().child(text).into_any_element(),
-            }))
+            .children(cells)
     }
 }
 
-fn digit_column(place: usize, value: u8, line_height: Pixels) -> AnyElement {
+fn digit_column(place: usize, reel: Reel, line_height: Pixels) -> AnyElement {
     let column = div()
         .debug_selector(|| format!("digit-{place}"))
         .relative()
         .children(DIGITS.map(|d| div().h(line_height).child(d)))
         .with_spring(
-            ("digit", place),
+            ElementId::from(format!("digit-{place}-{}", reel.round)),
             SpringAnimation::new(ROLL_SPRING)
-                .to(f32::from(value))
+                .to(reel.target as f32)
                 .with_epsilon(EPSILON),
-            move |column, position| column.top(-line_height * position),
+            move |column, position| column.top(-line_height * position.rem_euclid(10.)),
         );
     div()
         .debug_selector(|| format!("digit-window-{place}"))
@@ -138,6 +183,35 @@ mod tests {
                 digit(1, 2),
                 digit(0, 3),
             ]
+        );
+    }
+
+    #[test]
+    fn reel_takes_the_shorter_way() {
+        let mut reel = Reel::new(9);
+        let mut to = |value| {
+            reel.roll_to(value);
+            reel.target
+        };
+        assert_eq!(to(0), 10);
+        assert_eq!(to(0), 10);
+        assert_eq!(to(9), 9);
+        assert_eq!(to(4), 14);
+        assert_eq!(to(2), 12);
+    }
+
+    #[test]
+    fn reel_starts_again_before_positions_get_coarse() {
+        let mut reel = Reel::new(0);
+        for i in 1..=MAX_ROLLED + 1 {
+            reel.roll_to((i % 10) as u8);
+        }
+        assert_eq!(
+            reel,
+            Reel {
+                target: 1,
+                round: 1
+            }
         );
     }
 
@@ -233,6 +307,18 @@ mod tests {
     }
 
     #[gpui::test]
+    fn nine_rolls_on_to_zero(cx: &mut TestAppContext) {
+        let (view, mut cx) = open("9%", cx);
+        set(&view, "0%", &mut cx);
+        pass(30, &mut cx);
+        let rolling = shown("digit-0", &mut cx);
+        assert!(rolling > 9. && rolling < 10., "{rolling}");
+        pass(300, &mut cx);
+        assert_eq!(shown("digit-0", &mut cx), 0.);
+        assert_eq!(requested_frames(&mut cx), 0);
+    }
+
+    #[gpui::test]
     fn gained_digit_shows_at_once(cx: &mut TestAppContext) {
         let (view, mut cx) = open("9%", cx);
         set(&view, "10%", &mut cx);
@@ -265,7 +351,7 @@ mod tests {
         cx.run_until_parked_with_frame();
         let column = cx.debug_bounds("digit-0").unwrap();
         let window = cx.debug_bounds("digit-window-0").unwrap();
-        // 9 is the last row, so the column ends where its window does.
-        assert_eq!(column.bottom(), window.bottom());
+        // Only the second 0 comes after the 9, so the column ends one row below its window.
+        assert_eq!(column.bottom(), window.bottom() + window.size.height);
     }
 }

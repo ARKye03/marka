@@ -117,14 +117,34 @@ pub fn render(h: &Hyprland) -> String {
         out += GESTURE;
     }
     out += "\n";
-    for (ns, anim) in LAYER_RULES {
-        let name = ns.replace('.', "-");
-        out += &format!(
-            "hl.layer_rule({{ name = \"{name}\", match = {{ namespace = \"{ns}\" }}, {anim} }})\n"
-        );
-    }
+    out += &layer_rules();
     out += "\npcall(require, \"marka-extra\")\n";
     out
+}
+
+const RULE: &str = "hl.layer_rule({ name = \"marka-";
+
+fn layer_rules() -> String {
+    let rule = |(ns, anim): &(&str, &str)| {
+        let name = ns.replace('.', "-");
+        format!(
+            "hl.layer_rule({{ name = \"{name}\", match = {{ namespace = \"{ns}\" }}, {anim} }})\n"
+        )
+    };
+    LAYER_RULES.iter().map(rule).collect()
+}
+
+/// A generated file with the current layer rules and everything else as it was. `None` when they
+/// are up to date, or when the file is hand-written.
+pub fn update_rules(lua: &str) -> Option<String> {
+    let at = lua.find(RULE).filter(|_| lua.starts_with(HEADER))?;
+    let (before, rest) = lua.split_at(at);
+    let others = rest.split_inclusive('\n').filter(|l| !l.starts_with(RULE));
+    let new = [before, &layer_rules()]
+        .into_iter()
+        .chain(others)
+        .collect::<String>();
+    (new != lua).then_some(new)
 }
 
 /// The leading Lua string literal of `s` (after whitespace) and the rest.
@@ -204,6 +224,22 @@ mod tests {
             command: command.into(),
             ..Bind::default()
         }
+    }
+
+    #[test]
+    fn old_layer_rules_are_replaced_and_the_rest_is_kept() {
+        let current = render(&Hyprland {
+            overview_gesture: true,
+            binds: Some(vec![bind("SUPER + V", "marka toggle clipboard")]),
+        });
+        assert_eq!(update_rules(&current), None);
+        let old: String = current
+            .split_inclusive('\n')
+            .filter(|l| !l.contains("marka.media") && !l.contains("marka.bar.corners"))
+            .collect();
+        assert_eq!(update_rules(&old), Some(current));
+        let by_hand = old.replacen(HEADER, "-- mine", 1);
+        assert_eq!(update_rules(&by_hand), None);
     }
 
     #[test]

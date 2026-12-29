@@ -7,6 +7,26 @@ pub fn active_monitor(space: &wire::Space) -> Option<&wire::Monitor> {
     space.monitors.values().find(|m| m.active)
 }
 
+/// Outputs whose visible workspace shows a fullscreen window.
+pub fn covered<'a>(
+    space: &wire::Space,
+    windows: impl Iterator<Item = &'a wire::Window>,
+) -> Vec<String> {
+    let full: Vec<usize> = windows
+        .filter(|w| w.fullscreened)
+        .map(|w| w.workspace_id)
+        .collect();
+    space
+        .monitors
+        .values()
+        .filter(|m| {
+            let visible = m.workspaces.get(m.active_workspace_idx);
+            visible.is_some_and(|ws| full.contains(ws))
+        })
+        .map(|m| m.output.clone())
+        .collect()
+}
+
 pub fn slot_of(space: &wire::Space, ws_id: usize) -> Option<i32> {
     let idx = active_monitor(space)?
         .workspaces
@@ -221,6 +241,25 @@ mod tests {
         let mut o = [false; WORKSPACE_COUNT];
         slots.iter().for_each(|s| o[s - 1] = true);
         o
+    }
+
+    #[test]
+    fn covered_looks_at_each_monitors_own_workspace() {
+        let space: wire::Space = serde_json::from_str(
+            r#"{"monitors":{
+                "A":{"output":"A","workspaces":[0,1,2,3,4,5,6,7,8],"active-workspace-idx":2,"active":true},
+                "B":{"output":"B","workspaces":[9,10,11,12,13,14,15,16,17],"active-workspace-idx":0,"active":false}}}"#,
+        )
+        .unwrap();
+        let on = |ws, fullscreened| {
+            let mut w = window(5, "t", ws);
+            w.fullscreened = fullscreened;
+            covered(&space, [w].iter())
+        };
+        assert_eq!(on(9, true), ["B"]);
+        assert_eq!(on(2, true), ["A"]);
+        assert_eq!(on(2, false), [""; 0]);
+        assert_eq!(on(10, true), [""; 0]);
     }
 
     #[test]

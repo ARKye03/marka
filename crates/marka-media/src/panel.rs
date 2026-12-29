@@ -413,22 +413,23 @@ impl Panel {
 
     fn players(&self, t: &Theme, cx: &mut Context<Self>) -> AnyElement {
         let store = self.store.read(cx);
-        let players: Vec<_> = store
+        let mut players: Vec<_> = store
             .selector()
             .players()
             .map(|p| {
                 let app = store.app_of(p);
                 let name = one_line(app.as_ref().map_or(&p.identity, |a| &a.name));
-                (p.bus.clone(), name)
+                (p.bus.clone(), name, p.track.title.as_deref().map(one_line))
             })
             .collect();
+        tell_apart(&mut players);
         let (hover, p) = (t.palette.foreground.opacity(0.12), t.palette);
         div()
             .id("players")
             .flex()
             .gap(px(t.shape.gap))
             .overflow_x_scroll()
-            .children(players.into_iter().map(|(bus, name)| {
+            .children(players.into_iter().map(|(bus, name, _)| {
                 let shown = bus == self.player.bus;
                 div()
                     .id(SharedString::from(&bus))
@@ -453,6 +454,18 @@ impl Panel {
                     .child(name)
             }))
             .into_any_element()
+    }
+}
+
+/// Adds the title to the names of players that share theirs. Takes bus, name and title.
+fn tell_apart(players: &mut [(String, String, Option<String>)]) {
+    let names: Vec<_> = players.iter().map(|(_, name, _)| name.clone()).collect();
+    for (_, name, title) in players {
+        if let Some(title) = title
+            && names.iter().filter(|n| *n == name).count() > 1
+        {
+            *name = format!("{name} · {title}");
+        }
     }
 }
 
@@ -888,6 +901,21 @@ mod tests {
 
         update(&store, song("Two"), &mut cx);
         assert_eq!(position(&panel, &cx), Duration::ZERO);
+    }
+
+    #[test]
+    fn players_with_the_same_name_show_their_title() {
+        let player = |name: &str, title: Option<&str>| {
+            (String::new(), name.to_owned(), title.map(str::to_owned))
+        };
+        let mut players = [
+            player("Brave", Some("One")),
+            player("mpv", Some("Two")),
+            player("Brave", None),
+        ];
+        tell_apart(&mut players);
+        let names = players.map(|(_, name, _)| name);
+        assert_eq!(names, ["Brave · One", "mpv", "Brave"]);
     }
 
     #[gpui::test]

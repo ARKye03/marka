@@ -1,6 +1,7 @@
 pub mod assets;
 pub mod commands;
 pub mod input;
+mod keep_open;
 pub mod panel;
 pub mod pointer;
 pub mod popover;
@@ -14,3 +15,5 @@ pub mod theme;
 pub mod tile;
 pub mod widgets;
 pub mod window_slot;
+
+pub use keep_open::keep_open;

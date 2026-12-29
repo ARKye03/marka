@@ -1,7 +1,8 @@
 use std::path::{Path, PathBuf};
 use std::sync::OnceLock;
 
-const SIZE: u16 = 32;
+/// Twice the size most icons are drawn at, for outputs at scale 2.
+const SIZE: u16 = 64;
 
 pub fn resolve(icon_name: &str) -> Option<PathBuf> {
     resolve_sized(icon_name, SIZE)
@@ -79,15 +80,17 @@ mod tests {
         const DIR: &str = "MARKA_TEST_ICON_DIR";
         if let Some(dir) = std::env::var_os(DIR) {
             let file = |size| Path::new(&dir).join(format!("icons/hicolor/{size}/apps/app.png"));
-            assert_eq!(resolve("app"), Some(file("32x32")));
+            assert_eq!(resolve("app"), Some(file("64x64")));
+            assert_eq!(resolve_sized("app", 32), Some(file("32x32")));
             assert_eq!(resolve_sized("app", 128), Some(file("128x128")));
             return;
         }
         let dir = TempDir::new("icon-size");
         let theme = dir.path().join("icons/hicolor");
         let mut index =
-            "[Icon Theme]\nName=Hicolor\nDirectories=32x32/apps,128x128/apps\n".to_owned();
-        for size in [32, 128] {
+            "[Icon Theme]\nName=Hicolor\nDirectories=32x32/apps,64x64/apps,128x128/apps\n"
+                .to_owned();
+        for size in [32, 64, 128] {
             let apps = theme.join(format!("{size}x{size}/apps"));
             std::fs::create_dir_all(&apps).unwrap();
             std::fs::write(apps.join("app.png"), b"").unwrap();

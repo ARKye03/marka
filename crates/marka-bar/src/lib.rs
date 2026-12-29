@@ -8,4 +8,4 @@ pub mod store;
 pub mod workspaces;
 
 pub use app_menu::init;
-pub use bar::{Bar, open_bar};
+pub use bar::{Bar, keep_open, open_bar};

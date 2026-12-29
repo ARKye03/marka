@@ -5,6 +5,9 @@ use gpui::{App, AppContext as _, AsyncApp, Context, Task, WeakEntity};
 use marka_compositor::{Action, BarState, Change, Compositor, Window};
 use marka_ui::settings_store::SettingsStore;
 use smol::channel::{Receiver, unbounded};
+use uuid::Uuid;
+
+use crate::bar::bar_display;
 
 pub struct CompositorStore {
     pub state: BarState,
@@ -69,19 +72,22 @@ impl CompositorStore {
 
     /// Asks the compositor only while the answer matters. A newer check replaces a running one.
     fn check_covered(&mut self, cx: &mut Context<Self>) {
-        self.cover_check = self.wave_wanted.then(|| {
-            let windows = self.windows(cx);
-            cx.spawn(async move |this, cx| {
-                // On an error the bar counts as visible: an old answer could keep the wave flat.
-                let windows = windows.await.unwrap_or_else(|e| {
-                    log::error!("windows: {e}");
-                    Vec::new()
-                });
-                let _ = this.update(cx, |this, cx| {
-                    marka_media::set_covered(covered(&windows, this.state.focused_ws), cx);
-                });
-            })
-        });
+        let Some(comp) = self.comp.clone().filter(|_| self.wave_wanted) else {
+            self.cover_check = None;
+            return;
+        };
+        let outputs = cx.background_spawn(async move { comp.covered_outputs().await });
+        self.cover_check = Some(cx.spawn(async move |_, cx| {
+            // On an error the bar counts as visible: an old answer could keep the wave flat.
+            let outputs = outputs.await.unwrap_or_else(|e| {
+                log::error!("covered outputs: {e}");
+                Vec::new()
+            });
+            cx.update(|cx| {
+                let bar = bar_display(cx).and_then(|d| d.uuid().ok());
+                marka_media::set_covered(covered(&outputs, bar), cx);
+            });
+        }));
     }
 
     pub(crate) fn windows(&self, cx: &App) -> Task<io::Result<Vec<Window>>> {
@@ -123,11 +129,10 @@ impl CompositorStore {
     }
 }
 
-/// Whether a fullscreen window hides the bar.
-fn covered(windows: &[Window], focused_ws: i32) -> bool {
-    windows
-        .iter()
-        .any(|w| w.fullscreen && w.workspace == focused_ws)
+/// Whether the bar's display is one of `outputs`. GPUI has no output names, only ids made from them.
+fn covered(outputs: &[String], bar: Option<Uuid>) -> bool {
+    let id = |name: &String| Uuid::new_v5(&Uuid::NAMESPACE_DNS, name.as_bytes());
+    bar.is_some_and(|bar| outputs.iter().any(|name| id(name) == bar))
 }
 
 fn may_cover(c: &Change) -> bool {
@@ -258,15 +263,12 @@ mod tests {
     }
 
     #[test]
-    fn covered_by_a_fullscreen_window_on_the_focused_workspace() {
-        let window = |workspace, fullscreen| Window {
-            workspace,
-            fullscreen,
-            ..test_window("1", "foot")
-        };
-        assert!(covered(&[window(2, false), window(2, true)], 2));
-        assert!(!covered(&[window(3, true), window(2, false)], 2));
-        assert!(!covered(&[], 2));
+    fn covered_only_on_the_bars_own_output() {
+        let bar = Some(Uuid::new_v5(&Uuid::NAMESPACE_DNS, b"eDP-1"));
+        let outputs = ["DP-1", "eDP-1"].map(String::from);
+        assert!(covered(&outputs, bar));
+        assert!(!covered(&outputs[..1], bar));
+        assert!(!covered(&outputs, None));
     }
 
     #[test]

@@ -129,7 +129,7 @@ impl Dock {
             self.close_menu(window, cx);
             window.remove_window();
             let store = self.store.clone();
-            cx.defer(move |cx| open_with(store, cx));
+            cx.defer(move |cx| open_with(store, cx).detach());
         }
     }
 
@@ -673,10 +673,11 @@ fn needs_reopen(applied: (Position, Visibility, bool), dock: &DockSettings) -> b
 pub(crate) fn open(cx: &mut App) {
     menu::bind_keys(cx);
     let store = cx.new(DockStore::new);
-    open_with(store, cx);
+    open_with(store.clone(), cx).detach();
+    marka_ui::keep_open::<Dock>(cx, move |cx| open_with(store.clone(), cx));
 }
 
-fn open_with(store: Entity<DockStore>, cx: &mut App) {
+fn open_with(store: Entity<DockStore>, cx: &mut App) -> Task<gpui::Result<()>> {
     let dock = settings_store::settings(cx).dock.clone();
     let (position, visibility, animate) = (dock.position, dock.visibility, dock.animate);
     let applied = surface(&store.read(cx).items, position, visibility, cx);
@@ -718,11 +719,9 @@ fn open_with(store: Entity<DockStore>, cx: &mut App) {
         },
     );
     cx.spawn(async move |_| {
-        if let Err(e) = opening.await {
-            log::error!("dock: cannot open window: {e}");
-        }
+        let opened = opening.await.map(drop);
+        opened.inspect_err(|e| log::error!("dock: cannot open window: {e}"))
     })
-    .detach();
 }
 
 #[cfg(test)]
@@ -862,7 +861,7 @@ mod tests {
         let store = store(cx);
         cx.update(|cx| {
             marka_ui::theme::apply(cx, marka_ui::theme::builtin(), Default::default());
-            open_with(store, cx);
+            open_with(store, cx).detach();
             assert!(docks(cx).is_empty());
         });
     }

@@ -8,6 +8,7 @@ gpui.workspace = true
 chrono.workspace = true
 smol.workspace = true
 log.workspace = true
+uuid = { version = "1", default-features = false, features = ["v5"] }
 marka-ui = { path = "../marka-ui" }
 marka-system = { path = "../marka-system" }
 marka-i18n = { path = "../marka-i18n" }

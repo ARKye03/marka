@@ -3,7 +3,9 @@ mod pages;
 mod wall;
 mod window;
 
-use gpui::{App, Global};
+use gpui::{App, AppContext as _, Global};
+use marka_compositor::{Compositor, Kind};
+use marka_settings::hypr;
 use marka_ui::window_slot::{self, WindowSlot};
 use marka_ui::{commands, panel};
 
@@ -21,6 +23,16 @@ pub fn init(cx: &mut App) {
     cx.set_global(State::default());
     commands::register_window(cx, "settings", toggle);
     commands::register_opener(cx, "settings", open);
+    if Compositor::detect().is_some_and(|c| c.kind() == Kind::Hyprland) {
+        cx.background_spawn(async {
+            match pages::binds::update_rules(&hypr::lua_path()) {
+                Ok(true) => pages::binds::reload_hyprland(),
+                Ok(false) => {}
+                Err(e) => log::warn!("settings: update layer rules: {e}"),
+            }
+        })
+        .detach();
+    }
 }
 
 fn is_open(cx: &mut App) -> bool {
@@ -54,7 +66,7 @@ pub fn toggle(cx: &mut App) {
 
 #[cfg(test)]
 mod tests {
-    use gpui::{AppContext as _, TestAppContext};
+    use gpui::TestAppContext;
     use marka_settings::Mode;
     use marka_ui::{settings_store, theme};
 

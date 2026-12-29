@@ -142,7 +142,7 @@ impl Slider {
 impl Render for Slider {
     fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let t = cx.theme();
-        let (track_bg, fill, thumb) = (t.palette.surface, t.palette.primary, t.palette.foreground);
+        let (track_bg, fill, thumb) = (t.palette.track(), t.palette.primary, t.palette.foreground);
         let value = self.value;
         let dragging = self.dragging;
         let track = self.track.clone();

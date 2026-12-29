@@ -60,6 +60,15 @@ pub(crate) fn window(c: ClientRect) -> Window {
     }
 }
 
+pub(crate) fn covered(windows: &[Window], outputs: Vec<Output>) -> Vec<String> {
+    let full = |ws| windows.iter().any(|w| w.fullscreen && w.workspace == ws);
+    outputs
+        .into_iter()
+        .filter(|o| full(o.active_workspace))
+        .map(|o| o.name)
+        .collect()
+}
+
 pub(crate) fn output(m: MonitorInfo) -> Output {
     Output {
         name: m.name,
@@ -92,6 +101,30 @@ mod tests {
             focus_history: 1,
             stable_id,
         }
+    }
+
+    #[test]
+    fn covered_outputs_show_a_fullscreen_window() {
+        let output = |name: &str, active_workspace| Output {
+            name: name.into(),
+            x: 0,
+            y: 0,
+            width: 1920,
+            height: 1080,
+            scale: 1.,
+            focused: false,
+            active_workspace,
+        };
+        let outputs = |a, b| vec![output("A", a), output("B", b)];
+        let full = window(rect(1));
+        let tiled = Window {
+            workspace: 4,
+            fullscreen: false,
+            ..full.clone()
+        };
+        let windows = [full, tiled];
+        assert_eq!(covered(&windows, outputs(4, 3)), ["B"]);
+        assert_eq!(covered(&windows, outputs(4, 5)), [""; 0]);
     }
 
     #[test]

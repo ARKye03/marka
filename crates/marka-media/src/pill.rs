@@ -60,15 +60,9 @@ impl Pill {
         }
     }
 
-    pub fn sides(&self) -> (f32, f32) {
-        self.sides
-    }
-
-    pub fn set_sides(&mut self, sides: (f32, f32), cx: &mut Context<Self>) {
+    /// Takes effect the next time the pill is drawn.
+    pub fn set_sides(&mut self, sides: (f32, f32)) {
         self.sides = sides;
-        if self.content.is_some() {
-            cx.notify();
-        }
     }
 
     fn shown(&self, cx: &App) -> Option<Content> {
@@ -378,7 +372,7 @@ mod tests {
         store.update(&mut cx, |s, cx| s.apply(&Event::Updated(p), cx));
 
         let mut width = |left: f32, right: f32| {
-            view.update(&mut cx, |p, cx| p.set_sides((left, right), cx));
+            view.update(&mut cx, |p, _| p.set_sides((left, right)));
             draw(&mut cx);
             cx.debug_bounds("media-pill").map(|b| b.size.width)
         };
@@ -441,9 +435,57 @@ mod tests {
         assert_eq!(click(), 2);
 
         // The pill hides because a side of the bar needs its room.
-        view.update(&mut cx, |p, cx| p.set_sides((450., 450.), cx));
+        view.update(&mut cx, |p, _| p.set_sides((450., 450.)));
         draw(&mut cx);
         assert_eq!(cx.cx.update(|cx| cx.windows().len()), 1);
+    }
+
+    struct SideAndPill {
+        side: f32,
+        pill: Entity<Pill>,
+    }
+
+    impl Render for SideAndPill {
+        fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+            let pill = self.pill.clone();
+            div()
+                .size_full()
+                .relative()
+                .child(
+                    div()
+                        .size_full()
+                        .flex()
+                        .on_children_prepainted(move |children, _, cx| {
+                            let side = f32::from(children[0].right());
+                            pill.update(cx, |p, _| p.set_sides((side, 0.)));
+                        })
+                        .child(div().w(px(self.side)).flex_none()),
+                )
+                .child(crate::centred(self.pill.clone()))
+        }
+    }
+
+    #[gpui::test]
+    fn pill_makes_room_in_the_frame_a_side_grows(cx: &mut TestAppContext) {
+        cx.update(|cx| {
+            marka_ui::theme::apply(cx, marka_ui::theme::builtin(), marka_settings::Mode::Dark);
+        });
+        let store = cx.new(MediaStore::new);
+        let pill = cx.new(|cx| Pill::new(store.clone(), cx));
+        let mut p = player("a", Status::Playing);
+        p.track.title = Some("long ".repeat(30));
+        store.update(cx, |s, cx| s.apply(&Event::Updated(p), cx));
+        let (view, mut cx) = cx.add_window_view(|_, _| SideAndPill { side: 100., pill });
+        cx.simulate_resize(gpui::size(px(1000.), px(40.)));
+        draw(&mut cx);
+        let mut left_of_pill = |side| {
+            view.update(&mut cx, |v, _| v.side = side);
+            draw(&mut cx);
+            cx.debug_bounds("media-pill").map(|b| f32::from(b.left()))
+        };
+        assert_eq!(left_of_pill(100.), Some(320.));
+        assert!(left_of_pill(400.).unwrap() >= 400.);
+        assert_eq!(left_of_pill(480.), None);
     }
 
     #[test]
@@ -479,9 +521,9 @@ mod tests {
         let bus = p.bus.clone();
         store.update(&mut cx, |s, cx| s.apply(&Event::Updated(p), cx));
         assert!(shown(&mut cx));
-        view.update(&mut cx, |p, cx| p.set_sides((450., 450.), cx));
+        view.update(&mut cx, |p, _| p.set_sides((450., 450.)));
         assert!(!shown(&mut cx));
-        view.update(&mut cx, |p, cx| p.set_sides((100., 100.), cx));
+        view.update(&mut cx, |p, _| p.set_sides((100., 100.)));
         assert!(shown(&mut cx));
 
         store.update(&mut cx, |s, cx| s.apply(&Event::Removed(bus), cx));
