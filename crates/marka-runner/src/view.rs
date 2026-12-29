@@ -1081,6 +1081,8 @@ mod tests {
             cx.set_global(services);
             cx.set_global(AppIndex::default());
             let opening = open_runner(Instant::now(), Start::Clipboard, cx);
+            // `open_runner` resets `Failed`, and the window would then connect to the real bus.
+            cx.global_mut::<Services>().clip = ClipClient::Failed;
             theme.shape.border_width += 4.;
             marka_ui::theme::apply(cx, &theme, Default::default());
             opening
