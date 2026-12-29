@@ -1,9 +1,9 @@
 //! Two concave corners under the bar, at the screen edges.
 
 use gpui::{
-    App, Bounds, Context, Global, Hsla, IntoElement, PathBuilder, Pixels, Point, Render, Size,
-    Task, Window, WindowBackgroundAppearance, WindowBounds, WindowHandle, WindowKind,
-    WindowOptions, canvas,
+    App, Bounds, Context, DisplayId, Global, Hsla, IntoElement, PathBuilder, Pixels, Point, Render,
+    Size, Task, Window, WindowBackgroundAppearance, WindowBounds, WindowHandle, WindowKind,
+    WindowOptions, black, canvas,
     layer_shell::{Anchor, KeyboardInteractivity, Layer, LayerShellOptions},
     point,
     prelude::*,
@@ -14,6 +14,8 @@ use marka_ui::{
     theme::{ActiveTheme, BAR_HEIGHT, Theme},
     window_slot::{self, WindowSlot},
 };
+
+use crate::Bar;
 
 #[derive(Default)]
 struct Service {
@@ -75,11 +77,27 @@ fn surface_size(radius: f32) -> Size<Pixels> {
     Size::new(px(0.), px(radius.ceil()))
 }
 
+/// The output showing the bar. `None` until the bar is mapped, when the compositor picks the same
+/// output for both.
+fn bar_display(cx: &mut App) -> Option<DisplayId> {
+    let bar = cx.windows().into_iter().find_map(|w| w.downcast::<Bar>())?;
+    bar.update(cx, |_, window, cx| window.display(cx).map(|d| d.id()))
+        .ok()
+        .flatten()
+}
+
+/// The bar's surface is opaque, so a translucent background shows there as if over black.
+fn fill(background: Hsla) -> Hsla {
+    black().blend(background)
+}
+
 fn open(radius: f32, cx: &mut App) -> Task<gpui::Result<WindowHandle<Corners>>> {
+    let display_id = bar_display(cx);
     cx.open_window(
         WindowOptions {
             titlebar: None,
             focus: false,
+            display_id,
             window_bounds: Some(WindowBounds::Windowed(Bounds {
                 origin: point(px(0.), px(0.)),
                 size: surface_size(radius),
@@ -112,7 +130,7 @@ struct Corners;
 impl Render for Corners {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let t = cx.theme();
-        let (radius, color) = (px(t.shape.radius), t.palette.background);
+        let (radius, color) = (px(t.shape.radius), fill(t.palette.background));
         canvas(
             |_, _, _| (),
             move |bounds, _, window, _| {
@@ -158,6 +176,13 @@ mod tests {
         assert_eq!(wanted(true, 8.), Some(8.));
         assert_eq!(wanted(true, 0.), None);
         assert_eq!(wanted(false, 8.), None);
+    }
+
+    #[test]
+    fn fill_is_opaque() {
+        let bg = builtin().dark.background;
+        assert_eq!(fill(bg), bg);
+        assert_eq!(fill(gpui::white().opacity(0.5)).a, 1.);
     }
 
     fn apply_radius(cx: &mut TestAppContext, radius: f32) {
