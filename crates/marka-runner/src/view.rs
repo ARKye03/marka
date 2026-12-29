@@ -81,11 +81,14 @@ enum Mode {
     Clipboard(Box<ClipPage>),
 }
 
-fn clip_dims(cx: &App) -> (f32, f32) {
-    (
-        CLIP_WIDTH,
-        clip_height() + 2. * cx.theme().shape.border_width,
-    )
+fn initial_dims(start: Start, cx: &App) -> (f32, f32) {
+    match start {
+        Start::Search => (WIDTH, ENTRY_H),
+        Start::Clipboard => (
+            CLIP_WIDTH,
+            clip_height() + 2. * cx.theme().shape.border_width,
+        ),
+    }
 }
 
 pub(crate) fn open_runner(
@@ -99,10 +102,7 @@ pub(crate) fn open_runner(
             services.clip = ClipClient::Unknown;
         }
     }
-    let initial = match start {
-        Start::Search => (WIDTH, ENTRY_H),
-        Start::Clipboard => clip_dims(cx),
-    };
+    let initial = initial_dims(start, cx);
     let display_h = cx
         .primary_display()
         .or_else(|| cx.displays().into_iter().next())
@@ -131,7 +131,7 @@ pub(crate) fn open_runner(
             }),
             ..Default::default()
         },
-        move |window, cx| cx.new(|cx| Runner::new(received, start, window, cx)),
+        move |window, cx| cx.new(|cx| Runner::new(received, start, initial, window, cx)),
     )
 }
 
@@ -158,7 +158,14 @@ pub struct Runner {
 }
 
 impl Runner {
-    fn new(received: Instant, start: Start, window: &mut Window, cx: &mut Context<Self>) -> Self {
+    /// `dims` is the size the window was requested with; the theme may have changed since.
+    fn new(
+        received: Instant,
+        start: Start,
+        dims: (f32, f32),
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Self {
         let input = cx.new(|cx| TextInput::new(tr(Msg::RunnerPlaceholder), cx));
         let sub = cx.subscribe_in(&input, window, |this, _, _: &Changed, window, cx| {
             this.edited_at = Some(Instant::now());
@@ -176,10 +183,7 @@ impl Runner {
             scroll: ScrollHandle::new(),
             file_search: None,
             mode: Mode::Search,
-            dims: match start {
-                Start::Search => (WIDTH, ENTRY_H),
-                Start::Clipboard => clip_dims(cx),
-            },
+            dims,
             opened_at: Some(received),
             edited_at: None,
             _subscriptions: [sub, theme_sub],
@@ -1059,10 +1063,35 @@ mod tests {
             cx.set_global(services);
             cx.set_global(AppIndex::default());
         });
-        let (runner, cx) =
-            cx.add_window_view(|window, cx| Runner::new(Instant::now(), start, window, cx));
+        let (runner, cx) = cx.add_window_view(|window, cx| {
+            let dims = initial_dims(start, cx);
+            Runner::new(Instant::now(), start, dims, window, cx)
+        });
         cx.run_until_parked();
         (runner, cx)
+    }
+
+    #[gpui::test]
+    async fn theme_changed_while_opening_fits_the_window(cx: &mut TestAppContext) {
+        let opening = cx.update(|cx| {
+            let mut theme = marka_ui::theme::builtin().clone();
+            marka_ui::theme::apply(cx, &theme, Default::default());
+            let mut services = Services::default();
+            services.clip = ClipClient::Failed;
+            cx.set_global(services);
+            cx.set_global(AppIndex::default());
+            let opening = open_runner(Instant::now(), Start::Clipboard, cx);
+            theme.shape.border_width += 4.;
+            marka_ui::theme::apply(cx, &theme, Default::default());
+            opening
+        });
+        let handle = opening.await.unwrap();
+        cx.run_until_parked();
+        let height = cx
+            .update_window(handle.into(), |_, window, _| window.bounds().size.height)
+            .unwrap();
+        let expected = cx.update(|cx| initial_dims(Start::Clipboard, cx).1);
+        assert_eq!(height, px(expected));
     }
 
     fn origin(runner: &Entity<Runner>, cx: &mut VisualTestContext) -> Option<ClipOrigin> {
