@@ -199,7 +199,13 @@ impl Panel {
         if !same {
             self.position = Duration::ZERO;
         }
-        if !same || old.status != self.player.status {
+        let length = known_length(&self.player);
+        if length.is_none() {
+            self.drag = None;
+            self.slider.update(cx, |s, cx| s.cancel_drag(cx));
+        }
+        let length_arrived = length.is_some() && known_length(&old).is_none();
+        if !same || length_arrived || old.status != self.player.status {
             self.poll(true, cx);
         }
         self.set_position(self.position, cx);
@@ -803,6 +809,42 @@ mod tests {
         cx.simulate_mouse_up(at, MouseButton::Left, Modifiers::default());
         assert_eq!(position(&panel, &cx), Duration::ZERO);
         panel.read_with(&cx, |p, cx| assert_eq!(p.slider.read(cx).value(), 0.));
+    }
+
+    #[gpui::test]
+    async fn drag_ends_when_the_length_goes_away(cx: &mut TestAppContext) {
+        let (store, panel, mut cx) = open(song("One"), cx).await;
+        let at = grab(&mut cx);
+        let mut no_length = song("One");
+        no_length.track.length = None;
+        update(&store, no_length, &mut cx);
+        cx.simulate_mouse_up(at, MouseButton::Left, Modifiers::default());
+        update(&store, song("One"), &mut cx);
+
+        panel.update(&mut cx, |p, cx| p.set_position(LENGTH / 4, cx));
+        panel.read_with(&cx, |p, cx| assert_eq!(p.slider.read(cx).value(), 0.25));
+        draw(&mut cx);
+        // Not on the seek bar, where a click would rightly seek.
+        cx.simulate_click(point(px(1.), px(1.)), Modifiers::default());
+        assert_eq!(position(&panel, &cx), LENGTH / 4);
+    }
+
+    #[gpui::test]
+    async fn position_is_read_again_once_the_length_is_known(cx: &mut TestAppContext) {
+        let mut p = song("One");
+        p.status = Status::Paused;
+        p.track.length = None;
+        let (store, panel, mut cx) = open(p.clone(), cx).await;
+        let polling = |cx: &VisualTestContext| {
+            panel.read_with(cx, |p, _| !p.polling.as_ref().unwrap().is_ready())
+        };
+        cx.advance_clock(TICK);
+        cx.run_until_parked();
+        assert!(!polling(&cx));
+
+        p.track.length = Some(LENGTH);
+        update(&store, p, &mut cx);
+        assert!(polling(&cx));
     }
 
     #[gpui::test]

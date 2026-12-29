@@ -109,6 +109,15 @@ impl Slider {
         }
     }
 
+    /// Ends a drag without `Released`. Needed before the slider is hidden, as it would then miss
+    /// the button going up.
+    pub fn cancel_drag(&mut self, cx: &mut Context<Self>) {
+        if self.dragging {
+            self.dragging = false;
+            cx.notify();
+        }
+    }
+
     fn scroll(&mut self, event: &ScrollEvent, cx: &mut Context<Self>) {
         if self.dragging {
             return;

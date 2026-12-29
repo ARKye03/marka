@@ -159,7 +159,6 @@ impl Render for Pill {
             .debug_selector(|| "media-pill".into())
             .id("media-pill")
             .cursor_pointer()
-            .hover(|s| s.bg(t.palette.foreground.opacity(0.12)))
             .on_hover(|hovered, _, cx| panel::pill_hovered(*hovered, cx))
             .on_click(cx.listener(|this, _, _, cx| {
                 let store = this.store.clone();
