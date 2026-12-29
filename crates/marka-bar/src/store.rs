@@ -72,10 +72,11 @@ impl CompositorStore {
         self.cover_check = self.wave_wanted.then(|| {
             let windows = self.windows(cx);
             cx.spawn(async move |this, cx| {
-                let windows = match windows.await {
-                    Ok(w) => w,
-                    Err(e) => return log::error!("windows: {e}"),
-                };
+                // On an error the bar counts as visible: an old answer could keep the wave flat.
+                let windows = windows.await.unwrap_or_else(|e| {
+                    log::error!("windows: {e}");
+                    Vec::new()
+                });
                 let _ = this.update(cx, |this, cx| {
                     marka_media::set_covered(covered(&windows, this.state.focused_ws), cx);
                 });
