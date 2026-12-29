@@ -32,8 +32,8 @@ const CONTEXT: &str = "AppMenu";
 const PANEL: &str = "app-menu";
 const WIDTH: f32 = 260.;
 const ROW_H: f32 = 28.;
-/// Taller menus scroll, so the last rows stay reachable on short screens.
-const MAX_H: f32 = 600.;
+/// Taller menus scroll; short screens lower it, see [`max_height`].
+pub(crate) const MAX_H: f32 = 600.;
 /// Focus follows the mouse, so crossing a tiled window on the way to the menu
 /// deactivates it; it closes only if the pointer is still away after this.
 const DISMISS_GRACE: Duration = Duration::from_millis(400);
@@ -210,6 +210,11 @@ pub(crate) fn menu_left(name_left: f32, viewport_w: f32, gap: f32) -> f32 {
     name_left.min(viewport_w - WIDTH - gap).max(0.)
 }
 
+/// Keeps the last rows on a screen of this height, with a gap above and below the menu.
+pub(crate) fn max_height(screen_h: f32, gap: f32) -> f32 {
+    (screen_h - BAR_HEIGHT - 2. * gap).clamp(ROW_H, MAX_H)
+}
+
 fn separator_height(shape: &Shape) -> f32 {
     shape.border_width.max(1.)
 }
@@ -221,11 +226,14 @@ fn open_window(
 ) -> Task<gpui::Result<WindowHandle<AppMenu>>> {
     let shape = cx.theme().shape;
     let rows = rows(&target);
+    let (left, max_h) = {
+        let app = app.read(cx);
+        (app.left, app.menu_max_h)
+    };
     let height = (rows.iter().map(|r| r.height(&shape)).sum::<f32>()
         + rows.len().saturating_sub(1) as f32 * shape.gap
         + 2. * (shape.padding + shape.border_width))
-        .min(MAX_H);
-    let left = app.read(cx).left;
+        .min(max_h);
     cx.open_window(
         WindowOptions {
             titlebar: None,
@@ -258,8 +266,11 @@ fn build(
     window: &mut Window,
     cx: &mut App,
 ) -> Entity<AppMenu> {
-    let store = app.read(cx).store.clone();
-    let menu = cx.new(|cx| AppMenu::new(target, store, window, cx));
+    let (store, max_h) = {
+        let app = app.read(cx);
+        (app.store.clone(), app.menu_max_h)
+    };
+    let menu = cx.new(|cx| AppMenu::new(target, store, max_h, window, cx));
     app.update(cx, |app, cx| app.menu_opened(&menu, cx));
     menu
 }
@@ -267,6 +278,7 @@ fn build(
 pub(crate) struct AppMenu {
     pub target: Target,
     store: Entity<CompositorStore>,
+    max_h: f32,
     focus: FocusHandle,
     /// Deactivation closes only after the first activation: one can arrive on map
     /// before the compositor grants focus.
@@ -280,6 +292,7 @@ impl AppMenu {
     fn new(
         target: Target,
         store: Entity<CompositorStore>,
+        max_h: f32,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
@@ -307,6 +320,7 @@ impl AppMenu {
         Self {
             target,
             store,
+            max_h,
             focus,
             was_active: false,
             window_hovered: false,
@@ -458,7 +472,7 @@ impl Render for AppMenu {
                 div()
                     .id("rows")
                     .w(px(WIDTH))
-                    .max_h(px(MAX_H))
+                    .max_h(px(self.max_h))
                     .overflow_y_scroll()
                     .flex()
                     .flex_col()
@@ -634,6 +648,13 @@ mod tests {
         assert_eq!(menu_left(400., 200., 10.), 0.);
     }
 
+    #[test]
+    fn menu_fits_on_short_screens() {
+        assert_eq!(max_height(1080., 10.), MAX_H);
+        assert_eq!(max_height(540., 10.), 480.);
+        assert_eq!(max_height(0., 10.), ROW_H);
+    }
+
     async fn open_menu(cx: &mut TestAppContext) -> (Entity<AppName>, WindowHandle<AppMenu>) {
         open_menu_for(target_of("1", &[window("1", "brave")]), cx).await
     }
@@ -743,10 +764,18 @@ mod tests {
         target.entry = Some(Arc::new(entry));
         let (_app, handle) = open_menu_for(target, cx).await;
         cx.run_until_parked();
-        let size = handle
-            .update(cx, |_, window, _| window.bounds().size)
+        let height = |cx: &mut TestAppContext| {
+            handle
+                .update(cx, |_, window, _| window.bounds().size.height)
+                .unwrap()
+        };
+        assert_eq!(height(cx), px(MAX_H));
+
+        handle.update(cx, |menu, _, _| menu.max_h = 300.).unwrap();
+        cx.update_window(handle.into(), |_, window, cx| window.draw(cx))
             .unwrap();
-        assert_eq!(size, gpui::size(px(WIDTH), px(MAX_H)));
+        cx.run_until_parked();
+        assert_eq!(height(cx), px(300.));
     }
 
     #[gpui::test]

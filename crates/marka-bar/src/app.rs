@@ -21,6 +21,8 @@ pub(crate) struct AppName {
     matcher: Matcher,
     /// Left edge in the bar, so the menu opens under it; less when the menu would not fit.
     pub left: f32,
+    /// How tall the menu may be on the bar's screen.
+    pub menu_max_h: f32,
     /// While it lives, its target's name is shown: opening it can take focus off the app.
     menu: WeakEntity<AppMenu>,
 }
@@ -38,6 +40,7 @@ impl AppName {
             store,
             matcher: matcher(cx),
             left: 0.,
+            menu_max_h: app_menu::MAX_H,
             menu: WeakEntity::new_invalid(),
         }
     }
@@ -77,7 +80,15 @@ impl Render for AppName {
             move |bounds, window, cx| {
                 let viewport_w = f32::from(window.viewport_size().width);
                 let left = app_menu::menu_left(f32::from(bounds.left()), viewport_w, gap);
-                this.update(cx, |this, _| this.left = left)
+                let max_h = window.display(cx).map_or(app_menu::MAX_H, |d| {
+                    let screen_h =
+                        screen_height(f32::from(d.bounds().size.height), window.scale_factor());
+                    app_menu::max_height(screen_h, gap)
+                });
+                this.update(cx, |this, _| {
+                    this.left = left;
+                    this.menu_max_h = max_h;
+                })
             },
             |_, _, _, _| (),
         )
@@ -109,6 +120,11 @@ impl Render for AppName {
     }
 }
 
+/// `wl_output` only has whole scales, so at 1.25 GPUI's display height was divided by 2.
+fn screen_height(display_h: f32, scale: f32) -> f32 {
+    display_h * scale.ceil() / scale
+}
+
 fn matcher(cx: &App) -> Matcher {
     Matcher::new(cx.try_global::<AppIndex>().map_or(&[], |i| &i.apps))
 }
@@ -138,6 +154,13 @@ mod tests {
         let src = "[Desktop Entry]\nType=Application\nName=Brave\nExec=brave\n";
         let brave = parse_entry("brave-browser", src, "Hyprland").unwrap();
         Matcher::new(&[Arc::new(brave)])
+    }
+
+    #[test]
+    fn screen_height_uses_the_real_scale() {
+        assert_eq!(screen_height(1000., 1.), 1000.);
+        assert_eq!(screen_height(540., 2.), 540.);
+        assert_eq!(screen_height(540., 1.25), 864.);
     }
 
     #[test]

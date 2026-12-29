@@ -8,6 +8,8 @@ use marka_runner::AppIndex;
 use crate::art::{self, Art, art_path};
 
 const BUS_PREFIX: &str = "org.mpris.MediaPlayer2.";
+/// Bus name and desktop entry that Electron apps and browsers based on Chromium also send.
+const SHARED_KEYS: [&str; 2] = ["chromium", "chromium-browser"];
 
 pub struct MediaStore {
     selector: Selector,
@@ -191,12 +193,15 @@ impl Apps {
     }
 
     /// The bus name comes first because browsers based on Chromium all send its desktop entry.
+    /// Keys that do not tell such apps apart are tried last.
     fn find(&self, p: &Player) -> Option<Arc<AppEntry>> {
         let bus = p.bus.strip_prefix(BUS_PREFIX).unwrap_or(&p.bus);
         let bus = bus.split_once(".instance").map_or(bus, |(name, _)| name);
         let entry = p.desktop_entry.as_deref().unwrap_or_default();
         let entry = entry.strip_suffix(".desktop").unwrap_or(entry);
-        [bus, entry, &p.identity].into_iter().find_map(|key| {
+        let mut keys = [bus, entry, &p.identity];
+        keys.sort_by_key(|key| SHARED_KEYS.contains(key));
+        keys.into_iter().find_map(|key| {
             self.matcher
                 .lookup(key, "")
                 .or_else(|| self.named(key).cloned())
@@ -258,6 +263,19 @@ pub(crate) mod tests {
             found("brave.instance1504", Some("chromium-browser"), "Chromium").as_deref(),
             Some("Brave")
         );
+    }
+
+    #[test]
+    fn names_shared_by_chromium_based_apps_come_last() {
+        let found = |entry, identity| found("chromium.instance7", Some(entry), identity);
+        let tunes = Some("Tunes Deluxe");
+        assert_eq!(found("org.example.Tunes", "Chromium").as_deref(), tunes);
+        assert_eq!(found("chromium-browser", "Tunes Deluxe").as_deref(), tunes);
+        assert_eq!(
+            found("chromium-browser", "Chromium").as_deref(),
+            Some("Chromium")
+        );
+        assert_eq!(found("chromium-browser", "z").as_deref(), Some("Chromium"));
     }
 
     #[test]
