@@ -13,6 +13,8 @@ use crate::Services;
 
 const MAX_W: f32 = 280.;
 const LINE: f32 = 20.;
+/// Apps choose the text, so its height needs a limit to stay on screen.
+const MAX_LINES: usize = 10;
 const FONT_REMS: f32 = 0.875;
 /// Keeps rounding to device pixels from wrapping text that was measured to fit.
 const SLACK: f32 = 1.;
@@ -90,7 +92,7 @@ fn measure(text: &SharedString, window: &Window, cx: &App) -> Size<Pixels> {
             rems(FONT_REMS).to_pixels(window.rem_size()),
             &[style.to_run(text.len())],
             Some(px(MAX_W - chrome_w)),
-            None,
+            Some(MAX_LINES),
         )
         .inspect_err(|e| log::warn!("measure tray tooltip: {e}"))
         .unwrap_or_default();
@@ -121,6 +123,8 @@ impl Render for Tip {
             .child(
                 div()
                     .debug_selector(|| "tip-text".into())
+                    .line_clamp(MAX_LINES)
+                    .text_ellipsis()
                     .child(self.text.clone()),
             )
     }
@@ -191,6 +195,17 @@ mod tests {
         assert!(window.width <= px(MAX_W));
         assert!(text.height > px(2. * LINE));
         assert_eq!(window.height, (text.height + chrome_h(cx)).ceil());
+    }
+
+    #[gpui::test]
+    fn very_long_text_is_limited_in_height(cx: &mut TestAppContext) {
+        let words: &str = "word ".repeat(2000).leak();
+        let lines: &str = "line\n".repeat(200).leak();
+        for long in [words, lines] {
+            let (window, text) = show(cx, long);
+            assert_eq!(text.height, px(MAX_LINES as f32 * LINE));
+            assert_eq!(window.height, (text.height + chrome_h(cx)).ceil());
+        }
     }
 
     #[gpui::test]

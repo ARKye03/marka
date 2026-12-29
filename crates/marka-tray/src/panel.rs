@@ -250,6 +250,9 @@ pub(crate) struct TrayPanel {
     window_hovered: bool,
     dismiss_task: Option<Task<()>>,
     hover: Option<Hover>,
+    /// The cell last clicked; it shows no tooltip until the pointer leaves it.
+    /// Moving during a press ends its hover, and the release starts it again.
+    clicked: Option<ItemId>,
     /// Layer-shell right margin the panel was opened with.
     margin: f32,
     _subscriptions: [Subscription; 2],
@@ -304,6 +307,7 @@ impl TrayPanel {
             window_hovered: false,
             dismiss_task: None,
             hover: None,
+            clicked: None,
             margin,
             _subscriptions: subscriptions,
         }
@@ -403,6 +407,7 @@ impl TrayPanel {
 
     fn leave_menu(&mut self, _window: &mut Window, cx: &mut Context<Self>) {
         self.page = Page::Grid;
+        self.clicked = None;
         self.menu_task = None;
         self.client = None;
         for (_, icon) in self.menu_icons.drain() {
@@ -643,7 +648,7 @@ impl TrayPanel {
             Some(a) if e.item.status == Status::NeedsAttention => a,
             _ => &e.icons.icon,
         };
-        let (click_id, aux_id, scroll_id) = (id.clone(), id.clone(), id.clone());
+        let (click_id, aux_id, scroll_id, up_id) = (id.clone(), id.clone(), id.clone(), id.clone());
         let bounds = Rc::new(Cell::new(Bounds::default()));
         let hover_bounds = bounds.clone();
         let cell = div()
@@ -659,8 +664,14 @@ impl TrayPanel {
             .hover(|s| s.bg(t.palette.foreground.opacity(0.12)))
             .on_hover(cx.listener(move |this, hovered: &bool, window, cx| {
                 if *hovered {
-                    this.show_tip(id.clone(), ix, hover_bounds.get(), window, cx);
+                    if this.clicked.as_ref() != Some(&id) {
+                        this.clicked = None;
+                        this.show_tip(id.clone(), ix, hover_bounds.get(), window, cx);
+                    }
                     return;
+                }
+                if this.clicked.as_ref() == Some(&id) {
+                    this.clicked = None;
                 }
                 // Another icon may already have taken over.
                 if this.hover.as_ref().is_some_and(|h| h.id == id) {
@@ -668,6 +679,9 @@ impl TrayPanel {
                 }
             }))
             .on_any_mouse_down(cx.listener(|this, _, _, cx| this.hide_tip(cx)))
+            .capture_any_mouse_up(
+                cx.listener(move |this, _, _, _| this.clicked = Some(up_id.clone())),
+            )
             .on_click(cx.listener(move |this, ev: &ClickEvent, window, cx| {
                 if !ev.standard_click() {
                     return;
@@ -1051,6 +1065,35 @@ mod tests {
             wait(&mut cx, PAST_DELAY);
             assert_eq!(windows(&mut cx), 1);
             cx.update(|window, _| window.remove_window());
+            cx.run_until_parked();
+        }
+    }
+
+    #[gpui::test]
+    fn moving_during_a_click_does_not_bring_the_tooltip_back(cx: &mut TestAppContext) {
+        for button in [MouseButton::Left, MouseButton::Right, MouseButton::Middle] {
+            let mut cx = with_tooltip(cx, &["a"]);
+            let at = cell_center(0, &mut cx);
+            let moved = at + point(px(2.), px(0.));
+            cx.simulate_mouse_down(at, button, Modifiers::default());
+            cx.simulate_mouse_move(moved, button, Modifiers::default());
+            cx.simulate_mouse_up(moved, button, Modifiers::default());
+            // The repaint after the release hovers the icon again.
+            cx.update(|window, cx| {
+                window.draw(cx);
+            });
+            cx.run_until_parked();
+            wait(&mut cx, PAST_DELAY);
+            assert_eq!(windows(&mut cx), 1, "{button:?}");
+
+            cx.simulate_mouse_move(point(px(1.), px(1.)), None, Modifiers::default());
+            hover(&mut cx, 0);
+            wait(&mut cx, PAST_DELAY);
+            assert_eq!(windows(&mut cx), 2, "{button:?}");
+            cx.update(|window, cx| {
+                crate::tip::close(cx);
+                window.remove_window();
+            });
             cx.run_until_parked();
         }
     }
