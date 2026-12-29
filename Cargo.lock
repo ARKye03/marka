@@ -4606,6 +4606,17 @@ name = "marka-math"
 version = "0.1.0"
 
 [[package]]
+name = "marka-mpris"
+version = "0.1.0"
+dependencies = [
+ "log",
+ "marka-system",
+ "smol",
+ "tempfile",
+ "zbus 5.19.0",
+]
+
+[[package]]
 name = "marka-net"
 version = "0.1.0"
 dependencies = [
