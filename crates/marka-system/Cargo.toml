@@ -6,6 +6,7 @@ edition.workspace = true
 [dependencies]
 log.workspace = true
 notify = "9.0.0"
+rustix = { version = "1", features = ["fs"] }
 smol.workspace = true
 zbus.workspace = true
 marka-i18n = { path = "../marka-i18n" }

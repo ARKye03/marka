@@ -4574,6 +4574,7 @@ dependencies = [
  "log",
  "marka-i18n",
  "notify",
+ "rustix 1.1.6",
  "smol",
  "tempfile",
  "zbus 5.19.0",

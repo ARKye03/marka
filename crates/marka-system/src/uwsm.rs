@@ -1,6 +1,5 @@
 use std::collections::HashSet;
 use std::io;
-use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 use std::sync::OnceLock;
 
@@ -17,7 +16,7 @@ fn env(key: &str) -> Option<String> {
 }
 
 fn executable(p: &Path) -> bool {
-    std::fs::metadata(p).is_ok_and(|m| m.is_file() && m.permissions().mode() & 0o111 != 0)
+    p.is_file() && rustix::fs::access(p, rustix::fs::Access::EXEC_OK).is_ok()
 }
 
 /// Looks up a bare name on `PATH`; anything else is taken relative to `cwd`.
@@ -255,7 +254,19 @@ pub async fn set_unit_enabled(conn: &Connection, unit: &str, on: bool) -> zbus::
 mod tests {
     use super::*;
     use std::fs;
+    use std::os::unix::fs::PermissionsExt;
     use tempfile::tempdir;
+
+    #[test]
+    fn find_program_skips_files_this_user_cannot_execute() {
+        let d = tempdir().unwrap();
+        let bin = d.path().join("tool");
+        fs::write(&bin, "").unwrap();
+        fs::set_permissions(&bin, fs::Permissions::from_mode(0o611)).unwrap();
+        assert_eq!(find_program("./tool", d.path()), None);
+        fs::set_permissions(&bin, fs::Permissions::from_mode(0o755)).unwrap();
+        assert!(find_program("./tool", d.path()).is_some());
+    }
 
     fn write_id(root: &Path, text: &str) {
         fs::create_dir_all(root.join("uwsm")).unwrap();
