@@ -6,29 +6,24 @@ use gpui::{
     prelude::*,
     px,
 };
-use marka_apps::Matcher;
 use marka_capture_ui::{Chip, chip};
 use marka_network::Indicator;
-use marka_runner::AppIndex;
 use marka_ui::{
     theme::{ActiveTheme, BAR_HEIGHT},
     widgets::{icon_button, pill},
 };
 
 use crate::{
-    app::app_name,
+    app::AppName,
     battery::BatteryPill,
     clock::Clock,
     store::CompositorStore,
     workspaces::{Workspaces, workspace_pad_x},
 };
 
-const NAME_MAX_W: f32 = 160.;
-
 pub struct Bar {
-    store: Entity<CompositorStore>,
-    matcher: Matcher,
     workspaces: Entity<Workspaces>,
+    app: Entity<AppName>,
     battery: Entity<BatteryPill>,
     clock: Entity<Clock>,
     network: Entity<Indicator>,
@@ -38,23 +33,17 @@ pub struct Bar {
 impl Bar {
     pub fn new(cx: &mut Context<Self>) -> Self {
         let store = cx.new(CompositorStore::new);
-        cx.observe(&store, |_, _, cx| cx.notify()).detach();
-        // The index is only set after the bar opens, so the first pass may find none.
-        cx.observe_global::<AppIndex>(|this, cx| {
-            this.matcher = matcher(cx);
-            cx.notify();
-        })
-        .detach();
         let workspaces = cx.new(|cx| Workspaces::new(store.clone(), cx));
+        let app = cx.new(|cx| AppName::new(store, cx));
+        cx.observe(&app, |_, _, cx| cx.notify()).detach();
         let battery = cx.new(BatteryPill::new);
         cx.observe(&battery, |_, _, cx| cx.notify()).detach();
         let clock = cx.new(Clock::new);
         let network = cx.new(Indicator::new);
         let capture_chip = chip(cx);
         Self {
-            store,
-            matcher: matcher(cx),
             workspaces,
+            app,
             battery,
             clock,
             network,
@@ -63,19 +52,16 @@ impl Bar {
     }
 }
 
-fn matcher(cx: &App) -> Matcher {
-    Matcher::new(cx.try_global::<AppIndex>().map_or(&[], |i| &i.apps))
-}
-
 impl Render for Bar {
     fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let t = cx.theme().clone();
-        let state = &self.store.read(cx).state;
-        let name = state
-            .active_id
+        // Left out entirely without an app or a battery: an empty child would still add a gap.
+        let app = self
+            .app
+            .read(cx)
+            .name(cx)
             .is_some()
-            .then(|| app_name(state.active_class.as_deref(), &self.matcher));
-        // Left out entirely without a battery: an empty child would still add a gap.
+            .then(|| self.app.clone());
         let battery = self
             .battery
             .read(cx)
@@ -108,16 +94,7 @@ impl Render for Bar {
                             .px(px(workspace_pad_x(&t.shape)))
                             .child(self.workspaces.clone()),
                     )
-                    .children(name.map(|name| {
-                        pill(&t).h(px(t.shape.control_height())).px_2().child(
-                            div()
-                                .max_w(px(NAME_MAX_W))
-                                .overflow_hidden()
-                                .whitespace_nowrap()
-                                .text_ellipsis()
-                                .child(name),
-                        )
-                    })),
+                    .children(app),
             )
             .child(
                 div()

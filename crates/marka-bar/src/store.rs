@@ -1,7 +1,8 @@
+use std::io;
 use std::sync::Arc;
 
-use gpui::{AppContext as _, AsyncApp, Context, Task, WeakEntity};
-use marka_compositor::{Action, BarState, Change, Compositor};
+use gpui::{App, AppContext as _, AsyncApp, Context, Task, WeakEntity};
+use marka_compositor::{Action, BarState, Change, Compositor, Window};
 use smol::channel::{Receiver, unbounded};
 
 pub struct CompositorStore {
@@ -47,6 +48,54 @@ impl CompositorStore {
             }
         })
         .detach();
+    }
+
+    pub(crate) fn windows(&self, cx: &App) -> Task<io::Result<Vec<Window>>> {
+        let Some(comp) = self.comp.clone() else {
+            return Task::ready(Err(io::ErrorKind::NotConnected.into()));
+        };
+        cx.background_spawn(async move { comp.windows().await })
+    }
+
+    /// Skips actions whose window has closed: some compositors apply those to another window.
+    pub(crate) fn dispatch_if_open(&self, actions: Vec<Action>, cx: &App) {
+        let Some(comp) = self.comp.clone() else {
+            return;
+        };
+        cx.background_spawn(async move {
+            let windows = match comp.windows().await {
+                Ok(w) => w,
+                Err(e) => return log::error!("windows: {e}"),
+            };
+            for a in actions.iter().filter(|a| is_open(a, &windows)) {
+                if let Err(e) = comp.dispatch(a).await {
+                    log::error!("dispatch {a:?}: {e}");
+                }
+            }
+        })
+        .detach();
+    }
+
+    #[cfg(test)]
+    pub(crate) fn for_test(state: BarState) -> Self {
+        Self {
+            state,
+            comp: None,
+            _tasks: Vec::new(),
+        }
+    }
+}
+
+fn is_open(a: &Action, windows: &[Window]) -> bool {
+    match a {
+        Action::MoveWindow { id, .. }
+        | Action::FocusWindow(id)
+        | Action::CloseWindow(id)
+        | Action::SetFullscreen { id, .. }
+        | Action::SetFloating { id, .. } => windows.iter().any(|w| &w.id == id),
+        Action::FocusWorkspace(_) | Action::FocusRelative { .. } | Action::MoveFocused { .. } => {
+            true
+        }
     }
 }
 
@@ -130,5 +179,24 @@ async fn fetch_occupancy(
             log::error!("occupancy failed: {e}");
             None
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::app_menu::test_window;
+
+    #[test]
+    fn actions_on_closed_windows_are_dropped() {
+        let open = [test_window("1", "foot")];
+        assert!(is_open(&Action::CloseWindow("1".into()), &open));
+        assert!(!is_open(&Action::CloseWindow("2".into()), &open));
+        let unset = Action::SetFullscreen {
+            id: "2".into(),
+            on: false,
+        };
+        assert!(!is_open(&unset, &open));
+        assert!(is_open(&Action::FocusWorkspace(1), &open));
     }
 }
