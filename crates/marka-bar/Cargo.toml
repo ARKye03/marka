@@ -23,3 +23,6 @@ marka-capture-ui = { path = "../marka-capture-ui" }
 
 [dev-dependencies]
 marka-i18n = { path = "../marka-i18n", features = ["test-util"] }
+
+[lints]
+workspace = true

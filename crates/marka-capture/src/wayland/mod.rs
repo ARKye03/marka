@@ -413,6 +413,20 @@ mod tests {
     }
 
     #[test]
+    #[ignore = "timing, needs a Wayland session"]
+    fn capture_timing() {
+        let mut times: Vec<Duration> = (0..20)
+            .map(|_| {
+                let t = Instant::now();
+                smol::block_on(Capturer::output(None, false)).unwrap();
+                t.elapsed()
+            })
+            .collect();
+        times.sort();
+        println!("median {:?}", (times[9] + times[10]) / 2);
+    }
+
+    #[test]
     #[ignore = "needs a Wayland session"]
     fn lists_toplevels() {
         let metas = smol::block_on(Capturer::toplevels()).unwrap();

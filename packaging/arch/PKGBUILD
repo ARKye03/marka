@@ -9,7 +9,7 @@ arch=('x86_64')
 url="https://github.com/ARKye03/marka"
 license=('MIT')
 depends=(
-	'glibc' 'gcc-libs' 'systemd-libs' 'dbus' 'pam'
+	'glibc' 'gcc-libs' 'systemd-libs' 'dbus' 'pam' 'util-linux'
 	'wayland' 'libxkbcommon' 'libxcb' 'vulkan-icd-loader' 'fontconfig' 'freetype2'
 	'alsa-lib' 'libpulse'
 	'hyprland'

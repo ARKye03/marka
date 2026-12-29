@@ -6,8 +6,15 @@ members = ["crates/*"]
 lto = "thin"
 codegen-units = 1
 
+# Unoptimized, filling a 4K frame takes longer than marka-lock's whole capture budget.
+[profile.dev.package.marka-capture]
+opt-level = 1
+
 [workspace.package]
 edition = "2024"
+
+[workspace.lints.rust]
+unsafe_code = "forbid"
 
 [workspace.dependencies]
 gpui = { git = "https://github.com/zed-industries/gpui", rev = "8033604e6b36262fd4548998ff5d0091d824ff37" }

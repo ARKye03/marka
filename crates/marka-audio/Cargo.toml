@@ -8,3 +8,6 @@ libpulse-binding = "2.30"
 log.workspace = true
 marka-system = { path = "../marka-system" }
 smol.workspace = true
+
+[lints]
+workspace = true

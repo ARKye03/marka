@@ -16,5 +16,9 @@ smol.workspace = true
 zbus.workspace = true
 
 [dev-dependencies]
+rustix = { version = "1", features = ["fs"] }
 tempfile.workspace = true
 zbus = { workspace = true, features = ["p2p"] }
+
+[lints]
+workspace = true

@@ -17,3 +17,6 @@ marka-system = { path = "../marka-system" }
 notify-debouncer-mini = "0.8.0"
 smithay-client-toolkit = { version = "0.21", default-features = false, features = ["calloop"] }
 smol.workspace = true
+
+[lints]
+workspace = true

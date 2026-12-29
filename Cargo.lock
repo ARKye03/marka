@@ -4319,7 +4319,6 @@ dependencies = [
  "env_logger",
  "gpui",
  "gpui_platform",
- "libloading",
  "log",
  "marka-bar",
  "marka-bluetooth",
@@ -4348,7 +4347,6 @@ name = "marka-apps"
 version = "0.1.0"
 dependencies = [
  "freedesktop-icons",
- "libc",
  "log",
  "marka-system",
  "notify",
@@ -4589,12 +4587,12 @@ dependencies = [
  "chrono",
  "cosmic-text",
  "env_logger",
- "libc",
  "log",
  "marka-capture",
  "marka-i18n",
  "marka-settings",
  "marka-system",
+ "nix",
  "pam-client",
  "resvg 0.46.0",
  "smithay-client-toolkit",
@@ -4646,6 +4644,7 @@ dependencies = [
  "log",
  "marka-apps",
  "resvg 0.46.0",
+ "rustix 1.1.6",
  "serde",
  "serde_json",
  "smol",
@@ -4826,6 +4825,7 @@ dependencies = [
  "log",
  "marka-i18n",
  "notify",
+ "rustix 1.1.6",
  "smol",
  "tempfile",
  "zbus 5.19.0",
@@ -5149,6 +5149,18 @@ name = "new_debug_unreachable"
 version = "1.0.6"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "650eef8c711430f1a879fdd01d4745a7deea475becfb90269c06775983bbf086"
+
+[[package]]
+name = "nix"
+version = "0.32.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "77730ed34f01f4990cb2ea67fec715ecebc6fab9a6396cf83c5529b13f581bdc"
+dependencies = [
+ "bitflags 2.13.2",
+ "cfg-if",
+ "cfg_aliases",
+ "libc",
+]
 
 [[package]]
 name = "no_std_io2"

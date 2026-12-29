@@ -14,7 +14,6 @@ gpui.workspace = true
 smol.workspace = true
 clap = { version = "4", features = ["derive"] }
 log.workspace = true
-libloading = "0.8"
 marka-bar = { path = "../marka-bar" }
 marka-dock = { path = "../marka-dock" }
 marka-overview = { path = "../marka-overview" }
@@ -34,3 +33,6 @@ marka-caffeine = { path = "../marka-caffeine" }
 marka-prefs = { path = "../marka-prefs" }
 marka-capture-ui = { path = "../marka-capture-ui" }
 marka-colourpicker = { path = "../marka-colourpicker" }
+
+[lints]
+workspace = true

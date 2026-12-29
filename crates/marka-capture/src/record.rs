@@ -1,15 +1,15 @@
 use std::ffi::{OsStr, OsString};
 use std::future::Future;
 use std::io;
-use std::os::unix::fs::PermissionsExt;
-use std::os::unix::process::{CommandExt, ExitStatusExt};
+use std::os::unix::process::ExitStatusExt;
 use std::path::{Path, PathBuf};
 use std::process::Stdio;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
-use rustix::process::{Pid, Signal, kill_process, set_parent_process_death_signal};
+use rustix::fs::{Access, access};
+use rustix::process::{Pid, Signal, kill_process};
 use smol::future::or;
 use smol::io::AsyncReadExt;
 use smol::process::Command;
@@ -58,8 +58,7 @@ pub fn args(o: &Options, t: &Target, path: &Path) -> Vec<OsString> {
 }
 
 fn executable(p: &Path) -> bool {
-    p.metadata()
-        .is_ok_and(|m| m.is_file() && m.permissions().mode() & 0o111 != 0)
+    p.is_file() && access(p, Access::EXEC_OK).is_ok()
 }
 
 pub fn find_binary(exe_dir: Option<&Path>, path_var: Option<&OsStr>) -> Option<PathBuf> {
@@ -122,6 +121,18 @@ struct Flags {
     exited: AtomicBool,
 }
 
+/// A parent that died before `setpriv` armed the signal never triggers it, so `sh` checks for that.
+const PARENT_GUARD: &str = r#"[ "$PPID" = "$1" ] || exit 1; shift; exec "$@""#;
+
+fn tied_to(parent: u32, bin: &Path, args: Vec<OsString>) -> Command {
+    let mut cmd = Command::new("setpriv");
+    cmd.args(["--pdeathsig", "INT", "--", "sh", "-c", PARENT_GUARD, "sh"])
+        .arg(parent.to_string())
+        .arg(bin)
+        .args(args);
+    cmd
+}
+
 /// Control handle; the exit future from `start` is the only owner of the child.
 /// The spawning thread must outlive the recording: the child gets SIGINT when it dies.
 pub struct Recording {
@@ -136,15 +147,13 @@ impl Recording {
         args: Vec<OsString>,
         path: PathBuf,
     ) -> io::Result<(Recording, impl Future<Output = Outcome> + Send + 'static)> {
-        let mut std_cmd = std::process::Command::new(bin);
-        std_cmd.args(args);
-        // SAFETY: only an async-signal-safe prctl runs between fork and exec.
-        unsafe {
-            std_cmd.pre_exec(|| {
-                set_parent_process_death_signal(Some(Signal::INT)).map_err(io::Error::from)
-            });
+        if !executable(bin) {
+            return Err(io::Error::new(
+                io::ErrorKind::NotFound,
+                format!("{} is not an executable file", bin.display()),
+            ));
         }
-        let mut cmd = Command::from(std_cmd);
+        let mut cmd = tied_to(std::process::id(), bin, args);
         cmd.stdin(Stdio::null())
             .stdout(Stdio::null())
             .stderr(Stdio::piped());
@@ -269,6 +278,7 @@ pub(crate) async fn stop_with(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::os::unix::fs::PermissionsExt;
     use std::time::Instant;
 
     const FAST: Duration = Duration::from_millis(200);
@@ -479,6 +489,37 @@ mod tests {
     }
 
     #[test]
+    fn missing_recorder_is_err() {
+        let result = Recording::start(
+            Path::new("/nonexistent/wl-screenrec"),
+            Vec::new(),
+            PathBuf::from("/nonexistent/out.mp4"),
+        );
+        assert_eq!(result.err().unwrap().kind(), io::ErrorKind::NotFound);
+    }
+
+    #[test]
+    fn recorder_this_user_cannot_execute_is_err() {
+        let dir = tempfile::tempdir().unwrap();
+        fake_bin(dir.path(), 0o611);
+        let bin = dir.path().join("wl-screenrec");
+        assert_eq!(find_binary(Some(dir.path()), None), None);
+        assert!(Recording::start(&bin, Vec::new(), dir.path().join("out.mp4")).is_err());
+    }
+
+    #[test]
+    fn recorder_does_not_start_once_the_parent_is_gone() {
+        let run = |parent| {
+            let out = tied_to(parent, Path::new("/bin/echo"), vec!["a b".into()]).output();
+            smol::block_on(out).unwrap()
+        };
+        assert_eq!(run(std::process::id()).stdout, b"a b\n");
+        let orphan = run(0);
+        assert_eq!(orphan.status.code(), Some(1));
+        assert!(orphan.stdout.is_empty());
+    }
+
+    #[test]
     fn child_survives_spawning_scope() {
         let (rec, exit, _dir) = start("exec sleep 5");
         let mut exit = Box::pin(exit);
@@ -496,7 +537,18 @@ mod tests {
 
     #[test]
     fn child_gets_sigint_when_spawning_thread_exits() {
-        let (rec, exit, _dir) = std::thread::spawn(|| start("exec sleep 5")).join().unwrap();
+        let (rec, exit, _dir) = std::thread::spawn(|| {
+            let started = start("exec sleep 5");
+            let comm = format!("/proc/{}/comm", started.0.pid());
+            let deadline = Instant::now() + Duration::from_secs(2);
+            while std::fs::read_to_string(&comm).unwrap().trim_end() != "sleep" {
+                assert!(Instant::now() < deadline, "recorder never started");
+                std::thread::sleep(Duration::from_millis(1));
+            }
+            started
+        })
+        .join()
+        .unwrap();
         let t = Instant::now();
         let outcome = smol::block_on(exit);
         assert!(t.elapsed() < Duration::from_secs(3));

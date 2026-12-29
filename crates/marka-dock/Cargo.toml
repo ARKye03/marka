@@ -17,3 +17,6 @@ marka-settings = { path = "../marka-settings" }
 [dev-dependencies]
 marka-i18n = { path = "../marka-i18n", features = ["test-util"] }
 gpui = { workspace = true, features = ["test-support"] }
+
+[lints]
+workspace = true

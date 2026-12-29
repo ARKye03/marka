@@ -1,34 +1,16 @@
-use std::ffi::CStr;
-use std::mem::MaybeUninit;
-use std::ptr;
+use nix::unistd::{User, getuid};
 
 /// Login name of the real uid, so PAM never trusts a spoofable `$USER`.
 pub fn uid_name() -> Option<String> {
-    let mut buf = vec![0 as libc::c_char; 1024];
-    loop {
-        let mut pw = MaybeUninit::<libc::passwd>::uninit();
-        let mut out = ptr::null_mut();
-        // SAFETY: every pointer is valid for the call; buf outlives the read of pw_name below.
-        let rc = unsafe {
-            libc::getpwuid_r(
-                libc::getuid(),
-                pw.as_mut_ptr(),
-                buf.as_mut_ptr(),
-                buf.len(),
-                &mut out,
-            )
-        };
-        if rc == libc::ERANGE && buf.len() < 1 << 20 {
-            buf.resize(buf.len() * 2, 0);
-            continue;
-        }
-        if rc != 0 || out.is_null() {
-            return None;
-        }
-        // SAFETY: out points at pw, whose pw_name points into buf.
-        let name = unsafe { CStr::from_ptr((*out).pw_name) };
-        return name.to_str().ok().map(String::from);
-    }
+    User::from_uid(getuid())
+        .ok()
+        .flatten()
+        .and_then(|u| intact(u.name))
+}
+
+/// nix decodes names lossily; a mangled one would lock the session for a user PAM can't find.
+fn intact(name: String) -> Option<String> {
+    (!name.contains(char::REPLACEMENT_CHARACTER)).then_some(name)
 }
 
 /// The uid's name wins; `$USER` only when the lookup fails.
@@ -41,6 +23,24 @@ pub fn pick(uid_name: Option<String>, env_user: Option<String>) -> Option<String
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn uid_name_matches_id_un() {
+        let out = std::process::Command::new("id")
+            .arg("-un")
+            .output()
+            .unwrap();
+        assert!(out.status.success());
+        let name = String::from_utf8(out.stdout).unwrap();
+        assert_eq!(uid_name().as_deref(), Some(name.trim()));
+    }
+
+    #[test]
+    fn mangled_name_is_rejected() {
+        let lossy = |b: &[u8]| String::from_utf8_lossy(b).into_owned();
+        assert_eq!(intact(lossy(b"ren\xe9")), None);
+        assert_eq!(intact(lossy("rené".as_bytes())), Some("rené".into()));
+    }
 
     #[test]
     fn uid_name_beats_env() {

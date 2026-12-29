@@ -11,3 +11,6 @@ toml.workspace = true
 
 [dev-dependencies]
 toml.workspace = true
+
+[lints]
+workspace = true

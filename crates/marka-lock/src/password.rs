@@ -5,6 +5,12 @@ pub struct Password(Zeroizing<String>);
 
 impl Password {
     pub fn push(&mut self, c: char) {
+        // String's own growth would free the old buffer without wiping it.
+        if self.0.capacity() - self.0.len() < c.len_utf8() {
+            let mut grown = Zeroizing::new(String::with_capacity((self.0.capacity() * 2).max(64)));
+            grown.push_str(&self.0);
+            self.0 = grown;
+        }
         self.0.push(c);
     }
 
@@ -41,16 +47,20 @@ mod tests {
     }
 
     #[test]
-    fn clear_wipes_bytes() {
+    fn push_keeps_text_across_growth() {
+        let mut p = Password::default();
+        let text = "a€".repeat(100);
+        text.chars().for_each(|c| p.push(c));
+        assert_eq!(p.take().as_str(), text);
+    }
+
+    #[test]
+    fn clear_empties() {
         let mut p = Password::default();
         for c in "secret".chars() {
             p.push(c)
         }
-        let ptr = p.0.as_ptr();
         p.clear();
         assert!(p.is_empty());
-        // SAFETY: the buffer is still allocated and was initialised; zeroize only truncates.
-        let bytes = unsafe { std::slice::from_raw_parts(ptr, 6) };
-        assert!(bytes.iter().all(|&b| b == 0));
     }
 }
