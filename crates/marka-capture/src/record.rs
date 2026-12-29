@@ -122,6 +122,18 @@ struct Flags {
     exited: AtomicBool,
 }
 
+/// A parent that died before `setpriv` armed the signal never triggers it, so `sh` checks for that.
+const PARENT_GUARD: &str = r#"[ "$PPID" = "$1" ] || exit 1; shift; exec "$@""#;
+
+fn tied_to(parent: u32, bin: &Path, args: Vec<OsString>) -> Command {
+    let mut cmd = Command::new("setpriv");
+    cmd.args(["--pdeathsig", "INT", "--", "sh", "-c", PARENT_GUARD, "sh"])
+        .arg(parent.to_string())
+        .arg(bin)
+        .args(args);
+    cmd
+}
+
 /// Control handle; the exit future from `start` is the only owner of the child.
 /// The spawning thread must outlive the recording: the child gets SIGINT when it dies.
 pub struct Recording {
@@ -142,8 +154,7 @@ impl Recording {
                 format!("{} is not an executable file", bin.display()),
             ));
         }
-        let mut cmd = Command::new("setpriv");
-        cmd.args(["--pdeathsig", "INT", "--"]).arg(bin).args(args);
+        let mut cmd = tied_to(std::process::id(), bin, args);
         cmd.stdin(Stdio::null())
             .stdout(Stdio::null())
             .stderr(Stdio::piped());
@@ -485,6 +496,18 @@ mod tests {
             PathBuf::from("/nonexistent/out.mp4"),
         );
         assert_eq!(result.err().unwrap().kind(), io::ErrorKind::NotFound);
+    }
+
+    #[test]
+    fn recorder_does_not_start_once_the_parent_is_gone() {
+        let run = |parent| {
+            let out = tied_to(parent, Path::new("/bin/echo"), vec!["a b".into()]).output();
+            smol::block_on(out).unwrap()
+        };
+        assert_eq!(run(std::process::id()).stdout, b"a b\n");
+        let orphan = run(0);
+        assert_eq!(orphan.status.code(), Some(1));
+        assert!(orphan.stdout.is_empty());
     }
 
     #[test]
