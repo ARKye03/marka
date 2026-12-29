@@ -7,8 +7,8 @@ use std::path::Path;
 use marka_system::backlight::SYS_ROOT;
 use marka_system::{BUS_TIMEOUT, next_burst};
 use marka_system::{
-    Backlight, BacklightWatch, Battery, BatteryInfo, ClipState, ClipUi, Clipboard, Logind,
-    PowerProfiles, ProfilesInfo, apply_read, bounded,
+    Backlight, BacklightWatch, ClipState, ClipUi, Clipboard, Logind, PowerProfiles, ProfilesInfo,
+    apply_read, bounded,
 };
 use smol::channel::Receiver;
 
@@ -16,7 +16,6 @@ use crate::services::Services;
 
 /// Hardware state that arrives in the background. The open menu observes it.
 pub(crate) struct Live {
-    pub battery: Option<BatteryInfo>,
     pub profiles: Option<ProfilesInfo>,
     pub gamma: Status,
     pub clip: ClipUi,
@@ -25,7 +24,6 @@ pub(crate) struct Live {
 impl Live {
     pub(crate) fn new(gamma: Status) -> Self {
         Self {
-            battery: None,
             profiles: None,
             gamma,
             clip: ClipUi::default(),
@@ -113,29 +111,6 @@ pub(crate) fn watch_clipboard(live: Entity<Live>, cx: &mut App) {
         };
         while next_burst(&mut changes).await {
             read_clip(&clip, &live, cx).await;
-        }
-    })
-    .detach();
-}
-
-pub(crate) fn watch_battery(live: Entity<Live>, cx: &mut App) {
-    cx.spawn(async move |cx| {
-        let battery = match Battery::connect().await {
-            Ok(b) => b,
-            Err(e) => return log::warn!("battery unavailable: {e}"),
-        };
-        let mut changes = match battery.changes().await {
-            Ok(c) => c,
-            Err(e) => return log::warn!("battery changes: {e}"),
-        };
-        loop {
-            match battery.get().await {
-                Ok(info) => set(&live, cx, |l| &mut l.battery, info.present.then_some(info)),
-                Err(e) => log::warn!("battery: {e}"),
-            }
-            if !next_burst(&mut changes).await {
-                return;
-            }
         }
     })
     .detach();

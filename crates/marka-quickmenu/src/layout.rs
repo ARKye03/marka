@@ -17,7 +17,6 @@ pub(crate) fn tiles_h(s: &Shape) -> f32 {
 }
 pub(crate) const DIVIDER_H: f32 = 1.;
 pub(crate) const BRIGHTNESS_H: f32 = theme::ICON;
-pub(crate) const BATTERY_H: f32 = LINE;
 /// Segmented control: outer and item padding around one line, plus its border.
 pub(crate) fn profiles_h(s: &Shape) -> f32 {
     LINE + 4. * s.padding + 2. * s.border_width
@@ -28,7 +27,6 @@ pub(crate) const SESSION_H: f32 = 2. * LINE;
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) struct Visible {
     pub brightness: bool,
-    pub battery: bool,
     pub profiles: bool,
     /// The "Performance limited" note under the profiles row.
     pub degraded: bool,
@@ -38,7 +36,6 @@ pub(crate) struct Visible {
 impl Visible {
     pub(crate) const ALL: Visible = Visible {
         brightness: true,
-        battery: true,
         profiles: true,
         degraded: false,
     };
@@ -49,7 +46,6 @@ pub(crate) fn hardware_height(v: Visible, s: &Shape) -> Option<f32> {
     stack(
         [
             (v.brightness, BRIGHTNESS_H),
-            (v.battery, BATTERY_H),
             (v.profiles, profiles_h(s)),
             (v.profiles && v.degraded, DEGRADED_H),
         ]
@@ -84,22 +80,16 @@ mod tests {
 
     #[test]
     fn full_layout() {
-        // border 2 + padding 20 + header 32 + tiles 188 + divider 1 + hardware 102
+        // border 2 + padding 20 + header 32 + tiles 188 + divider 1 + hardware 72
         // + divider 1 + session 40 + 5 gaps 50
-        assert_eq!(hardware_height(Visible::ALL, &builtin().shape), Some(102.));
-        assert_eq!(main_height(Visible::ALL, &builtin().shape), 436.);
+        assert_eq!(hardware_height(Visible::ALL, &builtin().shape), Some(72.));
+        assert_eq!(main_height(Visible::ALL, &builtin().shape), 406.);
     }
 
     #[test]
     fn hidden_rows_shrink() {
-        let no_battery = Visible {
-            battery: false,
-            ..Visible::ALL
-        };
-        assert_eq!(main_height(no_battery, &builtin().shape), 406.);
         let none = Visible {
             brightness: false,
-            battery: false,
             profiles: false,
             degraded: true,
         };
@@ -113,7 +103,7 @@ mod tests {
             degraded: true,
             ..Visible::ALL
         };
-        assert_eq!(main_height(degraded, &builtin().shape), 466.);
+        assert_eq!(main_height(degraded, &builtin().shape), 436.);
     }
 
     #[test]
@@ -124,6 +114,6 @@ mod tests {
             gap: 20.,
             border_width: 2.,
         };
-        assert!(main_height(Visible::ALL, &s) > 436.);
+        assert!(main_height(Visible::ALL, &s) > 406.);
     }
 }

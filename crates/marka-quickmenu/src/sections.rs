@@ -5,7 +5,7 @@ use gpui::{
 };
 use marka_gamma::Status;
 use marka_i18n::{Msg, tr};
-use marka_system::{ChargeState, battery_line, degraded_message};
+use marka_system::degraded_message;
 use marka_ui::{
     commands,
     segmented::segmented,
@@ -17,7 +17,7 @@ use marka_ui::{
 
 use crate::clip;
 use crate::layout::{
-    BATTERY_H, BRIGHTNESS_H, DEGRADED_H, DIVIDER_H, SESSION_H, header_h, profiles_h, tiles_h,
+    BRIGHTNESS_H, DEGRADED_H, DIVIDER_H, SESSION_H, header_h, profiles_h, tiles_h,
 };
 use crate::page::Page;
 use crate::services::{self, Services};
@@ -174,12 +174,11 @@ fn cell(t: Tile) -> Div {
 
 fn hardware(menu: &QuickMenu, cx: &mut Context<QuickMenu>) -> Option<impl IntoElement> {
     let v = menu.visible;
-    if !(v.brightness || v.battery || v.profiles) {
+    if !(v.brightness || v.profiles) {
         return None;
     }
     let t = cx.theme().clone();
     let live = cx.global::<Services>().live.read(cx);
-    let battery = live.battery.clone().filter(|_| v.battery);
     let profiles = live.profiles.clone().filter(|_| v.profiles);
     let brightness = v.brightness.then(|| {
         div()
@@ -189,20 +188,6 @@ fn hardware(menu: &QuickMenu, cx: &mut Context<QuickMenu>) -> Option<impl IntoEl
             .gap(px(t.shape.gap))
             .child(icon("icons/brightness.svg", t.palette.foreground))
             .child(div().flex_1().child(menu.brightness.clone()))
-    });
-    let battery = battery.map(|b| {
-        let icon_path = match b.state {
-            ChargeState::Charging => "icons/battery-charging.svg",
-            _ => "icons/battery.svg",
-        };
-        div()
-            .h(px(BATTERY_H))
-            .flex()
-            .items_center()
-            .gap(px(t.shape.gap))
-            .text_sm()
-            .child(icon(icon_path, t.palette.foreground))
-            .child(battery_line(&b))
     });
     let (profiles, degraded) = match profiles {
         Some(p) => {
@@ -240,7 +225,6 @@ fn hardware(menu: &QuickMenu, cx: &mut Context<QuickMenu>) -> Option<impl IntoEl
             .flex_col()
             .gap(px(t.shape.gap))
             .children(brightness)
-            .children(battery)
             .children(profiles)
             .children(degraded),
     )

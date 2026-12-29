@@ -66,7 +66,6 @@ pub(crate) fn init(cx: &mut App) {
     });
     live::watch_gamma(live.clone(), rx, cx);
     live::watch_clipboard(live.clone(), cx);
-    live::watch_battery(live.clone(), cx);
     live::watch_profiles(live.clone(), cx);
     live::connect_logind(live, cx);
 }
@@ -77,7 +76,6 @@ pub(crate) fn visible(cx: &App) -> Visible {
     let profiles = live.profiles.as_ref().filter(|p| !p.available.is_empty());
     Visible {
         brightness: s.backlight.is_some() && s.logind.is_some(),
-        battery: live.battery.is_some(),
         profiles: profiles.is_some(),
         degraded: profiles.is_some_and(|p| p.degraded.is_some()),
     }

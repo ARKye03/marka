@@ -14,6 +14,7 @@ use marka_ui::{
 };
 
 use crate::{
+    battery::BatteryPill,
     clock::Clock,
     store::CompositorStore,
     workspaces::{Workspaces, workspace_pad_x},
@@ -24,6 +25,7 @@ const TITLE_MAX_W: f32 = 160.;
 pub struct Bar {
     store: Entity<CompositorStore>,
     workspaces: Entity<Workspaces>,
+    battery: Entity<BatteryPill>,
     clock: Entity<Clock>,
     network: Entity<Indicator>,
     capture_chip: Entity<Chip>,
@@ -34,12 +36,15 @@ impl Bar {
         let store = cx.new(CompositorStore::new);
         cx.observe(&store, |_, _, cx| cx.notify()).detach();
         let workspaces = cx.new(|cx| Workspaces::new(store.clone(), cx));
+        let battery = cx.new(BatteryPill::new);
+        cx.observe(&battery, |_, _, cx| cx.notify()).detach();
         let clock = cx.new(Clock::new);
         let network = cx.new(Indicator::new);
         let capture_chip = chip(cx);
         Self {
             store,
             workspaces,
+            battery,
             clock,
             network,
             capture_chip,
@@ -57,6 +62,12 @@ impl Render for Bar {
             .active_title
             .clone()
             .map(SharedString::from);
+        // Left out entirely without a battery: an empty child would still add a gap.
+        let battery = self
+            .battery
+            .read(cx)
+            .has_battery()
+            .then(|| self.battery.clone());
 
         div()
             .size_full()
@@ -114,6 +125,7 @@ impl Render for Bar {
                     .child(marka_caffeine::button(cx))
                     .child(self.capture_chip.clone())
                     .child(marka_tray::button(cx))
+                    .children(battery)
                     .child(self.clock.clone())
                     .child(icon_button(&t, "power", "icons/power.svg", |_, _, cx| {
                         cx.defer(marka_quickmenu::toggle)
