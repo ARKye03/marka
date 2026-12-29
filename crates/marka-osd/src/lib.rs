@@ -127,8 +127,14 @@ mod tests {
     #[gpui::test]
     fn second_show_while_opening_reuses_the_window(cx: &mut TestAppContext) {
         let _dir = setup(cx);
-        let first = cx.update(|cx| {
+        cx.update(|cx| {
             show(Osd::Brightness(0.5), cx);
+            show(Osd::Brightness(0.52), cx);
+        });
+        while windows(cx) == 0 {
+            assert!(cx.tick());
+        }
+        let first = cx.update(|cx| {
             assert!(slot(cx).is_pending());
             let first = cx.windows();
             show(Osd::Brightness(0.55), cx);
@@ -157,7 +163,7 @@ mod tests {
     fn burst_keeps_one_window(cx: &mut TestAppContext) {
         let _dir = setup(cx);
         fn secs(cx: &mut TestAppContext, n: u64) {
-            cx.executor().advance_clock(Duration::from_secs(n));
+            cx.advance_clock(Duration::from_secs(n));
         }
 
         cx.update(|cx| show(Osd::Brightness(0.5), cx));

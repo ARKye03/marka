@@ -110,7 +110,7 @@ pub(crate) fn open(cx: &mut App) -> Task<gpui::Result<WindowHandle<Overview>>> {
     if comp.is_none() {
         log::error!("no compositor detected");
     }
-    Task::ready(cx.open_window(
+    cx.open_window(
         WindowOptions {
             titlebar: None,
             window_bounds: Some(WindowBounds::Windowed(Bounds {
@@ -134,7 +134,7 @@ pub(crate) fn open(cx: &mut App) -> Task<gpui::Result<WindowHandle<Overview>>> {
             let sink = comp_sink(comp.clone());
             cx.new(|cx| Overview::new(comp, sink, window, cx))
         },
-    ))
+    )
 }
 
 pub(crate) struct Overview {
@@ -607,12 +607,12 @@ mod tests {
         }
     }
 
-    fn open_view<'a>(
-        cx: &'a mut TestAppContext,
+    fn open_view(
+        cx: &mut TestAppContext,
         dir: &std::path::Path,
     ) -> (
         gpui::Entity<Overview>,
-        &'a mut gpui::VisualTestContext,
+        gpui::VisualTestContext,
         Rc<RefCell<Vec<Action>>>,
     ) {
         cx.update(|cx| {
@@ -631,7 +631,8 @@ mod tests {
     #[gpui::test]
     fn initial_selection_and_keyboard_activate(cx: &mut TestAppContext) {
         let dir = tempfile::tempdir().unwrap();
-        let (view, cx, _sent) = open_view(cx, dir.path());
+        let (view, mut cx, _sent) = open_view(cx, dir.path());
+        let cx = &mut cx;
         view.update(cx, |v, cx| v.set_snapshot(snapshot(Some("b")), cx));
         assert_eq!(view.read_with(cx, |v, _| v.sel), Sel::Card(2, 0));
 
@@ -643,7 +644,8 @@ mod tests {
     #[gpui::test]
     fn right_then_enter_focuses_workspace_two(cx: &mut TestAppContext) {
         let dir = tempfile::tempdir().unwrap();
-        let (view, cx, sent) = open_view(cx, dir.path());
+        let (view, mut cx, sent) = open_view(cx, dir.path());
+        let cx = &mut cx;
         view.update(cx, |v, cx| v.set_snapshot(snapshot(None), cx));
         assert_eq!(view.read_with(cx, |v, _| v.sel), Sel::Header(0));
         cx.dispatch_action(MoveRight);
@@ -654,7 +656,8 @@ mod tests {
     #[gpui::test]
     fn drop_moves_only_to_another_column_and_stays_open(cx: &mut TestAppContext) {
         let dir = tempfile::tempdir().unwrap();
-        let (view, cx, sent) = open_view(cx, dir.path());
+        let (view, mut cx, sent) = open_view(cx, dir.path());
+        let cx = &mut cx;
         view.update(cx, |v, cx| v.set_snapshot(snapshot(None), cx));
         let card = DraggedCard {
             id: "b".into(),
@@ -676,7 +679,8 @@ mod tests {
     #[gpui::test]
     fn pictures_of_gone_windows_are_ignored_and_dropped(cx: &mut TestAppContext) {
         let dir = tempfile::tempdir().unwrap();
-        let (view, cx, _sent) = open_view(cx, dir.path());
+        let (view, mut cx, _sent) = open_view(cx, dir.path());
+        let cx = &mut cx;
         view.update(cx, |v, cx| v.set_snapshot(snapshot(None), cx));
         view.update(cx, |v, cx| {
             v.thumb_ready("zzz".into(), pic(), cx);
@@ -701,7 +705,7 @@ mod tests {
         cx: &mut gpui::VisualTestContext,
         selector: &'static str,
     ) -> gpui::Point<gpui::Pixels> {
-        cx.run_until_parked();
+        cx.run_until_parked_with_frame();
         cx.debug_bounds(selector)
             .unwrap_or_else(|| panic!("no element {selector}"))
             .center()
@@ -710,7 +714,8 @@ mod tests {
     #[gpui::test]
     fn dragging_onto_another_workspaces_card_moves_the_window(cx: &mut TestAppContext) {
         let dir = tempfile::tempdir().unwrap();
-        let (view, cx, sent) = open_view(cx, dir.path());
+        let (view, mut cx, sent) = open_view(cx, dir.path());
+        let cx = &mut cx;
         let snap = Snapshot {
             windows: vec![rect("a", 1, 0), rect("b", 3, 1), rect("c", 3, 2)],
             ..snapshot(None)
@@ -738,9 +743,10 @@ mod tests {
     #[gpui::test]
     fn clicking_empty_column_space_closes_the_overview(cx: &mut TestAppContext) {
         let dir = tempfile::tempdir().unwrap();
-        let (view, cx, sent) = open_view(cx, dir.path());
+        let (view, mut cx, sent) = open_view(cx, dir.path());
+        let cx = &mut cx;
         view.update(cx, |v, cx| v.set_snapshot(snapshot(None), cx));
-        cx.run_until_parked();
+        cx.run_until_parked_with_frame();
         let col = cx.debug_bounds("column-8").expect("empty column");
         let at = col.bottom_right() - gpui::point(px(10.), px(10.));
         let weak = view.downgrade();
@@ -754,7 +760,8 @@ mod tests {
     #[gpui::test]
     fn activating_a_card_focuses_its_window(cx: &mut TestAppContext) {
         let dir = tempfile::tempdir().unwrap();
-        let (view, cx, sent) = open_view(cx, dir.path());
+        let (view, mut cx, sent) = open_view(cx, dir.path());
+        let cx = &mut cx;
         view.update(cx, |v, cx| v.set_snapshot(snapshot(Some("a")), cx));
         cx.dispatch_action(Activate);
         assert_eq!(*sent.borrow(), [Action::FocusWindow("a".into())]);

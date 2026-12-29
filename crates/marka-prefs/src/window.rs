@@ -32,7 +32,7 @@ pub(crate) fn bind_keys(cx: &mut App) {
 
 pub(crate) fn open(cx: &mut App) -> Task<gpui::Result<WindowHandle<SettingsView>>> {
     let gap = px(cx.theme().shape.gap);
-    Task::ready(cx.open_window(
+    cx.open_window(
         WindowOptions {
             titlebar: None,
             window_bounds: Some(WindowBounds::Windowed(Bounds {
@@ -54,7 +54,7 @@ pub(crate) fn open(cx: &mut App) -> Task<gpui::Result<WindowHandle<SettingsView>
             ..Default::default()
         },
         |window, cx| cx.new(|cx| SettingsView::new(window, cx)),
-    ))
+    )
 }
 
 pub(crate) struct SettingsView {
@@ -280,7 +280,7 @@ mod tests {
             settings_store::update(cx, |s| s.dnd = !s.dnd);
         });
         assert_eq!(notified.get(), 1);
-        cx.update_window(handle.into(), |_, window, cx| window.draw(cx).clear(cx))
+        cx.update_window(handle.into(), |_, window, cx| window.draw(cx))
             .unwrap();
     }
 }

@@ -88,7 +88,7 @@ pub(crate) fn open_popover(cx: &mut App) -> Task<gpui::Result<WindowHandle<Menu>
     let model = crate::model(cx);
     let shape = cx.theme().shape;
     let margin = (anchor.viewport_w - anchor.button_right).max(shape.gap);
-    Task::ready(cx.open_window(
+    cx.open_window(
         WindowOptions {
             titlebar: None,
             window_bounds: Some(WindowBounds::Windowed(Bounds {
@@ -117,7 +117,7 @@ pub(crate) fn open_popover(cx: &mut App) -> Task<gpui::Result<WindowHandle<Menu>
             ..Default::default()
         },
         |window, cx| cx.new(|cx| Menu::new(model, window, cx)),
-    ))
+    )
 }
 
 pub(crate) struct Menu {

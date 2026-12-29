@@ -135,7 +135,7 @@ impl Render for Bar {
 }
 
 pub fn open_bar(cx: &mut App) -> Task<gpui::Result<WindowHandle<Bar>>> {
-    Task::ready(cx.open_window(
+    cx.open_window(
         WindowOptions {
             titlebar: None,
             window_bounds: Some(WindowBounds::Windowed(Bounds {
@@ -157,5 +157,5 @@ pub fn open_bar(cx: &mut App) -> Task<gpui::Result<WindowHandle<Bar>>> {
             ..Default::default()
         },
         |_, cx| cx.new(Bar::new),
-    ))
+    )
 }

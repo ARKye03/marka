@@ -184,6 +184,16 @@ pub(crate) fn render_image(frame: &Frame) -> Option<RenderImage> {
 mod tests {
     use super::*;
 
+    fn pixel() -> Frame {
+        Frame {
+            width: 1,
+            height: 1,
+            stride: 4,
+            format: marka_capture::frame::Format::Xrgb8888,
+            bytes: vec![0; 4].into(),
+        }
+    }
+
     #[test]
     fn copy_note_spanish() {
         marka_i18n::with_lang(marka_i18n::Lang::Es, || {
@@ -207,14 +217,7 @@ mod tests {
 
     #[gpui::test]
     fn open_is_ignored_while_window_opens_or_exists(cx: &mut gpui::TestAppContext) {
-        use marka_capture::frame::Format;
-        let frame = Frame {
-            width: 1,
-            height: 1,
-            stride: 4,
-            format: Format::Xrgb8888,
-            bytes: vec![0; 4].into(),
-        };
+        let frame = pixel();
         let image = Arc::new(render_image(&frame).unwrap());
         cx.update(|cx| {
             marka_ui::theme::apply(cx, marka_ui::theme::builtin(), marka_settings::Mode::Dark);
@@ -233,5 +236,26 @@ mod tests {
             assert!(!close(cx));
             assert!(begin_open(cx.global_mut::<Picker>()));
         });
+    }
+
+    #[gpui::test]
+    fn picker_cancelled_before_it_reaches_the_slot_frees_the_image(cx: &mut gpui::TestAppContext) {
+        let frame = pixel();
+        let image = Arc::new(render_image(&frame).unwrap());
+        let weak = Arc::downgrade(&image);
+        cx.update(|cx| {
+            marka_ui::theme::apply(cx, marka_ui::theme::builtin(), marka_settings::Mode::Dark);
+            cx.set_global(Picker::default());
+            let opening = overlay::open(cx, frame, image, None);
+            window_slot::open(cx, slot, opening, |e, _| panic!("{e}"));
+        });
+        while cx.windows().is_empty() {
+            assert!(cx.tick());
+        }
+        assert!(cx.update(|cx| slot(cx).is_pending()));
+        assert!(cx.update(close));
+        cx.run_until_parked();
+        assert!(cx.windows().is_empty());
+        assert!(weak.upgrade().is_none());
     }
 }

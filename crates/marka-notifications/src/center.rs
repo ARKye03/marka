@@ -29,7 +29,7 @@ pub(crate) fn bind_keys(cx: &mut App) {
 pub(crate) fn open(cx: &mut App) -> Task<gpui::Result<WindowHandle<CenterView>>> {
     let store = Store::global(cx);
     let gap = px(cx.theme().shape.gap);
-    Task::ready(cx.open_window(
+    cx.open_window(
         WindowOptions {
             titlebar: None,
             window_bounds: Some(WindowBounds::Windowed(Bounds {
@@ -51,7 +51,7 @@ pub(crate) fn open(cx: &mut App) -> Task<gpui::Result<WindowHandle<CenterView>>>
             ..Default::default()
         },
         |window, cx| cx.new(|cx| CenterView::new(store, window, cx)),
-    ))
+    )
 }
 
 pub struct CenterView {
@@ -204,7 +204,7 @@ mod tests {
     }
 
     fn draw(cx: &mut TestAppContext, h: WindowHandle<CenterView>) {
-        cx.update_window(h.into(), |_, window, cx| window.draw(cx).clear(cx))
+        cx.update_window(h.into(), |_, window, cx| window.draw(cx))
             .unwrap();
     }
 

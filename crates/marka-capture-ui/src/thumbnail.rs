@@ -38,7 +38,7 @@ pub fn show(cx: &mut App, image: Arc<RenderImage>, path: PathBuf) {
     };
     let height = (WIDTH * h / w).clamp(1., MAX_HEIGHT);
     let gap = cx.theme().shape.gap;
-    let opening = Task::ready(cx.open_window(
+    let opening = cx.open_window(
         WindowOptions {
             titlebar: None,
             focus: false,
@@ -64,7 +64,7 @@ pub fn show(cx: &mut App, image: Arc<RenderImage>, path: PathBuf) {
             clear_stale_pointer(window, cx);
             cx.new(|cx| Thumbnail::new(image, path, cx))
         },
-    ));
+    );
     window_slot::open(cx, thumbnail_slot, opening, |e, _| {
         log::warn!("capture: open thumbnail: {e}")
     });
@@ -215,11 +215,10 @@ mod tests {
         setup(cx);
         show_one(cx);
         assert_eq!(windows(cx), 1);
-        cx.executor()
-            .advance_clock(SHOW_FOR - Duration::from_millis(100));
+        cx.advance_clock(SHOW_FOR - Duration::from_millis(100));
         cx.run_until_parked();
         assert_eq!(windows(cx), 1);
-        cx.executor().advance_clock(Duration::from_millis(200));
+        cx.advance_clock(Duration::from_millis(200));
         cx.run_until_parked();
         assert_eq!(windows(cx), 0);
     }
@@ -229,12 +228,11 @@ mod tests {
         setup(cx);
         show_one(cx);
         hover(cx, true);
-        cx.executor().advance_clock(Duration::from_secs(30));
+        cx.advance_clock(Duration::from_secs(30));
         cx.run_until_parked();
         assert_eq!(windows(cx), 1);
         hover(cx, false);
-        cx.executor()
-            .advance_clock(SHOW_FOR + Duration::from_millis(100));
+        cx.advance_clock(SHOW_FOR + Duration::from_millis(100));
         cx.run_until_parked();
         assert_eq!(windows(cx), 0);
     }
@@ -250,6 +248,22 @@ mod tests {
             assert!(hide(cx));
             assert!(!hide(cx));
         });
+        cx.run_until_parked();
+        assert_eq!(windows(cx), 0);
+        assert!(weak.upgrade().is_none());
+    }
+
+    #[gpui::test]
+    fn thumbnail_cancelled_before_it_reaches_the_slot_frees_the_image(cx: &mut TestAppContext) {
+        setup(cx);
+        let image = image();
+        let weak = Arc::downgrade(&image);
+        cx.update(|cx| show(cx, image, PathBuf::from("/s/a.png")));
+        while windows(cx) == 0 {
+            assert!(cx.tick());
+        }
+        assert!(cx.update(|cx| thumbnail_slot(cx).is_pending()));
+        assert!(cx.update(hide));
         cx.run_until_parked();
         assert_eq!(windows(cx), 0);
         assert!(weak.upgrade().is_none());

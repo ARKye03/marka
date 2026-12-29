@@ -402,10 +402,10 @@ mod tests {
         let ff = app("firefox.desktop", "firefox");
         let store = store(cx, vec![ff.clone()], &[]);
         store.update(cx, |s, cx| s.launch(ff, cx));
-        cx.executor().advance_clock(Duration::from_secs(9));
+        cx.advance_clock(Duration::from_secs(9));
         cx.run_until_parked();
         assert!(store.read_with(cx, |s, _| s.is_pending("firefox.desktop")));
-        cx.executor().advance_clock(Duration::from_secs(1));
+        cx.advance_clock(Duration::from_secs(1));
         cx.run_until_parked();
         assert!(!store.read_with(cx, |s, _| s.is_pending("firefox.desktop")));
     }

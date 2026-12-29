@@ -221,19 +221,14 @@ mod tests {
 
     #[gpui::test]
     fn popover_renders_and_closes(cx: &mut TestAppContext) {
-        cx.update(|cx| {
+        let model = cx.update(|cx| {
             marka_ui::theme::apply(cx, marka_ui::theme::builtin(), marka_settings::Mode::Dark);
             install(cx);
-            let model = model(cx);
-            let handle = cx
-                .open_window(gpui::WindowOptions::default(), |window, cx| {
-                    cx.new(|cx| Menu::new(model, window, cx))
-                })
-                .unwrap();
-            cx.global_mut::<Services>().popover.set(handle);
+            model(cx)
         });
-        let handle = cx.update(|cx| cx.global::<Services>().popover.handle().unwrap());
-        cx.update_window(handle.into(), |_, window, cx| window.draw(cx).clear(cx))
+        let handle = cx.add_window(|window, cx| Menu::new(model, window, cx));
+        cx.update(|cx| cx.global_mut::<Services>().popover.set(handle));
+        cx.update_window(handle.into(), |_, window, cx| window.draw(cx))
             .unwrap();
         handle
             .update(cx, |menu, window, cx| menu.close(window, cx))

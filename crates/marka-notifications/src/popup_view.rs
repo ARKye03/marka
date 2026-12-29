@@ -52,7 +52,7 @@ fn open(cx: &mut App) -> Task<gpui::Result<WindowHandle<PopupView>>> {
     let count = store.read(cx).popups.iter().count().max(1);
     let gap = cx.theme().shape.gap;
     let height = px(EST_CARD * count as f32);
-    Task::ready(cx.open_window(
+    cx.open_window(
         WindowOptions {
             titlebar: None,
             focus: false,
@@ -74,8 +74,8 @@ fn open(cx: &mut App) -> Task<gpui::Result<WindowHandle<PopupView>>> {
             inactive_frame_interval: None,
             ..Default::default()
         },
-        |_, cx| cx.new(|cx| PopupView::new(store, height, cx)),
-    ))
+        move |_, cx| cx.new(|cx| PopupView::new(store, height, cx)),
+    )
 }
 
 pub(crate) struct PopupView {
@@ -186,7 +186,7 @@ impl Render for PopupView {
 mod tests {
     use std::time::Duration;
 
-    use gpui::TestAppContext;
+    use gpui::{TestAppContext, VisualTestContext};
     use marka_notifd::model::Urgency;
     use marka_settings::Mode;
     use marka_ui::settings_store;
@@ -216,7 +216,7 @@ mod tests {
 
     fn draw(cx: &mut TestAppContext) {
         let h = handle(cx).expect("popup window");
-        cx.update_window(h.into(), |_, window, cx| window.draw(cx).clear(cx))
+        cx.update_window(h.into(), |_, window, cx| window.draw(cx))
             .unwrap();
     }
 
@@ -230,15 +230,15 @@ mod tests {
         });
         cx.run_until_parked();
         draw(cx);
-        cx.executor().advance_clock(ANIM / 2);
+        cx.advance_clock(ANIM / 2);
         draw(cx);
         assert_eq!(cx.update(|cx| cx.windows().len()), 1);
 
         store.update(cx, |s, cx| s.hide_popup(2, cx));
-        cx.executor().advance_clock(Duration::from_secs(5));
+        cx.advance_clock(Duration::from_secs(5));
         cx.run_until_parked();
         draw(cx);
-        cx.executor().advance_clock(ANIM);
+        cx.advance_clock(ANIM);
         cx.run_until_parked();
         assert!(handle(cx).is_none());
         assert!(cx.update(|cx| cx.windows().is_empty()));
@@ -257,6 +257,9 @@ mod tests {
         store.update(cx, |s, cx| {
             s.on_event(notified(note(1, Urgency::Normal)), cx)
         });
+        while cx.windows().is_empty() {
+            assert!(cx.tick());
+        }
         assert!(cx.update(|cx| slot(cx).is_pending()));
         let opened = cx.update(|cx| cx.windows());
         store.update(cx, |s, cx| {
@@ -286,7 +289,7 @@ mod tests {
         draw(cx);
         let two = fitted(cx);
         store.update(cx, |s, cx| s.hide_popup(2, cx));
-        cx.executor().advance_clock(ANIM);
+        cx.advance_clock(ANIM);
         cx.run_until_parked();
         draw(cx);
         let one = fitted(cx);
@@ -331,7 +334,7 @@ mod tests {
         let content = fitted(cx);
         assert!(content > px(EST_CARD));
         let h = handle(cx).unwrap();
-        cx.simulate_window_resize(h.into(), size(px(WIDTH), px(EST_CARD)));
+        VisualTestContext::from_window(h.into(), cx).simulate_resize(size(px(WIDTH), px(EST_CARD)));
         cx.run_until_parked();
         draw(cx);
         cx.run_until_parked();

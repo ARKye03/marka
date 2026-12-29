@@ -30,6 +30,11 @@ use crate::model::{AppKey, DockItem, ScrollAccum, is_empty_dock};
 use crate::reveal::{HIDE_DELAY_MS, Reveal, SHOW_DELAY_MS, Slide};
 use crate::store::DockStore;
 
+/// A page scrolls as far as one line.
+const LINE_PAGE: Size<Pixels> = Size {
+    width: px(1.),
+    height: px(1.),
+};
 const GENERIC_ICON: &str = "icons/apps.svg";
 /// Critically damped, so an icon never grows past its slot.
 const HOVER_SPRING: SpringConfig = SpringConfig::new(900., 60., 1.);
@@ -89,12 +94,7 @@ impl Dock {
             }),
             // Anchor, autohide and animation are fixed per window, so a change reopens it.
             cx.observe_global_in::<SettingsStore>(window, |this, window, cx| {
-                let dock = &settings_store::settings(cx).dock;
-                if needs_reopen((this.position, this.visibility, this.animate), dock) {
-                    this.close_menu(window, cx);
-                    window.remove_window();
-                    cx.defer(open);
-                }
+                this.reopen_if_stale(window, cx);
             }),
         ];
         let mut this = Self {
@@ -120,6 +120,16 @@ impl Dock {
         }
         this.apply_region(window);
         this
+    }
+
+    fn reopen_if_stale(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let dock = &settings_store::settings(cx).dock;
+        if needs_reopen((self.position, self.visibility, self.animate), dock) {
+            self.close_menu(window, cx);
+            window.remove_window();
+            let store = self.store.clone();
+            cx.defer(move |cx| open_with(store, cx));
+        }
     }
 
     fn autohide(&self) -> bool {
@@ -413,7 +423,7 @@ impl Dock {
                 }
             }))
             .on_scroll(cx.listener(move |this, ev: &ScrollEvent, _, cx| {
-                let y = f32::from(ev.delta.pixel_delta(px(1.)).y);
+                let y = f32::from(ev.delta.pixel_delta(px(1.), LINE_PAGE).y);
                 let step =
                     this.scroll
                         .feed(ix, y, ev.delta.precise(), ev.touch_phase, Instant::now());
@@ -660,13 +670,17 @@ fn needs_reopen(applied: (Position, Visibility, bool), dock: &DockSettings) -> b
 }
 
 pub(crate) fn open(cx: &mut App) {
+    menu::bind_keys(cx);
+    let store = cx.new(DockStore::new);
+    open_with(store, cx);
+}
+
+fn open_with(store: Entity<DockStore>, cx: &mut App) {
     let dock = settings_store::settings(cx).dock.clone();
     let (position, visibility, animate) = (dock.position, dock.visibility, dock.animate);
-    let store = cx.new(DockStore::new);
     let applied = surface(&store.read(cx).items, position, visibility, cx);
     let shape = cx.theme().shape;
-    menu::bind_keys(cx);
-    let opening = Task::ready(cx.open_window(
+    let opening = cx.open_window(
         WindowOptions {
             titlebar: None,
             window_bounds: Some(WindowBounds::Windowed(Bounds {
@@ -688,10 +702,20 @@ pub(crate) fn open(cx: &mut App) {
             inactive_frame_interval: None,
             ..Default::default()
         },
-        |window, cx| {
-            cx.new(|cx| Dock::new(store, position, visibility, animate, applied, window, cx))
+        move |window, cx| {
+            let dock =
+                cx.new(|cx| Dock::new(store, position, visibility, animate, applied, window, cx));
+            // Catch changes made between the request and `Dock::new` observing them.
+            let opened = dock.clone();
+            window.defer(cx, move |window, cx| {
+                opened.update(cx, |dock, cx| {
+                    dock.sync_surface(window, cx);
+                    dock.reopen_if_stale(window, cx);
+                });
+            });
+            dock
         },
-    ));
+    );
     cx.spawn(async move |_| {
         if let Err(e) = opening.await {
             log::error!("dock: cannot open window: {e}");
@@ -708,21 +732,23 @@ mod tests {
     use super::*;
     use crate::menu::DockMenu;
 
-    fn open_dock(cx: &mut TestAppContext) -> WindowHandle<Dock> {
+    fn store(cx: &mut TestAppContext) -> Entity<DockStore> {
         let src = "[Desktop Entry]\nType=Application\nName=App\nExec=app\n";
         let app = Arc::new(parse_entry("app.desktop", src, "Hyprland").unwrap());
-        let store = cx.new(|cx| DockStore::for_test(vec![app], vec!["app.desktop".into()], cx));
+        cx.new(|cx| DockStore::for_test(vec![app], vec!["app.desktop".into()], cx))
+    }
+
+    fn open_dock(cx: &mut TestAppContext) -> WindowHandle<Dock> {
+        let store = store(cx);
         let (pos, vis) = (Position::Bottom, Visibility::Always);
-        let dock = cx.update(|cx| {
+        let applied = cx.update(|cx| {
             marka_ui::theme::apply(cx, marka_ui::theme::builtin(), Default::default());
-            let applied = surface(&store.read(cx).items, pos, vis, cx);
-            cx.open_window(WindowOptions::default(), |window, cx| {
-                cx.new(|cx| Dock::new(store, pos, vis, false, applied, window, cx))
-            })
-            .unwrap()
+            surface(&store.read(cx).items, pos, vis, cx)
         });
+        let dock =
+            cx.add_window(|window, cx| Dock::new(store, pos, vis, false, applied, window, cx));
         cx.run_until_parked();
-        cx.update_window(dock.into(), |_, window, cx| window.draw(cx).clear(cx))
+        cx.update_window(dock.into(), |_, window, cx| window.draw(cx))
             .unwrap();
         dock
     }
@@ -767,8 +793,12 @@ mod tests {
     #[gpui::test]
     fn menu_closing_itself_while_opening_releases_the_dock(cx: &mut TestAppContext) {
         let dock = open_dock(cx);
+        cx.update(|cx| request_menu(cx, dock));
+        while cx.update(|cx| menus(cx).is_empty()) {
+            assert!(cx.tick());
+        }
         cx.update(|cx| {
-            request_menu(cx, dock);
+            assert!(menu::slot(cx).is_pending());
             menus(cx)[0]
                 .update(cx, |menu, window, cx| menu.close(window, cx))
                 .unwrap();
@@ -797,6 +827,43 @@ mod tests {
             assert_eq!(menu::slot(cx).handle().as_slice(), menus(cx));
             assert_eq!(menus(cx).len(), 1);
         });
+    }
+
+    fn docks(cx: &App) -> Vec<WindowHandle<Dock>> {
+        cx.windows()
+            .iter()
+            .filter_map(|w| w.downcast::<Dock>())
+            .collect()
+    }
+
+    fn opening_dock(cx: &mut TestAppContext) {
+        let store = store(cx);
+        cx.update(|cx| {
+            marka_ui::theme::apply(cx, marka_ui::theme::builtin(), Default::default());
+            open_with(store, cx);
+            assert!(docks(cx).is_empty());
+        });
+    }
+
+    #[gpui::test]
+    fn settings_changed_while_opening_reach_the_dock(cx: &mut TestAppContext) {
+        opening_dock(cx);
+        cx.update(|cx| settings_store::preview(cx, |s| s.dock.position = Position::Left));
+        cx.run_until_parked();
+        let docks = cx.update(|cx| docks(cx));
+        assert_eq!(docks.len(), 1);
+        let position = docks[0].read_with(cx, |dock, _| dock.position).unwrap();
+        assert_eq!(position, Position::Left);
+    }
+
+    #[gpui::test]
+    fn items_changed_while_opening_fit_the_surface(cx: &mut TestAppContext) {
+        opening_dock(cx);
+        cx.update(|cx| settings_store::update_pins(cx, Vec::clear));
+        cx.run_until_parked();
+        let dock = cx.update(|cx| docks(cx))[0];
+        let applied = dock.read_with(cx, |dock, _| dock.applied).unwrap();
+        assert_eq!(applied, Surface::COLLAPSED);
     }
 
     fn step_spring(mut state: SpringState, target: f32, frames: usize) -> Vec<SpringState> {

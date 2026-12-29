@@ -153,7 +153,7 @@ mod tests {
         &mut cx.default_global::<Slots>().b
     }
 
-    fn new_window(cx: &mut App) -> gpui::Result<WindowHandle<View>> {
+    fn new_window(cx: &mut App) -> Task<gpui::Result<WindowHandle<View>>> {
         cx.open_window(WindowOptions::default(), |_, cx| {
             cx.new(|_| View::default())
         })
@@ -170,7 +170,7 @@ mod tests {
         let (tx, rx) = bounded(1);
         let task = cx.spawn(async move |cx| {
             rx.recv().await?;
-            cx.update(new_window)
+            cx.update(new_window).await
         });
         open_with(cx, slot, task);
         tx
@@ -204,9 +204,9 @@ mod tests {
 
     #[gpui::test]
     fn close_after_window_exists_but_before_slot_is_set_removes_it(cx: &mut TestAppContext) {
+        let opened = cx.add_window(|_, _| View::default());
         cx.update(|cx| {
-            let opened = new_window(cx);
-            open_with(cx, a, Task::ready(opened));
+            open_with(cx, a, Task::ready(Ok(opened)));
             assert_eq!(cx.windows().len(), 1);
             assert!(close(cx, a));
         });

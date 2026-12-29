@@ -184,7 +184,7 @@ pub(crate) fn open(
     let current = cx.default_global::<Current>();
     current.serial += 1;
     let serial = current.serial;
-    Some(Task::ready(cx.open_window(
+    Some(cx.open_window(
         WindowOptions {
             titlebar: None,
             window_bounds: Some(WindowBounds::Windowed(Bounds {
@@ -206,10 +206,10 @@ pub(crate) fn open(
             }),
             ..Default::default()
         },
-        |window, cx| {
+        move |window, cx| {
             cx.new(|cx| DockMenu::new(serial, store, dock, key, entry, name, entries, window, cx))
         },
-    )))
+    ))
 }
 
 pub(crate) struct DockMenu {

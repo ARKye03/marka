@@ -85,7 +85,7 @@ mod tests {
             assert_eq!(slot(cx).handle().unwrap().window_id(), first);
         });
         let handle = cx.update(|cx| slot(cx).handle().unwrap());
-        cx.update_window(handle.into(), |_, window, cx| window.draw(cx).clear(cx))
+        cx.update_window(handle.into(), |_, window, cx| window.draw(cx))
             .unwrap();
         cx.update(|cx| {
             toggle(cx);

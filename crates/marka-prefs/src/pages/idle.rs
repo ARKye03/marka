@@ -282,7 +282,7 @@ mod tests {
         let page = cx.update(|cx| cx.new(IdlePage::new));
         type_minutes(cx, &page, "abc");
         type_minutes(cx, &page, "60");
-        cx.executor().advance_clock(SAVE_DEBOUNCE);
+        cx.advance_clock(SAVE_DEBOUNCE);
         cx.run_until_parked();
         assert!(!dir.path().join("settings.toml").exists());
     }
@@ -293,12 +293,12 @@ mod tests {
         cx.update(|cx| init(cx, dir.path()));
         let page = cx.update(|cx| cx.new(IdlePage::new));
         type_minutes(cx, &page, "4");
-        cx.executor().advance_clock(SAVE_DEBOUNCE / 2);
+        cx.advance_clock(SAVE_DEBOUNCE / 2);
         type_minutes(cx, &page, "45");
-        cx.executor().advance_clock(SAVE_DEBOUNCE / 2);
+        cx.advance_clock(SAVE_DEBOUNCE / 2);
         cx.run_until_parked();
         assert!(!dir.path().join("settings.toml").exists());
-        cx.executor().advance_clock(SAVE_DEBOUNCE);
+        cx.advance_clock(SAVE_DEBOUNCE);
         cx.run_until_parked();
         assert_eq!(saved_after(&dir), 45);
     }
@@ -309,7 +309,7 @@ mod tests {
         cx.update(|cx| init(cx, dir.path()));
         let page = cx.update(|cx| cx.new(IdlePage::new));
         let input = type_minutes(cx, &page, "9999");
-        cx.executor().advance_clock(SAVE_DEBOUNCE);
+        cx.advance_clock(SAVE_DEBOUNCE);
         cx.run_until_parked();
         assert_eq!(saved_after(&dir), 1440);
         input.read_with(cx, |i, _| assert_eq!(i.content(), "1440"));
@@ -321,10 +321,10 @@ mod tests {
         cx.update(|cx| init(cx, dir.path()));
         let page = cx.update(|cx| cx.new(IdlePage::new));
         type_minutes(cx, &page, "1");
-        cx.executor().advance_clock(SAVE_DEBOUNCE);
+        cx.advance_clock(SAVE_DEBOUNCE);
         cx.run_until_parked();
         let input = type_minutes(cx, &page, "0");
-        cx.executor().advance_clock(SAVE_DEBOUNCE);
+        cx.advance_clock(SAVE_DEBOUNCE);
         cx.run_until_parked();
         assert_eq!(saved_after(&dir), 1);
         input.read_with(cx, |i, _| assert_eq!(i.content(), "1"));
@@ -336,10 +336,10 @@ mod tests {
         cx.update(|cx| init(cx, dir.path()));
         let page = cx.update(|cx| cx.new(IdlePage::new));
         type_minutes(cx, &page, "1440");
-        cx.executor().advance_clock(SAVE_DEBOUNCE);
+        cx.advance_clock(SAVE_DEBOUNCE);
         cx.run_until_parked();
         let input = type_minutes(cx, &page, "70000");
-        cx.executor().advance_clock(SAVE_DEBOUNCE);
+        cx.advance_clock(SAVE_DEBOUNCE);
         cx.run_until_parked();
         assert_eq!(saved_after(&dir), 1440);
         input.read_with(cx, |i, _| assert_eq!(i.content(), "1440"));
@@ -351,12 +351,12 @@ mod tests {
         cx.update(|cx| init(cx, dir.path()));
         let page = cx.update(|cx| cx.new(IdlePage::new));
         type_minutes(cx, &page, "3");
-        cx.executor().advance_clock(SAVE_DEBOUNCE * 4 / 5);
+        cx.advance_clock(SAVE_DEBOUNCE * 4 / 5);
         let input = type_minutes(cx, &page, "");
-        cx.executor().advance_clock(SAVE_DEBOUNCE * 4 / 5);
+        cx.advance_clock(SAVE_DEBOUNCE * 4 / 5);
         cx.run_until_parked();
         assert!(!dir.path().join("settings.toml").exists());
-        cx.executor().advance_clock(SAVE_DEBOUNCE / 5);
+        cx.advance_clock(SAVE_DEBOUNCE / 5);
         cx.run_until_parked();
         assert_eq!(saved_after(&dir), 3);
         input.read_with(cx, |i, _| assert_eq!(i.content(), ""));
@@ -370,7 +370,7 @@ mod tests {
         let other = page.read_with(cx, |p, _| p.inputs[0].clone());
         other.update(cx, |i, cx| i.set_content("", cx));
         type_minutes(cx, &page, "45");
-        cx.executor().advance_clock(SAVE_DEBOUNCE);
+        cx.advance_clock(SAVE_DEBOUNCE);
         cx.run_until_parked();
         assert_eq!(saved_after(&dir), 45);
         other.read_with(cx, |i, _| assert_eq!(i.content(), ""));

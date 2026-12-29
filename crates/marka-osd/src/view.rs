@@ -25,7 +25,7 @@ const FULL_RING: f32 = 0.995;
 
 pub(crate) fn open(cx: &mut App) -> Task<gpui::Result<WindowHandle<OsdView>>> {
     let margin = cx.theme().shape.gap * 4.;
-    Task::ready(cx.open_window(
+    cx.open_window(
         WindowOptions {
             titlebar: None,
             focus: false,
@@ -48,7 +48,7 @@ pub(crate) fn open(cx: &mut App) -> Task<gpui::Result<WindowHandle<OsdView>>> {
             ..Default::default()
         },
         |window, cx| cx.new(|_| OsdView::new(window)),
-    ))
+    )
 }
 
 pub(crate) struct OsdView;

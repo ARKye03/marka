@@ -42,7 +42,7 @@ pub(crate) fn bind_keys(cx: &mut App) {
 pub(crate) fn open_menu(cx: &mut App) -> Task<gpui::Result<WindowHandle<PowerMenu>>> {
     let state = MenuState::new(menu_actions(cx.global::<Services>().can_hibernate));
     let shape = cx.theme().shape;
-    Task::ready(cx.open_window(
+    cx.open_window(
         WindowOptions {
             titlebar: None,
             window_bounds: Some(WindowBounds::Windowed(Bounds {
@@ -63,7 +63,7 @@ pub(crate) fn open_menu(cx: &mut App) -> Task<gpui::Result<WindowHandle<PowerMen
             ..Default::default()
         },
         |window, cx| cx.new(|cx| PowerMenu::new(state, window, cx)),
-    ))
+    )
 }
 
 fn panel_size(buttons: usize, s: &Shape) -> Size<gpui::Pixels> {

@@ -157,10 +157,10 @@ fn grid_height(entries: usize, s: &Shape) -> f32 {
     body + chrome(s)
 }
 
-/// Lines count as wheel notches; pixels pass through 1:1.
+/// Lines and pages count as wheel notches; pixels pass through 1:1.
 fn scroll_units(delta: ScrollDelta) -> (f32, f32) {
     match delta {
-        ScrollDelta::Lines(p) => (p.x * NOTCH, p.y * NOTCH),
+        ScrollDelta::Lines(p) | ScrollDelta::Pages(p) => (p.x * NOTCH, p.y * NOTCH),
         ScrollDelta::Pixels(p) => (f32::from(p.x), f32::from(p.y)),
     }
 }
@@ -180,7 +180,7 @@ pub(crate) fn open(cx: &mut App) -> Task<gpui::Result<WindowHandle<TrayPanel>>> 
     let entries = tray.read(cx).entries.len();
     // shortcut: margin is fixed at open (layer-shell margins can't change later), so the wider menu page grows left from it.
     let margin = right_margin(anchor, shape.gap, grid_width(entries, &shape));
-    Task::ready(cx.open_window(
+    cx.open_window(
         WindowOptions {
             titlebar: None,
             window_bounds: Some(WindowBounds::Windowed(Bounds {
@@ -203,8 +203,8 @@ pub(crate) fn open(cx: &mut App) -> Task<gpui::Result<WindowHandle<TrayPanel>>> 
             }),
             ..Default::default()
         },
-        |window, cx| cx.new(|cx| TrayPanel::new(tray, margin, window, cx)),
-    ))
+        move |window, cx| cx.new(|cx| TrayPanel::new(tray, margin, window, cx)),
+    )
 }
 
 enum Act {
@@ -784,7 +784,7 @@ mod tests {
             bus: ":1.1".into(),
             path: "/StatusNotifierItem".into(),
         };
-        let handle = cx.update(|cx| {
+        let tray = cx.update(|cx| {
             marka_ui::theme::apply(cx, marka_ui::theme::builtin(), marka_settings::Mode::Dark);
             let tray = cx.new(|_| Tray::new());
             let button = cx.new(|cx| TrayButton::new(tray.clone(), cx));
@@ -794,14 +794,10 @@ mod tests {
                 panel: Default::default(),
                 anchor: crate::Anchor::default(),
             });
-            let handle = cx
-                .open_window(WindowOptions::default(), |window, cx| {
-                    cx.new(|cx| TrayPanel::new(tray, 8., window, cx))
-                })
-                .unwrap();
-            cx.global_mut::<Services>().panel.set(handle);
-            handle
+            tray
         });
+        let handle = cx.add_window(|window, cx| TrayPanel::new(tray, 8., window, cx));
+        cx.update(|cx| cx.global_mut::<Services>().panel.set(handle));
         handle
             .update(cx, |panel, _, _| {
                 let mut view = MenuView::new(item, "app".into());
@@ -842,7 +838,7 @@ mod tests {
     fn pages_render(cx: &mut TestAppContext) {
         let handle = open_panel(cx);
         let draw = |cx: &mut TestAppContext| {
-            cx.update_window(handle.into(), |_, window, cx| window.draw(cx).clear(cx))
+            cx.update_window(handle.into(), |_, window, cx| window.draw(cx))
                 .unwrap();
         };
         draw(cx);
@@ -885,6 +881,11 @@ mod tests {
             (5., -30.)
         );
         assert_eq!(scroll_units(ScrollDelta::Lines(point(0., 1.))), (0., NOTCH));
+    }
+
+    #[test]
+    fn scroll_units_page_is_one_notch() {
+        assert_eq!(scroll_units(ScrollDelta::Pages(point(0., 1.))), (0., NOTCH));
     }
 
     #[test]

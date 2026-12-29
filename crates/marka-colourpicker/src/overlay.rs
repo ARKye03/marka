@@ -43,7 +43,7 @@ pub(crate) fn open(
     let requested = monitor
         .map(|m| size(px(m.width as f32 / m.scale), px(m.height as f32 / m.scale)))
         .unwrap_or_default();
-    Task::ready(cx.open_window(
+    cx.open_window(
         WindowOptions {
             titlebar: None,
             window_bounds: Some(WindowBounds::Windowed(Bounds {
@@ -64,7 +64,7 @@ pub(crate) fn open(
             ..Default::default()
         },
         |window, cx| cx.new(|cx| Overlay::new(frame, image, window, cx)),
-    ))
+    )
 }
 
 pub struct Overlay {
@@ -286,9 +286,9 @@ mod tests {
             bind_keys(cx);
         });
         let handle = cx.update(|cx| open(cx, frame, image, None)).await.unwrap();
-        let vcx = gpui::VisualTestContext::from_window(handle.into(), cx).into_mut();
+        let mut vcx = gpui::VisualTestContext::from_window(handle.into(), cx);
         vcx.run_until_parked();
-        vcx.update(|window, cx| window.draw(cx).clear(cx));
+        vcx.update(|window, cx| window.draw(cx));
         assert!(weak.upgrade().is_some());
         vcx.simulate_keystrokes("escape");
         vcx.run_until_parked();

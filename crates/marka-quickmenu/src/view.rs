@@ -36,7 +36,7 @@ pub(crate) fn bind_keys(cx: &mut App) {
 pub(crate) fn open_menu(cx: &mut App) -> Task<gpui::Result<WindowHandle<QuickMenu>>> {
     let visible = services::visible(cx);
     let shape = cx.theme().shape;
-    Task::ready(cx.open_window(
+    cx.open_window(
         WindowOptions {
             titlebar: None,
             window_bounds: Some(WindowBounds::Windowed(Bounds {
@@ -56,8 +56,8 @@ pub(crate) fn open_menu(cx: &mut App) -> Task<gpui::Result<WindowHandle<QuickMen
             }),
             ..Default::default()
         },
-        |window, cx| cx.new(|cx| QuickMenu::new(visible, window, cx)),
-    ))
+        move |window, cx| cx.new(|cx| QuickMenu::new(visible, window, cx)),
+    )
 }
 
 fn panel_size(v: Visible, s: &Shape) -> gpui::Size<gpui::Pixels> {

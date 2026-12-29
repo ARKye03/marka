@@ -2,7 +2,7 @@ use std::time::Duration;
 
 use gpui::{
     Animation, AnimationExt, App, Context, Entity, ExternalPaths, IntoElement, MouseButton, Render,
-    ScrollDelta, Window, div, ease_out_quint, prelude::*, px,
+    ScrollDelta, Window, div, ease_out_quint, prelude::*, px, size,
 };
 use marka_compositor::{Action, WORKSPACE_COUNT};
 use marka_ui::{
@@ -49,7 +49,7 @@ const UNDERLINE_W: f32 = WS_ITEM_W + 2. * UNDERLINE_OVERHANG;
 
 /// `Some(true)` = wheel up. GPUI reports wheel-up as positive y on Wayland and X11.
 fn scroll_up(delta: &ScrollDelta) -> Option<bool> {
-    let y = delta.pixel_delta(px(1.)).y;
+    let y = delta.pixel_delta(px(1.), size(px(1.), px(1.))).y;
     if y > px(0.) {
         Some(true)
     } else if y < px(0.) {

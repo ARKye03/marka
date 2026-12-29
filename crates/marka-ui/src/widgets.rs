@@ -1,9 +1,16 @@
 use gpui::{
-    App, ClickEvent, Div, ElementId, Hsla, IntoElement, SharedString, Stateful, Svg, Window, div,
-    prelude::*, px, svg,
+    App, ClickEvent, Div, ElementId, FontFeatureTag, FontFeatures, Hsla, IntoElement, SharedString,
+    Stateful, Svg, Window, div, prelude::*, px, svg,
 };
 
 use crate::theme::{self, Theme};
+
+const TNUM: FontFeatureTag = FontFeatureTag::expect_valid(*b"tnum");
+
+/// Equal-width digits, so changing numbers don't shift the layout.
+pub fn tabular_figures() -> FontFeatures {
+    FontFeatures::new([(TNUM, 1)])
+}
 
 pub fn pill(t: &Theme) -> Div {
     div()
