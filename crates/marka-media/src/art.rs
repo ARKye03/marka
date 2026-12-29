@@ -3,9 +3,11 @@ use std::os::unix::ffi::OsStringExt;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
-use gpui::RenderImage;
+use gpui::{AnyElement, Hsla, RenderImage, img, prelude::*, px};
 use image::{Frame, RgbaImage};
 use marka_notifd::thumb;
+use marka_ui::scaled_img::scaled_img;
+use marka_ui::widgets::icon;
 
 /// Sizes the art is drawn at, in logical pixels.
 pub const PILL_ART: f32 = 20.;
@@ -29,6 +31,33 @@ pub(crate) fn load(path: &Path, scale: f32) -> Option<Art> {
         pill: image(PILL_ART)?,
         panel: image(PANEL_ART)?,
     })
+}
+
+/// The art, or else the app's icon, or else a generic one.
+pub(crate) fn picture(
+    art: Option<Arc<RenderImage>>,
+    app_icon: Option<PathBuf>,
+    side: f32,
+    radius: f32,
+    color: Hsla,
+) -> AnyElement {
+    let side = px(side);
+    if let Some(art) = art {
+        return img(art)
+            .size(side)
+            .flex_none()
+            .rounded(px(radius))
+            .into_any_element();
+    }
+    let generic = move || icon("icons/media.svg", color).size(side).into_any_element();
+    match app_icon {
+        Some(path) => scaled_img(path, side)
+            .size(side)
+            .flex_none()
+            .with_fallback(generic)
+            .into_any_element(),
+        None => generic(),
+    }
 }
 
 /// The file behind a local `file://` URL. Any other URL would mean using the network.
