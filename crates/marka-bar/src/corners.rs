@@ -11,7 +11,7 @@ use gpui::{
 };
 use marka_ui::{
     settings_store::{self, SettingsStore},
-    theme::{ActiveTheme, Theme},
+    theme::{ActiveTheme, BAR_HEIGHT, Theme},
     window_slot::{self, WindowSlot},
 };
 
@@ -90,7 +90,10 @@ fn open(radius: f32, cx: &mut App) -> Task<gpui::Result<WindowHandle<Corners>>> 
                 namespace: "marka.bar.corners".into(),
                 layer: Layer::Top,
                 anchor: Anchor::TOP | Anchor::LEFT | Anchor::RIGHT,
-                exclusive_zone: None,
+                // -1 ignores every reserved zone, so a side dock cannot push a corner inwards; the
+                // margin clears the bar instead.
+                exclusive_zone: Some(px(-1.)),
+                margin: Some((px(BAR_HEIGHT), px(0.), px(0.), px(0.))),
                 keyboard_interactivity: KeyboardInteractivity::None,
                 ..Default::default()
             }),
