@@ -33,10 +33,10 @@ pub(crate) fn bind_keys(cx: &mut App) {
     cx.bind_keys([KeyBinding::new("escape", Close, Some(CONTEXT))]);
 }
 
-pub(crate) fn open_menu(cx: &mut App) -> gpui::Result<WindowHandle<QuickMenu>> {
+pub(crate) fn open_menu(cx: &mut App) -> Task<gpui::Result<WindowHandle<QuickMenu>>> {
     let visible = services::visible(cx);
     let shape = cx.theme().shape;
-    cx.open_window(
+    Task::ready(cx.open_window(
         WindowOptions {
             titlebar: None,
             window_bounds: Some(WindowBounds::Windowed(Bounds {
@@ -57,7 +57,7 @@ pub(crate) fn open_menu(cx: &mut App) -> gpui::Result<WindowHandle<QuickMenu>> {
             ..Default::default()
         },
         |window, cx| cx.new(|cx| QuickMenu::new(visible, window, cx)),
-    )
+    ))
 }
 
 fn panel_size(v: Visible, s: &Shape) -> gpui::Size<gpui::Pixels> {
@@ -295,5 +295,5 @@ impl Render for QuickMenu {
 
 pub(crate) fn close_window(window: &mut Window, cx: &mut App) {
     window.remove_window();
-    cx.global_mut::<Services>().window = None;
+    cx.global_mut::<Services>().window.clear();
 }

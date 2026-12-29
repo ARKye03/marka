@@ -92,7 +92,7 @@ pub(crate) fn open_runner(
     received: Instant,
     start: Start,
     cx: &mut App,
-) -> gpui::Result<WindowHandle<Runner>> {
+) -> Task<gpui::Result<WindowHandle<Runner>>> {
     {
         let services = cx.global_mut::<Services>();
         if matches!(services.clip, ClipClient::Failed) {
@@ -111,7 +111,7 @@ pub(crate) fn open_runner(
             log::warn!("no display bounds; assuming {FALLBACK_DISPLAY_H}px");
             FALLBACK_DISPLAY_H
         });
-    cx.open_window(
+    Task::ready(cx.open_window(
         WindowOptions {
             titlebar: None,
             window_bounds: Some(WindowBounds::Windowed(Bounds {
@@ -132,7 +132,7 @@ pub(crate) fn open_runner(
             ..Default::default()
         },
         move |window, cx| cx.new(|cx| Runner::new(received, start, window, cx)),
-    )
+    ))
 }
 
 #[derive(Clone)]
@@ -1007,7 +1007,7 @@ fn drop_body(window: &mut Window, body: Body) {
 
 fn close_window(window: &mut Window, cx: &mut App) {
     window.remove_window();
-    cx.global_mut::<Services>().window = None;
+    cx.global_mut::<Services>().window.clear();
 }
 
 pub(crate) fn search_terms(query: &str) -> Vec<String> {

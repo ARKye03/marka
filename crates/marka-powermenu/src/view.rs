@@ -39,10 +39,10 @@ pub(crate) fn bind_keys(cx: &mut App) {
     ]);
 }
 
-pub(crate) fn open_menu(cx: &mut App) -> gpui::Result<WindowHandle<PowerMenu>> {
+pub(crate) fn open_menu(cx: &mut App) -> Task<gpui::Result<WindowHandle<PowerMenu>>> {
     let state = MenuState::new(menu_actions(cx.global::<Services>().can_hibernate));
     let shape = cx.theme().shape;
-    cx.open_window(
+    Task::ready(cx.open_window(
         WindowOptions {
             titlebar: None,
             window_bounds: Some(WindowBounds::Windowed(Bounds {
@@ -63,7 +63,7 @@ pub(crate) fn open_menu(cx: &mut App) -> gpui::Result<WindowHandle<PowerMenu>> {
             ..Default::default()
         },
         |window, cx| cx.new(|cx| PowerMenu::new(state, window, cx)),
-    )
+    ))
 }
 
 fn panel_size(buttons: usize, s: &Shape) -> Size<gpui::Pixels> {
@@ -281,7 +281,7 @@ fn confirm_label(choice: ConfirmChoice, action: marka_ui::session::Action) -> &'
 
 fn close_window(window: &mut Window, cx: &mut App) {
     window.remove_window();
-    cx.global_mut::<Services>().window = None;
+    cx.global_mut::<Services>().window.clear();
 }
 
 #[cfg(test)]

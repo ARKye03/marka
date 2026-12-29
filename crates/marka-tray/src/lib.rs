@@ -4,7 +4,8 @@ mod menu;
 mod model;
 mod panel;
 
-use gpui::{AnyView, App, AppContext as _, Entity, Global, WindowHandle};
+use gpui::{AnyView, App, AppContext as _, Entity, Global};
+use marka_ui::window_slot::{self, WindowSlot};
 use marka_ui::{commands, panel as exclusive};
 
 use crate::button::TrayButton;
@@ -27,7 +28,7 @@ pub(crate) fn right_margin(a: Anchor, gap: f32, panel_w: f32) -> f32 {
 pub(crate) struct Services {
     pub tray: Entity<Tray>,
     pub button: Entity<TrayButton>,
-    pub panel: Option<WindowHandle<TrayPanel>>,
+    pub panel: WindowSlot<TrayPanel>,
     pub anchor: Anchor,
 }
 
@@ -40,7 +41,7 @@ pub fn init(cx: &mut App) {
     cx.set_global(Services {
         tray: tray.clone(),
         button,
-        panel: None,
+        panel: WindowSlot::default(),
         anchor: Anchor::default(),
     });
     spawn_host(tray, cx);
@@ -48,28 +49,26 @@ pub fn init(cx: &mut App) {
     exclusive::register_panel(cx, "tray", close);
 }
 
+fn slot(cx: &mut App) -> &mut WindowSlot<TrayPanel> {
+    &mut cx.global_mut::<Services>().panel
+}
+
 pub fn toggle(cx: &mut App) {
-    if let Some(handle) = cx.global_mut::<Services>().panel.take()
-        && handle
-            .update(cx, |_, window, _| window.remove_window())
-            .is_ok()
-    {
+    if window_slot::close(cx, slot) {
         return;
     }
     if !cx.global::<Services>().tray.read(cx).available {
         return;
     }
     exclusive::opening(cx, "tray");
-    match panel::open(cx) {
-        Ok(handle) => cx.global_mut::<Services>().panel = Some(handle),
-        Err(e) => log::error!("open tray panel: {e}"),
-    }
+    let opening = panel::open(cx);
+    window_slot::open(cx, slot, opening, |e, _| {
+        log::error!("open tray panel: {e}")
+    });
 }
 
 pub fn close(cx: &mut App) {
-    if let Some(handle) = cx.global_mut::<Services>().panel.take() {
-        let _ = handle.update(cx, |_, window, _| window.remove_window());
-    }
+    window_slot::close(cx, slot);
 }
 
 pub fn button(cx: &App) -> AnyView {

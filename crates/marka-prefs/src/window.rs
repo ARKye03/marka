@@ -1,6 +1,6 @@
 use gpui::{
     AnyElement, App, AppContext as _, Bounds, Context, Entity, FocusHandle, IntoElement,
-    KeyBinding, Render, Subscription, Window, WindowBackgroundAppearance, WindowBounds,
+    KeyBinding, Render, Subscription, Task, Window, WindowBackgroundAppearance, WindowBounds,
     WindowHandle, WindowKind, WindowOptions, actions, div,
     layer_shell::{Anchor, KeyboardInteractivity, Layer, LayerShellOptions},
     point,
@@ -30,9 +30,9 @@ pub(crate) fn bind_keys(cx: &mut App) {
     cx.bind_keys([KeyBinding::new("escape", Close, Some(CONTEXT))]);
 }
 
-pub(crate) fn open(cx: &mut App) -> gpui::Result<WindowHandle<SettingsView>> {
+pub(crate) fn open(cx: &mut App) -> Task<gpui::Result<WindowHandle<SettingsView>>> {
     let gap = px(cx.theme().shape.gap);
-    cx.open_window(
+    Task::ready(cx.open_window(
         WindowOptions {
             titlebar: None,
             window_bounds: Some(WindowBounds::Windowed(Bounds {
@@ -54,7 +54,7 @@ pub(crate) fn open(cx: &mut App) -> gpui::Result<WindowHandle<SettingsView>> {
             ..Default::default()
         },
         |window, cx| cx.new(|cx| SettingsView::new(window, cx)),
-    )
+    ))
 }
 
 pub(crate) struct SettingsView {
@@ -197,7 +197,7 @@ impl SettingsView {
 
 pub(crate) fn close_window(window: &mut Window, cx: &mut App) {
     window.remove_window();
-    cx.global_mut::<State>().window = None;
+    cx.global_mut::<State>().window.clear();
 }
 
 impl Render for SettingsView {
@@ -265,12 +265,13 @@ mod tests {
     use crate::pages::test_util::init;
 
     #[gpui::test]
-    fn settings_change_notifies_view(cx: &mut TestAppContext) {
+    async fn settings_change_notifies_view(cx: &mut TestAppContext) {
         let dir = tempfile::tempdir().unwrap();
-        let handle = cx.update(|cx| {
+        let opening = cx.update(|cx| {
             init(cx, dir.path());
-            open(cx).unwrap()
+            open(cx)
         });
+        let handle = opening.await.unwrap();
         let notified = Rc::new(Cell::new(0));
         cx.update(|cx| {
             let view = handle.entity(cx).unwrap();

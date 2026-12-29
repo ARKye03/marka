@@ -3,14 +3,15 @@ mod pages;
 mod wall;
 mod window;
 
-use gpui::{App, Global, WindowHandle};
+use gpui::{App, Global};
+use marka_ui::window_slot::{self, WindowSlot};
 use marka_ui::{commands, panel};
 
 use crate::window::SettingsView;
 
 #[derive(Default)]
 pub(crate) struct State {
-    pub window: Option<WindowHandle<SettingsView>>,
+    pub window: WindowSlot<SettingsView>,
 }
 
 impl Global for State {}
@@ -23,31 +24,29 @@ pub fn init(cx: &mut App) {
 }
 
 fn is_open(cx: &mut App) -> bool {
-    match cx.global::<State>().window {
+    match slot(cx).handle() {
         Some(handle) => handle.update(cx, |_, _, _| ()).is_ok(),
         None => false,
     }
 }
 
-/// Opens the window; no-op when already open.
+/// Opens the window; no-op when already open or opening.
 pub fn open(cx: &mut App) {
-    if is_open(cx) {
+    if slot(cx).is_pending() || is_open(cx) {
         return;
     }
     // Not registered as a panel: other popovers must not dismiss this work surface.
     panel::opening(cx, "settings");
-    match window::open(cx) {
-        Ok(handle) => cx.global_mut::<State>().window = Some(handle),
-        Err(e) => log::error!("open settings: {e}"),
-    }
+    let opening = window::open(cx);
+    window_slot::open(cx, slot, opening, |e, _| log::error!("open settings: {e}"));
+}
+
+fn slot(cx: &mut App) -> &mut WindowSlot<SettingsView> {
+    &mut cx.global_mut::<State>().window
 }
 
 pub fn toggle(cx: &mut App) {
-    if let Some(handle) = cx.global_mut::<State>().window.take()
-        && handle
-            .update(cx, |_, window, _| window.remove_window())
-            .is_ok()
-    {
+    if window_slot::close(cx, slot) {
         return;
     }
     open(cx);
@@ -73,18 +72,24 @@ mod tests {
             theme::apply(cx, theme::builtin(), Mode::Dark);
             init(cx);
             toggle(cx);
+            let pending = cx.windows();
+            open(cx);
+            assert_eq!(cx.windows(), pending);
+        });
+        cx.run_until_parked();
+        cx.update(|cx| {
             assert!(is_open(cx));
             open(cx);
-            let first = cx.global::<State>().window.unwrap().window_id();
+            let first = slot(cx).handle().unwrap().window_id();
             open(cx);
-            assert_eq!(cx.global::<State>().window.unwrap().window_id(), first);
+            assert_eq!(slot(cx).handle().unwrap().window_id(), first);
         });
-        let handle = cx.update(|cx| cx.global::<State>().window.unwrap());
+        let handle = cx.update(|cx| slot(cx).handle().unwrap());
         cx.update_window(handle.into(), |_, window, cx| window.draw(cx).clear(cx))
             .unwrap();
         cx.update(|cx| {
             toggle(cx);
-            assert!(cx.global::<State>().window.is_none());
+            assert!(slot(cx).handle().is_none());
             assert!(!is_open(cx));
         });
     }

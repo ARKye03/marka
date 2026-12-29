@@ -4601,11 +4601,13 @@ dependencies = [
 name = "marka-ui"
 version = "0.1.0"
 dependencies = [
+ "anyhow",
  "gpui",
  "log",
  "marka-i18n",
  "marka-ipc",
  "marka-settings",
+ "smol",
  "tempfile",
  "toml 0.8.23",
  "unicode-segmentation",

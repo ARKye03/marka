@@ -170,7 +170,7 @@ pub(crate) fn panel_origin(viewport_w: f32, margin: f32, gap: f32, panel_w: f32)
     ((viewport_w - margin - panel_w).max(0.), BAR_HEIGHT + gap)
 }
 
-pub(crate) fn open(cx: &mut App) -> gpui::Result<WindowHandle<TrayPanel>> {
+pub(crate) fn open(cx: &mut App) -> Task<gpui::Result<WindowHandle<TrayPanel>>> {
     let (tray, anchor) = {
         let s = cx.global::<Services>();
         (s.tray.clone(), s.anchor)
@@ -180,7 +180,7 @@ pub(crate) fn open(cx: &mut App) -> gpui::Result<WindowHandle<TrayPanel>> {
     let entries = tray.read(cx).entries.len();
     // shortcut: margin is fixed at open (layer-shell margins can't change later), so the wider menu page grows left from it.
     let margin = right_margin(anchor, shape.gap, grid_width(entries, &shape));
-    cx.open_window(
+    Task::ready(cx.open_window(
         WindowOptions {
             titlebar: None,
             window_bounds: Some(WindowBounds::Windowed(Bounds {
@@ -204,7 +204,7 @@ pub(crate) fn open(cx: &mut App) -> gpui::Result<WindowHandle<TrayPanel>> {
             ..Default::default()
         },
         |window, cx| cx.new(|cx| TrayPanel::new(tray, margin, window, cx)),
-    )
+    ))
 }
 
 enum Act {
@@ -303,8 +303,8 @@ impl TrayPanel {
     fn close(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let me = window.window_handle().window_id();
         let services = cx.global_mut::<Services>();
-        if services.panel.is_some_and(|h| h.window_id() == me) {
-            services.panel = None;
+        if services.panel.handle().is_some_and(|h| h.window_id() == me) {
+            services.panel.clear();
         }
         window.remove_window();
     }
@@ -791,7 +791,7 @@ mod tests {
             cx.set_global(Services {
                 tray: tray.clone(),
                 button,
-                panel: None,
+                panel: Default::default(),
                 anchor: crate::Anchor::default(),
             });
             let handle = cx
@@ -799,7 +799,7 @@ mod tests {
                     cx.new(|cx| TrayPanel::new(tray, 8., window, cx))
                 })
                 .unwrap();
-            cx.global_mut::<Services>().panel = Some(handle);
+            cx.global_mut::<Services>().panel.set(handle);
             handle
         });
         handle
@@ -835,7 +835,7 @@ mod tests {
         esc(cx);
         assert_eq!(stack(cx, handle), None);
         esc(cx);
-        assert!(cx.update(|cx| cx.global::<Services>().panel.is_none()));
+        assert!(cx.update(|cx| cx.global::<Services>().panel.handle().is_none()));
     }
 
     #[gpui::test]

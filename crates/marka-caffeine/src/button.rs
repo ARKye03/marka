@@ -83,12 +83,12 @@ fn menu_height(rows: usize, gap: f32, padding: f32, border: f32) -> f32 {
     rows as f32 * ROW_H + rows.saturating_sub(1) as f32 * gap + 2. * (padding + border)
 }
 
-pub(crate) fn open_popover(cx: &mut App) -> gpui::Result<WindowHandle<Menu>> {
+pub(crate) fn open_popover(cx: &mut App) -> Task<gpui::Result<WindowHandle<Menu>>> {
     let anchor = cx.global::<Services>().anchor;
     let model = crate::model(cx);
     let shape = cx.theme().shape;
     let margin = (anchor.viewport_w - anchor.button_right).max(shape.gap);
-    cx.open_window(
+    Task::ready(cx.open_window(
         WindowOptions {
             titlebar: None,
             window_bounds: Some(WindowBounds::Windowed(Bounds {
@@ -117,7 +117,7 @@ pub(crate) fn open_popover(cx: &mut App) -> gpui::Result<WindowHandle<Menu>> {
             ..Default::default()
         },
         |window, cx| cx.new(|cx| Menu::new(model, window, cx)),
-    )
+    ))
 }
 
 pub(crate) struct Menu {
@@ -171,8 +171,8 @@ impl Menu {
     pub(crate) fn close(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let me = window.window_handle().window_id();
         let s = cx.global_mut::<Services>();
-        if s.popover.is_some_and(|h| h.window_id() == me) {
-            s.popover = None;
+        if s.popover.handle().is_some_and(|h| h.window_id() == me) {
+            s.popover.clear();
         }
         window.remove_window();
     }

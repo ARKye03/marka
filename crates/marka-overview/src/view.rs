@@ -105,12 +105,12 @@ fn comp_sink(comp: Option<Compositor>) -> Sink {
     })
 }
 
-pub(crate) fn open(cx: &mut App) -> gpui::Result<WindowHandle<Overview>> {
+pub(crate) fn open(cx: &mut App) -> Task<gpui::Result<WindowHandle<Overview>>> {
     let comp = Compositor::detect();
     if comp.is_none() {
         log::error!("no compositor detected");
     }
-    cx.open_window(
+    Task::ready(cx.open_window(
         WindowOptions {
             titlebar: None,
             window_bounds: Some(WindowBounds::Windowed(Bounds {
@@ -134,7 +134,7 @@ pub(crate) fn open(cx: &mut App) -> gpui::Result<WindowHandle<Overview>> {
             let sink = comp_sink(comp.clone());
             cx.new(|cx| Overview::new(comp, sink, window, cx))
         },
-    )
+    ))
 }
 
 pub(crate) struct Overview {
