@@ -4327,6 +4327,7 @@ dependencies = [
  "marka-colourpicker",
  "marka-dock",
  "marka-ipc",
+ "marka-media",
  "marka-network",
  "marka-notifications",
  "marka-osd",
@@ -4380,6 +4381,7 @@ dependencies = [
  "marka-capture-ui",
  "marka-compositor",
  "marka-i18n",
+ "marka-media",
  "marka-network",
  "marka-notifications",
  "marka-quickmenu",
@@ -4607,6 +4609,22 @@ dependencies = [
 [[package]]
 name = "marka-math"
 version = "0.1.0"
+
+[[package]]
+name = "marka-media"
+version = "0.1.0"
+dependencies = [
+ "gpui",
+ "image",
+ "log",
+ "marka-apps",
+ "marka-mpris",
+ "marka-notifd",
+ "marka-runner",
+ "marka-settings",
+ "marka-ui",
+ "tempfile",
+]
 
 [[package]]
 name = "marka-mpris"

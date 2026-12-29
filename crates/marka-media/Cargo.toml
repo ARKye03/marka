@@ -1,0 +1,23 @@
+[package]
+name = "marka-media"
+version = "0.1.0"
+edition.workspace = true
+
+[dependencies]
+gpui.workspace = true
+image = { version = "0.25", default-features = false }
+log.workspace = true
+marka-apps = { path = "../marka-apps" }
+marka-mpris = { path = "../marka-mpris" }
+marka-notifd = { path = "../marka-notifd" }
+marka-runner = { path = "../marka-runner" }
+marka-ui = { path = "../marka-ui" }
+
+[dev-dependencies]
+gpui = { workspace = true, features = ["test-support"] }
+image = { version = "0.25", default-features = false, features = ["png"] }
+marka-settings = { path = "../marka-settings" }
+tempfile.workspace = true
+
+[lints]
+workspace = true

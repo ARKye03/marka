@@ -74,6 +74,7 @@ fn run_shell() -> ExitCode {
             marka_tray::init(cx);
             marka_caffeine::init(cx);
             marka_capture_ui::init(cx);
+            marka_media::init(cx);
             marka_colourpicker::init(cx);
             marka_bar::init(cx);
             let bar = open_bar(cx);

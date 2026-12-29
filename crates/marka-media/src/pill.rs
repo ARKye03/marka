@@ -1,0 +1,384 @@
+use std::path::PathBuf;
+use std::time::{Duration, Instant};
+
+use gpui::{
+    AnyElement, Context, Empty, Entity, FontWeight, IntoElement, Render, StyledText, TextRun,
+    Window, div, ease_in_out, img, prelude::*, px,
+};
+use marka_mpris::Player;
+use marka_ui::scaled_img::scaled_img;
+use marka_ui::theme::{ActiveTheme, Theme};
+use marka_ui::widgets::{icon, pill};
+
+use crate::art::PILL_ART;
+use crate::store::MediaStore;
+
+const MIN_W: f32 = 120.;
+const MAX_W: f32 = 360.;
+const PAD_X: f32 = 8.;
+const FADE: Duration = Duration::from_millis(200);
+/// Characters kept of each text: the pill cannot show more, and players choose the length.
+const TEXT_MAX: usize = 200;
+
+pub(crate) struct Pill {
+    store: Entity<MediaStore>,
+    /// Widths taken by the bar's left and right groups, measured from the screen edges.
+    sides: (f32, f32),
+    /// Outlives the player while the pill fades out.
+    content: Option<Content>,
+    fade: Fade,
+}
+
+struct Content {
+    title: String,
+    artist: Option<String>,
+    app_icon: Option<PathBuf>,
+}
+
+impl Pill {
+    pub fn new(store: Entity<MediaStore>, cx: &mut Context<Self>) -> Self {
+        cx.observe(&store, |_, _, cx| cx.notify()).detach();
+        Self {
+            store,
+            sides: (0., 0.),
+            content: None,
+            fade: Fade::hidden(cx.background_executor().now()),
+        }
+    }
+
+    pub fn sides(&self) -> (f32, f32) {
+        self.sides
+    }
+
+    pub fn set_sides(&mut self, sides: (f32, f32), cx: &mut Context<Self>) {
+        self.sides = sides;
+        if self.content.is_some() {
+            cx.notify();
+        }
+    }
+
+    /// Takes over what the store shows and moves the fade along.
+    fn advance(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let store = self.store.read(cx);
+        let shown = store.selector().shown().map(|p| {
+            let app = store.app();
+            let (title, artist) = text(p, app.map_or(&p.identity, |a| &a.name));
+            Content {
+                title,
+                artist,
+                app_icon: app.and_then(|a| a.icon.clone()),
+            }
+        });
+        let now = cx.background_executor().now();
+        self.fade.show(shown.is_some(), now);
+        if cx.reduce_motion() {
+            self.fade.finish(now);
+        }
+        let done = self.fade.done(now);
+        if !done {
+            window.request_animation_frame();
+        }
+        let gone = done && shown.is_none();
+        if gone {
+            self.content = None;
+        } else if shown.is_some() {
+            self.content = shown;
+        }
+
+        let scale = window.scale_factor();
+        let drops = self.store.update(cx, |s, cx| {
+            s.set_scale(scale, cx);
+            if gone {
+                s.release_art();
+            }
+            s.take_drops()
+        });
+        for image in drops {
+            cx.drop_image(image, Some(window));
+        }
+    }
+
+    fn picture(&self, content: &Content, t: &Theme, cx: &Context<Self>) -> AnyElement {
+        if let Some(art) = self.store.read(cx).art() {
+            return img(art.pill.clone())
+                .size(px(PILL_ART))
+                .flex_none()
+                .rounded(px(t.shape.inner_radius().min(4.)))
+                .into_any_element();
+        }
+        let color = t.palette.foreground;
+        let note = move || {
+            icon("icons/media.svg", color)
+                .size(px(PILL_ART))
+                .into_any_element()
+        };
+        match &content.app_icon {
+            Some(path) => scaled_img(path.clone(), px(PILL_ART))
+                .size(px(PILL_ART))
+                .flex_none()
+                .with_fallback(note)
+                .into_any_element(),
+            None => note(),
+        }
+    }
+}
+
+impl Render for Pill {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        self.advance(window, cx);
+        let Some(content) = &self.content else {
+            return Empty.into_any_element();
+        };
+        let t = cx.theme();
+        let (label, runs) = label(content, t, window);
+        let style = window.text_style();
+        let text_w = window
+            .text_system()
+            .shape_line(
+                label.clone().into(),
+                style.font_size.to_pixels(window.rem_size()),
+                &runs,
+                None,
+            )
+            .width();
+        let gap = t.shape.padding;
+        let around = 2. * (PAD_X + t.shape.border_width) + PILL_ART + gap;
+        let width = pill_width(
+            f32::from(window.viewport_size().width),
+            self.sides.0,
+            self.sides.1,
+            t.shape.gap,
+            // Without the extra pixel, rounding could cut off the last letter.
+            around + f32::from(text_w).ceil() + 1.,
+        );
+        let Some(width) = width else {
+            return Empty.into_any_element();
+        };
+        pill(t)
+            .h(px(t.shape.control_height()))
+            .w(px(width))
+            .px(px(PAD_X))
+            .gap(px(gap))
+            .justify_center()
+            .debug_selector(|| "media-pill".into())
+            .opacity(self.fade.value(cx.background_executor().now()))
+            .child(self.picture(content, t, cx))
+            .child(
+                div()
+                    .min_w_0()
+                    .overflow_hidden()
+                    .whitespace_nowrap()
+                    .text_ellipsis()
+                    .child(StyledText::new(label).with_runs(runs)),
+            )
+            .into_any_element()
+    }
+}
+
+/// Only weight separates title and artist: a paler artist would be hard to read.
+fn label(content: &Content, t: &Theme, window: &Window) -> (String, Vec<TextRun>) {
+    let mut style = window.text_style();
+    style.color = t.palette.foreground;
+    let mut label = content.title.clone();
+    let mut title = style.to_run(label.len());
+    title.font.weight = FontWeight::SEMIBOLD;
+    let mut runs = vec![title];
+    if let Some(artist) = &content.artist {
+        let artist = format!(" · {artist}");
+        runs.push(style.to_run(artist.len()));
+        label.push_str(&artist);
+    }
+    (label, runs)
+}
+
+/// The pill is centred on the screen, so the wider side limits both halves. `None` when there is
+/// no usable room.
+fn pill_width(viewport: f32, left: f32, right: f32, gap: f32, wanted: f32) -> Option<f32> {
+    let room = viewport - 2. * (left.max(right) + gap);
+    (room >= MIN_W).then(|| wanted.clamp(MIN_W, MAX_W).min(room))
+}
+
+/// Title and artist, or the app's name when there is no title.
+fn text(p: &Player, app: &str) -> (String, Option<String>) {
+    match &p.track.title {
+        Some(title) => (one_line(title), p.track.artist.as_deref().map(one_line)),
+        None => (one_line(app), None),
+    }
+}
+
+fn one_line(s: &str) -> String {
+    let words = s.split_whitespace().flat_map(|word| [" ", word]).skip(1);
+    words.flat_map(str::chars).take(TEXT_MAX).collect()
+}
+
+struct Fade {
+    from: f32,
+    to: f32,
+    start: Instant,
+}
+
+impl Fade {
+    fn hidden(now: Instant) -> Self {
+        Self {
+            from: 0.,
+            to: 0.,
+            start: now,
+        }
+    }
+
+    fn show(&mut self, shown: bool, now: Instant) {
+        let to = if shown { 1. } else { 0. };
+        if self.to != to {
+            *self = Self {
+                from: self.value(now),
+                to,
+                start: now,
+            };
+        }
+    }
+
+    fn finish(&mut self, now: Instant) {
+        self.from = self.to;
+        self.start = now;
+    }
+
+    fn progress(&self, now: Instant) -> f32 {
+        let elapsed = now.saturating_duration_since(self.start);
+        (elapsed.as_secs_f32() / FADE.as_secs_f32()).min(1.)
+    }
+
+    fn value(&self, now: Instant) -> f32 {
+        self.from + (self.to - self.from) * ease_in_out(self.progress(now))
+    }
+
+    fn done(&self, now: Instant) -> bool {
+        self.from == self.to || self.progress(now) >= 1.
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use gpui::{TestAppContext, VisualTestContext};
+    use marka_mpris::{Event, Status, Track};
+
+    use super::*;
+    use crate::store::tests::player;
+
+    #[test]
+    fn pill_fits_between_the_sides() {
+        assert_eq!(pill_width(1920., 500., 400., 10., 300.), Some(300.));
+        assert_eq!(pill_width(1000., 400., 200., 10., 300.), Some(180.));
+        assert_eq!(pill_width(1000., 200., 400., 10., 300.), Some(180.));
+        assert_eq!(pill_width(900., 400., 200., 10., 300.), None);
+    }
+
+    #[test]
+    fn pill_width_has_limits() {
+        assert_eq!(pill_width(1920., 500., 400., 10., 900.), Some(360.));
+        assert_eq!(pill_width(1920., 500., 400., 10., 40.), Some(120.));
+    }
+
+    fn text_of(title: Option<&str>, artist: Option<&str>) -> (String, Option<String>) {
+        let mut p = player("a", Status::Playing);
+        p.track = Track {
+            title: title.map(Into::into),
+            artist: artist.map(Into::into),
+            ..Track::default()
+        };
+        text(&p, "Brave")
+    }
+
+    #[test]
+    fn text_falls_back_to_the_app() {
+        assert_eq!(
+            text_of(Some("Song"), Some("Band")),
+            ("Song".into(), Some("Band".into()))
+        );
+        assert_eq!(text_of(Some("Song"), None), ("Song".into(), None));
+        assert_eq!(text_of(None, Some("Band")), ("Brave".into(), None));
+    }
+
+    #[test]
+    fn text_is_one_short_line() {
+        let (title, artist) = text_of(Some(" A\nB\t C "), Some(&"x".repeat(10_000)));
+        assert_eq!(title, "A B C");
+        assert_eq!(artist.unwrap().len(), TEXT_MAX);
+    }
+
+    fn draw(cx: &mut VisualTestContext) {
+        cx.update(|window, cx| window.draw(cx));
+    }
+
+    #[gpui::test]
+    fn pill_keeps_its_text_until_faded_out(cx: &mut TestAppContext) {
+        cx.update(|cx| {
+            marka_ui::theme::apply(cx, marka_ui::theme::builtin(), marka_settings::Mode::Dark);
+        });
+        let store = cx.new(MediaStore::new);
+        let (view, mut cx) = cx.add_window_view(|_, cx| Pill::new(store.clone(), cx));
+        let title = |cx: &VisualTestContext| {
+            view.read_with(cx, |p, _| p.content.as_ref().map(|c| c.title.clone()))
+        };
+        let value = |cx: &VisualTestContext| {
+            view.read_with(cx, |p, cx| p.fade.value(cx.background_executor().now()))
+        };
+        draw(&mut cx);
+        assert_eq!(title(&cx), None);
+
+        let p = player("a", Status::Playing);
+        let bus = p.bus.clone();
+        store.update(&mut cx, |s, cx| s.apply(&Event::Updated(p), cx));
+        draw(&mut cx);
+        assert_eq!(title(&cx).as_deref(), Some("Song"));
+        assert_eq!(value(&cx), 0.);
+        cx.advance_clock(FADE);
+        assert_eq!(value(&cx), 1.);
+
+        store.update(&mut cx, |s, cx| s.apply(&Event::Removed(bus), cx));
+        draw(&mut cx);
+        cx.advance_clock(FADE / 2);
+        draw(&mut cx);
+        assert_eq!(title(&cx).as_deref(), Some("Song"));
+        cx.advance_clock(FADE / 2);
+        draw(&mut cx);
+        assert_eq!(title(&cx), None);
+    }
+
+    #[gpui::test]
+    fn pill_shrinks_as_a_side_grows(cx: &mut TestAppContext) {
+        cx.update(|cx| {
+            marka_ui::theme::apply(cx, marka_ui::theme::builtin(), marka_settings::Mode::Dark);
+        });
+        let gap = marka_ui::theme::builtin().shape.gap;
+        let store = cx.new(MediaStore::new);
+        let (view, mut cx) = cx.add_window_view(|_, cx| Pill::new(store.clone(), cx));
+        cx.simulate_resize(gpui::size(px(1000.), px(40.)));
+        let mut p = player("a", Status::Playing);
+        p.track.title = Some("long title ".repeat(20));
+        store.update(&mut cx, |s, cx| s.apply(&Event::Updated(p), cx));
+
+        let mut width = |left: f32, right: f32| {
+            view.update(&mut cx, |p, cx| p.set_sides((left, right), cx));
+            draw(&mut cx);
+            cx.debug_bounds("media-pill").map(|b| b.size.width)
+        };
+        assert_eq!(width(100., 100.), Some(px(MAX_W)));
+        assert_eq!(width(100., 400. - gap), Some(px(200.)));
+        assert_eq!(width(100., 450.), None);
+    }
+
+    #[test]
+    fn fade_turns_around_where_it_is() {
+        let t0 = Instant::now();
+        let mut fade = Fade::hidden(t0);
+        assert!(fade.done(t0));
+        fade.show(true, t0);
+        assert!(!fade.done(t0));
+        let half = t0 + FADE / 2;
+        let before = fade.value(half);
+        fade.show(false, half);
+        assert_eq!(fade.value(half), before);
+        assert!(fade.done(half + FADE));
+        assert_eq!(fade.value(half + FADE), 0.);
+    }
+}

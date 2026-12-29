@@ -11,11 +11,22 @@ const MAX_PIXELS: u64 = 4096 * 4096;
 
 /// `None` when the buffer doesn't match the dimensions or the image is absurdly large.
 pub fn from_pixels(w: u32, h: u32, stride: u32, alpha: bool, data: &[u8]) -> Option<Thumb> {
+    from_pixels_max(w, h, stride, alpha, data, THUMB_MAX)
+}
+
+fn from_pixels_max(
+    w: u32,
+    h: u32,
+    stride: u32,
+    alpha: bool,
+    data: &[u8],
+    max: u32,
+) -> Option<Thumb> {
     if u64::from(w) * u64::from(h) > MAX_PIXELS {
         return None;
     }
     let bgra = pixels_to_bgra(w, h, stride, alpha, data)?;
-    let (nw, nh) = fit(w, h);
+    let (nw, nh) = fit(w, h, max);
     let bgra = if (nw, nh) == (w, h) {
         bgra
     } else {
@@ -30,12 +41,12 @@ pub fn from_pixels(w: u32, h: u32, stride: u32, alpha: bool, data: &[u8]) -> Opt
     })
 }
 
-fn fit(w: u32, h: u32) -> (u32, u32) {
+fn fit(w: u32, h: u32, max: u32) -> (u32, u32) {
     let longest = w.max(h);
-    if longest <= THUMB_MAX {
+    if longest <= max {
         return (w, h);
     }
-    let scale = |n: u32| (u64::from(n) * u64::from(THUMB_MAX) / u64::from(longest)).max(1) as u32;
+    let scale = |n: u32| (u64::from(n) * u64::from(max) / u64::from(longest)).max(1) as u32;
     (scale(w), scale(h))
 }
 
@@ -63,6 +74,12 @@ const SVG_MAX: u64 = 1024 * 1024;
 /// Thumbnails an image file named by a client. Only regular files within `FILE_MAX` are read;
 /// opened non-blocking so a FIFO can't stall the caller.
 pub fn from_file(path: &Path) -> Option<Thumb> {
+    from_file_max(path, THUMB_MAX)
+}
+
+/// As `from_file`, with the longest side at most `max` pixels.
+pub fn from_file_max(path: &Path, max: u32) -> Option<Thumb> {
+    let max = max.max(1);
     // Opening some device nodes has side effects; skip them before `open`, recheck after.
     if !std::fs::metadata(path).ok()?.is_file() {
         return None;
@@ -82,13 +99,13 @@ pub fn from_file(path: &Path) -> Option<Thumb> {
         return None;
     }
     match image::guess_format(&bytes) {
-        Ok(format) => from_encoded(&bytes, format),
-        Err(_) if bytes.len() as u64 <= SVG_MAX => from_svg(&bytes),
+        Ok(format) => from_encoded(&bytes, format, max),
+        Err(_) if bytes.len() as u64 <= SVG_MAX => from_svg(&bytes, max),
         Err(_) => None,
     }
 }
 
-fn from_encoded(bytes: &[u8], format: ImageFormat) -> Option<Thumb> {
+fn from_encoded(bytes: &[u8], format: ImageFormat, max: u32) -> Option<Thumb> {
     let mut reader = ImageReader::with_format(Cursor::new(bytes), format);
     let mut limits = Limits::default();
     limits.max_image_width = Some(4096);
@@ -97,10 +114,10 @@ fn from_encoded(bytes: &[u8], format: ImageFormat) -> Option<Thumb> {
     reader.limits(limits);
     let img = reader.decode().ok()?.into_rgba8();
     let (w, h) = img.dimensions();
-    from_pixels(w, h, w * 4, true, img.as_raw())
+    from_pixels_max(w, h, w * 4, true, img.as_raw(), max)
 }
 
-fn from_svg(bytes: &[u8]) -> Option<Thumb> {
+fn from_svg(bytes: &[u8], max: u32) -> Option<Thumb> {
     use resvg::{tiny_skia, usvg};
     let opt = usvg::Options {
         // The default resolver reads any path an `<image>` names.
@@ -118,8 +135,8 @@ fn from_svg(bytes: &[u8]) -> Option<Thumb> {
     if !(longest.is_finite() && longest > 0.) {
         return None;
     }
-    let scale = THUMB_MAX as f32 / longest;
-    let px = |n: f32| ((n * scale).round() as u32).clamp(1, THUMB_MAX);
+    let scale = max as f32 / longest;
+    let px = |n: f32| ((n * scale).round() as u32).clamp(1, max);
     let (w, h) = (px(sw), px(sh));
     let mut pixmap = tiny_skia::Pixmap::new(w, h)?;
     resvg::render(
@@ -289,6 +306,26 @@ mod tests {
     }
 
     #[test]
+    fn file_cap_is_chosen_by_the_caller() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = png(dir.path(), "a.png", 1000, 500);
+        let size = |max| from_file_max(&path, max).map(|t| (t.width, t.height));
+        assert_eq!(size(256), Some((256, 128)));
+        assert_eq!(size(2000), Some((1000, 500)));
+        assert_eq!(size(0), Some((1, 1)));
+
+        let svg = dir.path().join("a.svg");
+        std::fs::write(
+            &svg,
+            r#"<svg xmlns="http://www.w3.org/2000/svg" width="4" height="2"/>"#,
+        )
+        .unwrap();
+        let t = from_file_max(&svg, 256).unwrap();
+        assert_eq!((t.width, t.height), (256, 128));
+        assert!(from_file_max(&svg, 0).is_some());
+    }
+
+    #[test]
     fn file_jpeg_is_thumbnailed() {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("a.jpg");
@@ -373,6 +410,8 @@ mod tests {
         mkfifo(&fifo);
         // Would block forever if opened without O_NONBLOCK.
         assert_eq!(from_file(&fifo), None);
+        assert_eq!(from_file_max(&fifo, 256), None);
+        assert_eq!(from_file_max(&dir.path().join("missing.png"), 256), None);
     }
 
     #[test]

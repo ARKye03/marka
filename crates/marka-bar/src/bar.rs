@@ -70,19 +70,26 @@ impl Render for Bar {
 
         div()
             .size_full()
+            .relative()
             .flex()
             .items_center()
+            .justify_between()
             .px(px(t.shape.padding))
             .bg(t.palette.background)
             .text_color(t.palette.foreground)
             .text_sm()
             .when_some(t.font.clone(), |d, f| d.font_family(f))
+            .on_children_prepainted(|children, window, cx| {
+                let [left, right, ..] = children[..] else {
+                    return;
+                };
+                let viewport = window.viewport_size().width;
+                marka_media::set_sides(left.right().into(), (viewport - right.left()).into(), cx);
+            })
             .child(
                 div()
-                    .flex_1()
                     .flex()
                     .items_center()
-                    .justify_start()
                     .gap(px(t.shape.gap))
                     .child(icon_button(&t, "apps", "icons/apps.svg", |_, _, cx| {
                         // Deferred: the runner opens/closes a window, which shouldn't happen mid-dispatch of the bar's click.
@@ -98,10 +105,8 @@ impl Render for Bar {
             )
             .child(
                 div()
-                    .flex_1()
                     .flex()
                     .items_center()
-                    .justify_end()
                     .gap(px(t.shape.gap))
                     .child(
                         div()
@@ -118,6 +123,16 @@ impl Render for Bar {
                     .child(icon_button(&t, "power", "icons/power.svg", |_, _, cx| {
                         cx.defer(marka_quickmenu::toggle)
                     })),
+            )
+            // Laid over the bar, so it is centred on the screen and not between the groups.
+            .child(
+                div()
+                    .absolute()
+                    .inset_0()
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .child(marka_media::pill(cx)),
             )
     }
 }

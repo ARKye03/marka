@@ -1,0 +1,43 @@
+//! What is playing, and the pill that shows it in the centre of the bar.
+
+mod art;
+mod pill;
+mod store;
+
+use gpui::{AnyView, App, AppContext as _, Entity, Global};
+
+use crate::pill::Pill;
+
+pub use art::{Art, PANEL_ART, PILL_ART};
+pub use store::MediaStore;
+
+struct Services {
+    store: Entity<MediaStore>,
+    pill: Entity<Pill>,
+}
+
+impl Global for Services {}
+
+pub fn init(cx: &mut App) {
+    let store = cx.new(MediaStore::new);
+    store.update(cx, |_, cx| MediaStore::watch(cx));
+    let pill = cx.new(|cx| Pill::new(store.clone(), cx));
+    cx.set_global(Services { store, pill });
+}
+
+pub fn store(cx: &App) -> Entity<MediaStore> {
+    cx.global::<Services>().store.clone()
+}
+
+pub fn pill(cx: &App) -> AnyView {
+    cx.global::<Services>().pill.clone().into()
+}
+
+/// Tells the pill how far the bar's side groups reach in from the left and right screen edges.
+/// Safe to call while drawing, and does nothing when neither changed.
+pub fn set_sides(left: f32, right: f32, cx: &mut App) {
+    let pill = cx.global::<Services>().pill.clone();
+    if pill.read(cx).sides() != (left, right) {
+        cx.defer(move |cx| pill.update(cx, |p, cx| p.set_sides((left, right), cx)));
+    }
+}
