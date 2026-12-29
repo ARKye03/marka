@@ -86,7 +86,7 @@ impl Compositor {
                 Ok(BarState {
                     focused_ws: s.focused_ws,
                     occupied: s.occupied,
-                    active_title: s.active_title,
+                    active_class: s.active_class,
                     active_id: s.active_addr,
                 })
             }

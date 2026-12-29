@@ -11,7 +11,7 @@ pub struct WorkspaceInfo {
 #[derive(Deserialize)]
 struct ActiveWindow {
     address: Option<String>,
-    title: Option<String>,
+    class: Option<String>,
 }
 
 #[derive(Deserialize)]
@@ -72,6 +72,7 @@ pub struct ClientRect {
     pub at: (i32, i32),
     pub size: (i32, i32),
     pub floating: bool,
+    pub fullscreen: bool,
     pub hidden: bool,
     pub focus_history: i32,
     pub stable_id: u64,
@@ -86,6 +87,8 @@ struct RawClientRect {
     hidden: bool,
     #[serde(default)]
     floating: bool,
+    #[serde(default)]
+    fullscreen: u8,
     at: (i32, i32),
     size: (i32, i32),
     #[serde(default, deserialize_with = "null_as_empty")]
@@ -116,6 +119,8 @@ pub fn parse_client_rects(json: &str) -> serde_json::Result<Vec<ClientRect>> {
                 at: c.at,
                 size: c.size,
                 floating: c.floating,
+                // Bitmask: 1 is maximized, 2 is fullscreen.
+                fullscreen: c.fullscreen & 2 != 0,
                 hidden: c.hidden,
                 focus_history: c.focus_history,
                 stable_id,
@@ -139,8 +144,8 @@ pub fn parse_active_workspace(json: &str) -> serde_json::Result<i32> {
 pub fn parse_active_window(json: &str) -> serde_json::Result<Option<(String, Option<String>)>> {
     let w: ActiveWindow = serde_json::from_str(json)?;
     Ok(w.address.map(|a| {
-        let title = w.title.filter(|t| !t.is_empty());
-        (normalize_addr(&a).to_owned(), title)
+        let class = w.class.filter(|c| !c.is_empty());
+        (normalize_addr(&a).to_owned(), class)
     }))
 }
 
@@ -196,16 +201,16 @@ mod tests {
     #[test]
     fn active_window_json() {
         assert_eq!(
-            parse_active_window(r#"{"address":"0x562d","title":"Install Update"}"#).unwrap(),
-            Some(("562d".into(), Some("Install Update".into())))
+            parse_active_window(r#"{"address":"0x562d","class":"foot","title":"t"}"#).unwrap(),
+            Some(("562d".into(), Some("foot".into())))
         );
         assert_eq!(parse_active_window("{}").unwrap(), None);
         assert_eq!(parse_active_workspace(r#"{"id":3,"name":"3"}"#).unwrap(), 3);
     }
     #[test]
-    fn active_window_empty_title_is_none() {
+    fn active_window_empty_class_is_none() {
         assert_eq!(
-            parse_active_window(r#"{"address":"0x1","title":""}"#).unwrap(),
+            parse_active_window(r#"{"address":"0x1","class":"","title":"t"}"#).unwrap(),
             Some(("1".into(), None))
         );
     }
@@ -304,6 +309,7 @@ mod tests {
                 at: (100, 50),
                 size: (800, 600),
                 floating: true,
+                fullscreen: false,
                 hidden: false,
                 focus_history: 1,
                 stable_id: 0x18000004,
@@ -312,5 +318,13 @@ mod tests {
         assert!(
             c[1].hidden && !c[1].floating && c[1].class.is_empty() && c[1].initial_class.is_empty()
         );
+        for (mode, want) in [(0, false), (1, false), (2, true), (3, true)] {
+            let json = json.replace(
+                r#""floating":true"#,
+                &format!(r#""floating":true,"fullscreen":{mode}"#),
+            );
+            let c = parse_client_rects(&json).unwrap();
+            assert_eq!(c[0].fullscreen, want, "{mode}");
+        }
     }
 }

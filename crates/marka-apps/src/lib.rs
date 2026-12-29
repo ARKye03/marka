@@ -13,7 +13,7 @@ pub use entry::{AppAction, AppEntry, parse_entry};
 pub use exec::split_exec;
 pub use index::{ScanOptions, app_dirs, scan};
 pub use launch::{Launcher, UwsmLaunch, argv, scope_name, uwsm_scope_name};
-pub use matcher::Matcher;
+pub use matcher::{AppKey, Matcher};
 pub use rank::{Ranker, boosted};
 pub use watch::{AppsWatcher, watch};
 

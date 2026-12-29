@@ -13,7 +13,7 @@ use gpui::{
     prelude::*,
     pulsating_between, px, svg,
 };
-use marka_apps::AppEntry;
+use marka_apps::{AppEntry, AppKey};
 use marka_i18n::{Msg, tr};
 use marka_settings::{DockSettings, Position, Visibility};
 use marka_ui::pointer::clear_stale_pointer;
@@ -27,7 +27,7 @@ use crate::geometry::{
     DOT, DOT_ROW, ICON, SLOT, Surface, anchor, divider_width, margin, surface_thickness,
 };
 use crate::menu;
-use crate::model::{AppKey, DockItem, ScrollAccum, is_empty_dock};
+use crate::model::{DockItem, ScrollAccum, is_empty_dock};
 use crate::reveal::{HIDE_DELAY_MS, Reveal, SHOW_DELAY_MS, Slide};
 use crate::store::DockStore;
 

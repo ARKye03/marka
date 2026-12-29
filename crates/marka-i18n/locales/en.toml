@@ -79,6 +79,14 @@ unpin = "Unpin"
 close_all = "Close All"
 unknown = "Unknown"
 
+[app_menu]
+fullscreen = "Fullscreen"
+float = "Float"
+move_to_workspace = "Move to workspace"
+close_window = "Close Window"
+quit = "Quit {name}"
+quit_many = "Quit {name} ({n})"
+
 [overview]
 untitled = "Untitled"
 

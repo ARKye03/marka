@@ -17,6 +17,7 @@ pub struct Window {
     pub workspace_id: usize,
     pub size: (u32, u32),
     pub location: (i32, i32),
+    pub fullscreened: bool,
     pub tiled: bool,
     pub focused: bool,
     pub foreign_handle: Option<String>,
@@ -127,6 +128,16 @@ pub fn action_json(a: &Action, space: &Space, occupied: [bool; WORKSPACE_COUNT])
         Action::CloseWindow(id) => id
             .parse::<usize>()
             .map(|w| json!({"action": {"close-window": {"window-id": w, "kill": false}}}))
+            .into_iter()
+            .collect(),
+        Action::SetFullscreen { id, on } => id
+            .parse::<usize>()
+            .map(|w| json!({"action": {"fullscreen-window": {"window-id": w, "state": on}}}))
+            .into_iter()
+            .collect(),
+        Action::SetFloating { id, on } => id
+            .parse::<usize>()
+            .map(|w| json!({"action": {"float-window": {"window-id": w, "state": on}}}))
             .into_iter()
             .collect(),
     };
@@ -267,6 +278,20 @@ mod tests {
             reqs(Action::CloseWindow("5".into()), &[]),
             [json!({"action":{"close-window":{"window-id":5,"kill":false}}})]
         );
+        for on in [true, false] {
+            let id = || "5".to_owned();
+            assert_eq!(
+                reqs(Action::SetFullscreen { id: id(), on }, &[]),
+                [json!({"action":{"fullscreen-window":{"window-id":5,"state":on}}})]
+            );
+            assert_eq!(
+                reqs(Action::SetFloating { id: id(), on }, &[]),
+                [json!({"action":{"float-window":{"window-id":5,"state":on}}})]
+            );
+            let bad = || "x".to_owned();
+            assert!(reqs(Action::SetFullscreen { id: bad(), on }, &[]).is_empty());
+            assert!(reqs(Action::SetFloating { id: bad(), on }, &[]).is_empty());
+        }
         // active slot is 3 (idx 2)
         assert_eq!(
             reqs(Action::FocusRelative { up: true }, &[3, 6])[0]["action"]["focus-workspace-by-index"]

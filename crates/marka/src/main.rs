@@ -75,6 +75,7 @@ fn run_shell() -> ExitCode {
             marka_caffeine::init(cx);
             marka_capture_ui::init(cx);
             marka_colourpicker::init(cx);
+            marka_bar::init(cx);
             let bar = open_bar(cx);
             cx.spawn(async move |_| {
                 if let Err(e) = bar.await {
