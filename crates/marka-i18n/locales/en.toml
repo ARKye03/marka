@@ -56,10 +56,8 @@ wifi = "Wi-Fi"
 bluetooth = "Bluetooth"
 audio = "Audio"
 night_light = "Night Light"
-dnd = "Don't Disturb"
+dnd = "Focus"
 clipboard = "Clipboard"
-dnd_on = "Don't disturb"
-dnd_off = "Enabled"
 on = "On"
 off = "Off"
 error = "Error"
@@ -286,7 +284,7 @@ animate = "Animate"
 night_light = "Night light"
 
 [prefs.notifications]
-dnd = "Do Not Disturb"
+dnd = "Focus"
 
 [prefs.sound]
 boost = "Allow volume above 100%"
