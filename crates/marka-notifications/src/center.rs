@@ -1,6 +1,6 @@
 use gpui::{
     AnyElement, App, AppContext as _, Bounds, Context, ElementId, Entity, FocusHandle, IntoElement,
-    KeyBinding, Render, Subscription, Window, WindowBackgroundAppearance, WindowBounds,
+    KeyBinding, Render, Subscription, Task, Window, WindowBackgroundAppearance, WindowBounds,
     WindowHandle, WindowKind, WindowOptions, actions, div,
     layer_shell::{Anchor, KeyboardInteractivity, Layer, LayerShellOptions},
     point,
@@ -26,7 +26,7 @@ pub(crate) fn bind_keys(cx: &mut App) {
     cx.bind_keys([KeyBinding::new("escape", Close, Some(CONTEXT))]);
 }
 
-pub(crate) fn open(cx: &mut App) -> gpui::Result<WindowHandle<CenterView>> {
+pub(crate) fn open(cx: &mut App) -> Task<gpui::Result<WindowHandle<CenterView>>> {
     let store = Store::global(cx);
     let gap = px(cx.theme().shape.gap);
     cx.open_window(
@@ -89,7 +89,7 @@ impl Render for CenterView {
 
         let on_close = cx.listener(|_, _: &Close, window, cx| {
             window.remove_window();
-            cx.global_mut::<Services>().center = None;
+            cx.global_mut::<Services>().center.clear();
             Store::global(cx).update(cx, |s, cx| s.set_center_open(false, cx));
         });
         let t = cx.theme().clone();
@@ -204,14 +204,37 @@ mod tests {
     }
 
     fn draw(cx: &mut TestAppContext, h: WindowHandle<CenterView>) {
-        cx.update_window(h.into(), |_, window, cx| window.draw(cx).clear(cx))
+        cx.update_window(h.into(), |_, window, cx| window.draw(cx))
             .unwrap();
     }
 
     #[gpui::test]
-    fn renders_history_and_drains_drops(cx: &mut TestAppContext) {
+    fn center_open_follows_the_toggle(cx: &mut TestAppContext) {
         let (store, _dir) = setup(cx);
-        let h = cx.update(open).unwrap();
+        let is_open = |cx: &mut TestAppContext| store.read_with(cx, |s, _| s.center_open);
+        cx.update(crate::toggle);
+        assert!(is_open(cx));
+        cx.update(crate::toggle);
+        assert!(!is_open(cx));
+        cx.run_until_parked();
+        assert!(cx.update(|cx| cx.windows().is_empty()));
+
+        cx.update(crate::toggle);
+        cx.update(crate::close);
+        assert!(!is_open(cx));
+        cx.run_until_parked();
+        assert!(cx.update(|cx| cx.windows().is_empty()));
+
+        cx.update(crate::toggle);
+        cx.run_until_parked();
+        assert!(is_open(cx));
+        assert_eq!(cx.update(|cx| cx.windows().len()), 1);
+    }
+
+    #[gpui::test]
+    async fn renders_history_and_drains_drops(cx: &mut TestAppContext) {
+        let (store, _dir) = setup(cx);
+        let h = cx.update(open).await.unwrap();
         draw(cx, h);
         store.update(cx, |s, cx| {
             s.set_center_open(true, cx);

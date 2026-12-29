@@ -1,10 +1,8 @@
-use std::sync::Arc;
-
-use gpui::{Context, FontFeatures, IntoElement, Render, Task, Window, div, prelude::*, px};
+use gpui::{Context, IntoElement, Render, Task, Window, div, prelude::*, px};
 use marka_system::{Battery, BatteryInfo, ChargeState, battery_line, next_burst};
 use marka_ui::{
     theme::ActiveTheme,
-    widgets::{icon, pill},
+    widgets::{icon, pill, tabular_figures},
 };
 
 fn label(b: &BatteryInfo, expanded: bool) -> String {
@@ -89,7 +87,7 @@ impl Render for BatteryPill {
             .px_2()
             .whitespace_nowrap()
             .gap(px(t.shape.padding))
-            .font_features(FontFeatures(Arc::new(vec![("tnum".into(), 1)])))
+            .font_features(tabular_figures())
             .text_color(t.palette.foreground)
             .child(icon(icon_path(b.state), t.palette.foreground))
             .child(label(b, self.expanded))

@@ -43,6 +43,14 @@ pub fn accumulate(remainder: f32, delta: f32) -> (i32, f32) {
     (steps as i32, total - steps)
 }
 
+/// Vertical scroll in wheel notches; a page counts as one.
+fn notches(delta: ScrollDelta) -> f32 {
+    match delta {
+        ScrollDelta::Lines(p) | ScrollDelta::Pages(p) => p.y,
+        ScrollDelta::Pixels(p) => f32::from(p.y) / PX_PER_NOTCH,
+    }
+}
+
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum SliderEvent {
     Changed(f32),
@@ -105,11 +113,7 @@ impl Slider {
         if self.dragging {
             return;
         }
-        let notches = match event.delta {
-            ScrollDelta::Lines(p) => p.y,
-            ScrollDelta::Pixels(p) => f32::from(p.y) / PX_PER_NOTCH,
-        };
-        let (steps, rem) = accumulate(self.scroll_rem, notches);
+        let (steps, rem) = accumulate(self.scroll_rem, notches(event.delta));
         self.scroll_rem = rem;
         if steps == 0 {
             return;
@@ -201,6 +205,8 @@ impl Render for Slider {
 
 #[cfg(test)]
 mod tests {
+    use gpui::point;
+
     use super::*;
 
     #[test]
@@ -236,6 +242,13 @@ mod tests {
     fn fractional_lines_accumulate() {
         assert_eq!(feed(&[0.25; 3]), (0, 0.75));
         assert_eq!(feed(&[0.25; 4]), (1, 0.));
+    }
+
+    #[test]
+    fn page_scroll_is_one_step_per_page() {
+        let steps = |pages| accumulate(0., notches(ScrollDelta::Pages(point(0., pages)))).0;
+        assert_eq!(steps(1.), 1);
+        assert_eq!(steps(-2.), -2);
     }
 
     #[test]

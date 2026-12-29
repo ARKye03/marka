@@ -1,6 +1,7 @@
 use gpui::{
-    AnyElement, App, Bounds, Context, Div, Hsla, IntoElement, Pixels, Render, SharedString, Window,
-    WindowBackgroundAppearance, WindowBounds, WindowHandle, WindowKind, WindowOptions, canvas, div,
+    AnyElement, App, Bounds, Context, Div, Hsla, IntoElement, Pixels, Render, SharedString, Task,
+    Window, WindowBackgroundAppearance, WindowBounds, WindowHandle, WindowKind, WindowOptions,
+    canvas, div,
     layer_shell::{Anchor, KeyboardInteractivity, Layer, LayerShellOptions},
     point,
     prelude::*,
@@ -22,7 +23,7 @@ const RING_SIZE: f32 = 72.;
 const RING_WIDTH: f32 = 5.;
 const FULL_RING: f32 = 0.995;
 
-pub(crate) fn open(cx: &mut App) -> gpui::Result<WindowHandle<OsdView>> {
+pub(crate) fn open(cx: &mut App) -> Task<gpui::Result<WindowHandle<OsdView>>> {
     let margin = cx.theme().shape.gap * 4.;
     cx.open_window(
         WindowOptions {

@@ -3,7 +3,7 @@ use std::time::{Duration, Instant};
 use gpui::{
     Animation, AnimationExt, AnyElement, App, AppContext as _, ClickEvent, Context, Div, Entity,
     FocusHandle, Focusable, IntoElement, KeyBinding, Render, Subscription, Transformation, Window,
-    actions, div, percentage, prelude::*, px,
+    actions, div, prelude::*, px, turns,
 };
 use marka_i18n::{Msg, tr};
 use marka_net::{ConnState, Network, Secret, Security, Snapshot};
@@ -485,7 +485,7 @@ pub fn page_actions(cx: &mut App) -> AnyElement {
     let glyph = if scanning {
         spinner
             .with_animation("scan-spin", Animation::new(SPIN).repeat(), |svg, delta| {
-                svg.with_transformation(Transformation::rotate(percentage(delta)))
+                svg.with_transformation(Transformation::rotate(turns(delta)))
             })
             .into_any_element()
     } else {
@@ -645,7 +645,7 @@ mod tests {
     fn setup(
         snapshot: Snapshot,
         cx: &mut TestAppContext,
-    ) -> (Entity<NetState>, Entity<Host>, &mut VisualTestContext) {
+    ) -> (Entity<NetState>, Entity<Host>, VisualTestContext) {
         let state = cx.update(|cx| {
             marka_ui::theme::apply(cx, builtin(), Mode::Dark);
             bind_keys(cx);
@@ -667,7 +667,7 @@ mod tests {
     }
 
     fn draw(cx: &mut VisualTestContext) {
-        cx.update(|window, cx| window.draw(cx).clear(cx));
+        cx.update(|window, cx| window.draw(cx));
     }
 
     fn open_prompt(state: &Entity<NetState>, cx: &mut VisualTestContext) {
@@ -690,7 +690,8 @@ mod tests {
 
     #[gpui::test]
     fn dismiss_order(cx: &mut TestAppContext) {
-        let (state, host, cx) = setup(home(), cx);
+        let (state, host, mut cx) = setup(home(), cx);
+        let cx = &mut cx;
         state.update(cx, |s, _| {
             s.prompt = Some(b"Home".to_vec());
             s.confirm_forget = Some(b"Home".to_vec());
@@ -710,7 +711,8 @@ mod tests {
 
     #[gpui::test]
     fn dismiss_returns_focus(cx: &mut TestAppContext) {
-        let (state, host, cx) = setup(home(), cx);
+        let (state, host, mut cx) = setup(home(), cx);
+        let cx = &mut cx;
         open_prompt(&state, cx);
         let (parent, page) = host.read_with(cx, |h, _| (h.parent.clone(), h.page.clone()));
         cx.update(|window, _| assert!(!parent.is_focused(window)));
@@ -720,7 +722,8 @@ mod tests {
 
     #[gpui::test]
     fn prompt_vanishing_returns_focus(cx: &mut TestAppContext) {
-        let (state, host, cx) = setup(home(), cx);
+        let (state, host, mut cx) = setup(home(), cx);
+        let cx = &mut cx;
         open_prompt(&state, cx);
         let parent = host.read_with(cx, |h, _| h.parent.clone());
         cx.update(|window, _| assert!(!parent.is_focused(window)));
@@ -735,7 +738,8 @@ mod tests {
 
     #[gpui::test]
     fn row_leaving_list_returns_focus(cx: &mut TestAppContext) {
-        let (state, host, cx) = setup(home(), cx);
+        let (state, host, mut cx) = setup(home(), cx);
+        let cx = &mut cx;
         open_prompt(&state, cx);
         let parent = host.read_with(cx, |h, _| h.parent.clone());
         state.update(cx, |s, cx| {
@@ -753,7 +757,7 @@ mod tests {
             iface: "enp3s0".into(),
             connected: true,
         };
-        let (_, _, cx) = setup(
+        let (_, _, mut cx) = setup(
             Snapshot {
                 wired: Some(wired),
                 ..snap(None)
@@ -761,12 +765,13 @@ mod tests {
             cx,
         );
         cx.run_until_parked();
-        draw(cx);
+        draw(&mut cx);
     }
 
     #[gpui::test]
     fn invalid_password_keeps_prompt(cx: &mut TestAppContext) {
-        let (state, host, cx) = setup(home(), cx);
+        let (state, host, mut cx) = setup(home(), cx);
+        let cx = &mut cx;
         open_prompt(&state, cx);
         let input = host.read_with(cx, |h, cx| h.page.read(cx).input.clone());
         input.update_in(cx, |input, window, cx| {
@@ -786,7 +791,8 @@ mod tests {
 
     #[gpui::test]
     fn reopen_clears_prompt(cx: &mut TestAppContext) {
-        let (state, _, cx) = setup(home(), cx);
+        let (state, _, mut cx) = setup(home(), cx);
+        let cx = &mut cx;
         state.update(cx, |s, _| {
             s.prompt = Some(b"Home".to_vec());
             s.confirm_forget = Some(b"Home".to_vec());

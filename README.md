@@ -1,6 +1,6 @@
 # Marka
 
-Marka is a desktop shell for [Hyprland](docs/hyprland.md) and [fht-compositor](docs/fht-compositor.md), written in Rust on [GPUI](https://github.com/zed-industries/zed). One `marka` process draws the bar, dock, launcher, overview, notifications, quick settings and the settings window. The clipboard history, wallpaper, idle handling and lock screen run as separate binaries, so a crash in the shell never takes your lock screen or clipboard down with it.
+Marka is a desktop shell for [Hyprland](docs/hyprland.md) and [fht-compositor](docs/fht-compositor.md), written in Rust on [GPUI](https://github.com/zed-industries/gpui). One `marka` process draws the bar, dock, launcher, overview, notifications, quick settings and the settings window. The clipboard history, wallpaper, idle handling and lock screen run as separate binaries, so a crash in the shell never takes your lock screen or clipboard down with it.
 
 ![Quick settings](.github/assets/quickmenu.webp)
 

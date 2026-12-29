@@ -11,3 +11,4 @@ pub mod slider;
 pub mod theme;
 pub mod tile;
 pub mod widgets;
+pub mod window_slot;

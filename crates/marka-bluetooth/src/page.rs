@@ -4,7 +4,7 @@ use std::time::Duration;
 use gpui::{
     Animation, AnimationExt, AnyElement, App, Context, Div, Entity, EntityInputHandler,
     FocusHandle, Focusable, IntoElement, Render, Subscription, Task, Transformation, Window, div,
-    percentage, prelude::*, px,
+    prelude::*, px, turns,
 };
 use marka_bluez::{Bt, Device, Discovery, PromptKind};
 use marka_i18n::{Msg, tr, trf};
@@ -277,9 +277,7 @@ impl BluetoothPage {
                     icon("icons/spinner.svg", p.muted_foreground).with_animation(
                         ("bt-spin", i),
                         Animation::new(SPIN).repeat(),
-                        |svg, delta| {
-                            svg.with_transformation(Transformation::rotate(percentage(delta)))
-                        },
+                        |svg, delta| svg.with_transformation(Transformation::rotate(turns(delta))),
                     ),
                 );
             }
@@ -668,7 +666,7 @@ mod tests {
         }
     }
 
-    fn setup(cx: &mut TestAppContext) -> (Entity<BtState>, Entity<Host>, &mut VisualTestContext) {
+    fn setup(cx: &mut TestAppContext) -> (Entity<BtState>, Entity<Host>, VisualTestContext) {
         let state = cx.update(|cx| {
             marka_ui::theme::apply(cx, builtin(), Mode::Dark);
             marka_ui::input::bind_keys(cx);
@@ -714,7 +712,7 @@ mod tests {
 
     fn draw(cx: &mut VisualTestContext) {
         cx.run_until_parked();
-        cx.update(|window, cx| window.draw(cx).clear(cx));
+        cx.update(|window, cx| window.draw(cx));
     }
 
     fn type_text(host: &Entity<Host>, text: &str, cx: &mut VisualTestContext) -> Entity<TextInput> {
@@ -728,7 +726,8 @@ mod tests {
 
     #[gpui::test]
     fn enter_submits_valid_code(cx: &mut TestAppContext) {
-        let (state, host, cx) = setup(cx);
+        let (state, host, mut cx) = setup(cx);
+        let cx = &mut cx;
         let rx = open_prompt(&state, PromptKind::EnterPasskey, cx);
         let parent = host.read_with(cx, |h, _| h.parent.clone());
         cx.update(|window, _| assert!(!parent.is_focused(window)));
@@ -741,7 +740,8 @@ mod tests {
 
     #[gpui::test]
     fn enter_ignored_without_reply(cx: &mut TestAppContext) {
-        let (state, host, cx) = setup(cx);
+        let (state, host, mut cx) = setup(cx);
+        let cx = &mut cx;
         let rx = open_prompt(&state, PromptKind::EnterPin, cx);
         cx.dispatch_action(Submit);
         assert!(rx.try_recv().is_err());
@@ -753,7 +753,8 @@ mod tests {
 
     #[gpui::test]
     fn typing_is_filtered(cx: &mut TestAppContext) {
-        let (state, host, cx) = setup(cx);
+        let (state, host, mut cx) = setup(cx);
+        let cx = &mut cx;
         open_prompt(&state, PromptKind::EnterPasskey, cx);
         let input = type_text(&host, "12a3 45678", cx);
         input.read_with(cx, |i, _| assert_eq!(i.content(), "123456"));
@@ -761,7 +762,8 @@ mod tests {
 
     #[gpui::test]
     fn back_cancels_prompt_and_returns_focus(cx: &mut TestAppContext) {
-        let (state, host, cx) = setup(cx);
+        let (state, host, mut cx) = setup(cx);
+        let cx = &mut cx;
         let rx = open_prompt(&state, PromptKind::EnterPin, cx);
         let (parent, page) = host.read_with(cx, |h, _| (h.parent.clone(), h.page.clone()));
         cx.update(|window, _| assert!(!parent.is_focused(window)));
@@ -773,7 +775,8 @@ mod tests {
 
     #[gpui::test]
     fn prompt_vanishing_returns_focus(cx: &mut TestAppContext) {
-        let (state, host, cx) = setup(cx);
+        let (state, host, mut cx) = setup(cx);
+        let cx = &mut cx;
         open_prompt(&state, PromptKind::EnterPin, cx);
         let parent = host.read_with(cx, |h, _| h.parent.clone());
         cx.update(|window, _| assert!(!parent.is_focused(window)));
@@ -787,7 +790,8 @@ mod tests {
 
     #[gpui::test]
     fn display_prompt_cancel_clears(cx: &mut TestAppContext) {
-        let (state, host, cx) = setup(cx);
+        let (state, host, mut cx) = setup(cx);
+        let cx = &mut cx;
         let kind = PromptKind::DisplayPasskey {
             passkey: 123456,
             entered: 3,
@@ -800,7 +804,8 @@ mod tests {
 
     #[gpui::test]
     fn dismiss_order(cx: &mut TestAppContext) {
-        let (state, host, cx) = setup(cx);
+        let (state, host, mut cx) = setup(cx);
+        let cx = &mut cx;
         let page = host.read_with(cx, |h, _| h.page.clone());
         let (p, rx) = prompt(PromptKind::Confirm { passkey: 1 });
         state.update(cx, |s, _| {
@@ -821,7 +826,8 @@ mod tests {
 
     #[gpui::test]
     fn dismiss_returns_focus(cx: &mut TestAppContext) {
-        let (state, host, cx) = setup(cx);
+        let (state, host, mut cx) = setup(cx);
+        let cx = &mut cx;
         let (parent, page) = host.read_with(cx, |h, _| (h.parent.clone(), h.page.clone()));
         let elsewhere = cx.update(|window, cx| {
             let handle = cx.focus_handle();
@@ -840,7 +846,8 @@ mod tests {
 
     #[gpui::test]
     fn release_cancels_pairing(cx: &mut TestAppContext) {
-        let (state, host, cx) = setup(cx);
+        let (state, host, mut cx) = setup(cx);
+        let cx = &mut cx;
         let (p, rx) = prompt(PromptKind::Confirm { passkey: 1 });
         state.update(cx, |s, _| {
             s.busy.insert(path("/org/bluez/hci0/dev_BB"), Op::Pair);
@@ -857,7 +864,8 @@ mod tests {
 
     #[gpui::test]
     fn release_without_pairing_leaves_prompt(cx: &mut TestAppContext) {
-        let (state, host, cx) = setup(cx);
+        let (state, host, mut cx) = setup(cx);
+        let cx = &mut cx;
         let (p, rx) = prompt(PromptKind::Confirm { passkey: 1 });
         state.update(cx, |s, _| s.prompt = Some(p));
         let parent = host.read_with(cx, |h, _| h.parent.clone());
@@ -871,7 +879,8 @@ mod tests {
 
     #[gpui::test]
     fn renders_every_state(cx: &mut TestAppContext) {
-        let (state, _, cx) = setup(cx);
+        let (state, _, mut cx) = setup(cx);
+        let cx = &mut cx;
         draw(cx);
         state.update(cx, |s, cx| {
             s.model.apply(Event::Snapshot(HashMap::new()));

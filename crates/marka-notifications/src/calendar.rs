@@ -151,11 +151,12 @@ mod tests {
             );
             marka_ui::theme::apply(cx, builtin(), Mode::Dark);
         });
-        let (view, vcx) = cx.add_window_view(|_, _| Calendar::new());
-        vcx.update(|window, cx| window.draw(cx).clear(cx));
+        let (view, mut vcx) = cx.add_window_view(|_, _| Calendar::new());
+        let vcx = &mut vcx;
+        vcx.update(|window, cx| window.draw(cx));
         let (y, m) = view.read_with(vcx, |c, _| (c.year, c.month));
         view.update(vcx, |c, cx| c.shift(-1, cx));
-        vcx.update(|window, cx| window.draw(cx).clear(cx));
+        vcx.update(|window, cx| window.draw(cx));
         assert_eq!(
             view.read_with(vcx, |c, _| (c.year, c.month)),
             shift_month(y, m, -1)

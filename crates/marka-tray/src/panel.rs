@@ -157,10 +157,10 @@ fn grid_height(entries: usize, s: &Shape) -> f32 {
     body + chrome(s)
 }
 
-/// Lines count as wheel notches; pixels pass through 1:1.
+/// Lines and pages count as wheel notches; pixels pass through 1:1.
 fn scroll_units(delta: ScrollDelta) -> (f32, f32) {
     match delta {
-        ScrollDelta::Lines(p) => (p.x * NOTCH, p.y * NOTCH),
+        ScrollDelta::Lines(p) | ScrollDelta::Pages(p) => (p.x * NOTCH, p.y * NOTCH),
         ScrollDelta::Pixels(p) => (f32::from(p.x), f32::from(p.y)),
     }
 }
@@ -170,7 +170,7 @@ pub(crate) fn panel_origin(viewport_w: f32, margin: f32, gap: f32, panel_w: f32)
     ((viewport_w - margin - panel_w).max(0.), BAR_HEIGHT + gap)
 }
 
-pub(crate) fn open(cx: &mut App) -> gpui::Result<WindowHandle<TrayPanel>> {
+pub(crate) fn open(cx: &mut App) -> Task<gpui::Result<WindowHandle<TrayPanel>>> {
     let (tray, anchor) = {
         let s = cx.global::<Services>();
         (s.tray.clone(), s.anchor)
@@ -203,7 +203,7 @@ pub(crate) fn open(cx: &mut App) -> gpui::Result<WindowHandle<TrayPanel>> {
             }),
             ..Default::default()
         },
-        |window, cx| cx.new(|cx| TrayPanel::new(tray, margin, window, cx)),
+        move |window, cx| cx.new(|cx| TrayPanel::new(tray, margin, window, cx)),
     )
 }
 
@@ -303,8 +303,8 @@ impl TrayPanel {
     fn close(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let me = window.window_handle().window_id();
         let services = cx.global_mut::<Services>();
-        if services.panel.is_some_and(|h| h.window_id() == me) {
-            services.panel = None;
+        if services.panel.handle().is_some_and(|h| h.window_id() == me) {
+            services.panel.clear();
         }
         window.remove_window();
     }
@@ -784,24 +784,20 @@ mod tests {
             bus: ":1.1".into(),
             path: "/StatusNotifierItem".into(),
         };
-        let handle = cx.update(|cx| {
+        let tray = cx.update(|cx| {
             marka_ui::theme::apply(cx, marka_ui::theme::builtin(), marka_settings::Mode::Dark);
             let tray = cx.new(|_| Tray::new());
             let button = cx.new(|cx| TrayButton::new(tray.clone(), cx));
             cx.set_global(Services {
                 tray: tray.clone(),
                 button,
-                panel: None,
+                panel: Default::default(),
                 anchor: crate::Anchor::default(),
             });
-            let handle = cx
-                .open_window(WindowOptions::default(), |window, cx| {
-                    cx.new(|cx| TrayPanel::new(tray, 8., window, cx))
-                })
-                .unwrap();
-            cx.global_mut::<Services>().panel = Some(handle);
-            handle
+            tray
         });
+        let handle = cx.add_window(|window, cx| TrayPanel::new(tray, 8., window, cx));
+        cx.update(|cx| cx.global_mut::<Services>().panel.set(handle));
         handle
             .update(cx, |panel, _, _| {
                 let mut view = MenuView::new(item, "app".into());
@@ -835,14 +831,14 @@ mod tests {
         esc(cx);
         assert_eq!(stack(cx, handle), None);
         esc(cx);
-        assert!(cx.update(|cx| cx.global::<Services>().panel.is_none()));
+        assert!(cx.update(|cx| cx.global::<Services>().panel.handle().is_none()));
     }
 
     #[gpui::test]
     fn pages_render(cx: &mut TestAppContext) {
         let handle = open_panel(cx);
         let draw = |cx: &mut TestAppContext| {
-            cx.update_window(handle.into(), |_, window, cx| window.draw(cx).clear(cx))
+            cx.update_window(handle.into(), |_, window, cx| window.draw(cx))
                 .unwrap();
         };
         draw(cx);
@@ -885,6 +881,11 @@ mod tests {
             (5., -30.)
         );
         assert_eq!(scroll_units(ScrollDelta::Lines(point(0., 1.))), (0., NOTCH));
+    }
+
+    #[test]
+    fn scroll_units_page_is_one_notch() {
+        assert_eq!(scroll_units(ScrollDelta::Pages(point(0., 1.))), (0., NOTCH));
     }
 
     #[test]

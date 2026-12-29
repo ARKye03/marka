@@ -1,7 +1,7 @@
 use std::{sync::Arc, time::Duration};
 
 use gpui::{
-    AnyElement, App, AppContext as _, Bounds, Context, Entity, FocusHandle, IntoElement,
+    AnyElement, App, AppContext as _, Bounds, Context, Entity, FocusHandle, Global, IntoElement,
     KeyBinding, Pixels, Render, SharedString, Size, Subscription, Task, Window,
     WindowBackgroundAppearance, WindowBounds, WindowHandle, WindowKind, WindowOptions, actions,
     div,
@@ -14,6 +14,7 @@ use marka_apps::{AppAction, AppEntry};
 use marka_i18n::{Msg, tr};
 use marka_settings::Position;
 use marka_ui::theme::{ActiveTheme, Shape};
+use marka_ui::window_slot::WindowSlot;
 
 use crate::geometry::{divider_width, thickness};
 use crate::model::{AppKey, DockItem};
@@ -29,6 +30,24 @@ const CONTEXT: &str = "DockMenu";
 /// Fixed so the surface size is known before opening; long titles ellipsize.
 const WIDTH: f32 = 280.;
 const LINE: f32 = 20.;
+
+#[derive(Default)]
+struct Current {
+    window: WindowSlot<DockMenu>,
+    /// Identifies the last requested menu, even before its window handle is known.
+    serial: u64,
+}
+
+impl Global for Current {}
+
+pub(crate) fn slot(cx: &mut App) -> &mut WindowSlot<DockMenu> {
+    &mut cx.default_global::<Current>().window
+}
+
+/// Whether no other menu was requested after the one with `serial`.
+pub(crate) fn is_current(cx: &mut App, serial: u64) -> bool {
+    cx.default_global::<Current>().serial == serial
+}
 
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) enum MenuEntry {
@@ -154,7 +173,7 @@ pub(crate) fn open(
     pos: Position,
     icon_center: f32,
     display: Size<Pixels>,
-) -> Option<WindowHandle<DockMenu>> {
+) -> Option<Task<gpui::Result<WindowHandle<DockMenu>>>> {
     let item = store.read(cx).items.iter().find(|i| i.key == key)?;
     let entries = menu_entries(item);
     let (entry, name) = (item.entry.clone(), item.name.clone());
@@ -162,7 +181,10 @@ pub(crate) fn open(
     let menu = menu_size(&entries, &shape);
     let dock_thickness = thickness(&shape).ceil() + shape.gap;
     let (anchor, margin) = menu_margin(pos, icon_center, display, menu, dock_thickness, shape.gap);
-    let opened = cx.open_window(
+    let current = cx.default_global::<Current>();
+    current.serial += 1;
+    let serial = current.serial;
+    Some(cx.open_window(
         WindowOptions {
             titlebar: None,
             window_bounds: Some(WindowBounds::Windowed(Bounds {
@@ -184,14 +206,22 @@ pub(crate) fn open(
             }),
             ..Default::default()
         },
-        |window, cx| cx.new(|cx| DockMenu::new(store, dock, key, entry, name, entries, window, cx)),
-    );
-    opened
-        .inspect_err(|e| log::error!("dock: cannot open menu: {e}"))
-        .ok()
+        move |window, cx| {
+            let menu = cx.new(|cx| {
+                DockMenu::new(serial, store, dock, key, entry, name, entries, window, cx)
+            });
+            // The item may have gone between the request and `DockMenu::new` observing the store.
+            let opened = menu.clone();
+            window.defer(cx, move |window, cx| {
+                opened.update(cx, |menu, cx| menu.close_if_item_gone(window, cx));
+            });
+            menu
+        },
+    ))
 }
 
 pub(crate) struct DockMenu {
+    serial: u64,
     store: Entity<DockStore>,
     dock: WindowHandle<Dock>,
     key: AppKey,
@@ -211,6 +241,7 @@ pub(crate) struct DockMenu {
 impl DockMenu {
     #[expect(clippy::too_many_arguments)]
     fn new(
+        serial: u64,
         store: Entity<DockStore>,
         dock: WindowHandle<Dock>,
         key: AppKey,
@@ -231,13 +262,12 @@ impl DockMenu {
                     this.dismiss_unless_hovered(window, cx);
                 }
             }),
-            cx.observe_in(&store, window, |this, store, window, cx| {
-                if !store.read(cx).items.iter().any(|i| i.key == this.key) {
-                    this.close(window, cx);
-                }
+            cx.observe_in(&store, window, |this, _, window, cx| {
+                this.close_if_item_gone(window, cx);
             }),
         ];
         Self {
+            serial,
             store,
             dock,
             key,
@@ -267,15 +297,21 @@ impl DockMenu {
         }));
     }
 
+    fn close_if_item_gone(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if !self.store.read(cx).items.iter().any(|i| i.key == self.key) {
+            self.close(window, cx);
+        }
+    }
+
     pub(crate) fn close(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if std::mem::replace(&mut self.closed, true) {
             return;
         }
         window.remove_window();
-        let (dock, id) = (self.dock, window.window_handle().window_id());
+        let (dock, serial) = (self.dock, self.serial);
         // Deferred: the close may start inside an update of the dock window.
         cx.defer(move |cx| {
-            let _ = dock.update(cx, |dock, window, cx| dock.menu_closed(id, window, cx));
+            let _ = dock.update(cx, |dock, window, cx| dock.menu_closed(serial, window, cx));
         });
     }
 
