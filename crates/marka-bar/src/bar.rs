@@ -141,6 +141,7 @@ pub fn open_bar(cx: &mut App) -> gpui::Result<WindowHandle<Bar>> {
                 keyboard_interactivity: KeyboardInteractivity::None,
                 ..Default::default()
             }),
+            inactive_frame_interval: None,
             ..Default::default()
         },
         |_, cx| cx.new(Bar::new),
