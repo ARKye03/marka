@@ -92,6 +92,10 @@ impl Slider {
     }
 
     fn drag_to(&mut self, x: Pixels, cx: &mut Context<Self>) {
+        // The last frame's move listener outlives a cancelled drag until the next draw.
+        if !self.dragging {
+            return;
+        }
         let track = self.track.get();
         let v = value_at(f32::from(x - track.left()), f32::from(track.size.width));
         if v != self.value {

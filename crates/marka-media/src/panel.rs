@@ -1,4 +1,4 @@
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use gpui::{
     AnyElement, App, AppContext as _, AsyncApp, Bounds, Context, Entity, FocusHandle, FontWeight,
@@ -122,6 +122,8 @@ pub(crate) struct Panel {
     slider: Entity<Slider>,
     /// The player as it was when the seek thumb was grabbed.
     drag: Option<Player>,
+    /// When the panel last sent a seek.
+    seeked_at: Option<Instant>,
     /// Reads the position, for as long as it can change.
     polling: Option<Task<()>>,
     focus: FocusHandle,
@@ -157,7 +159,8 @@ impl Panel {
                 this.store_changed(window, cx);
             }),
             cx.subscribe(&store, |this, _, e: &Seeked, cx| {
-                if e.bus == this.player.bus {
+                // Just after a seek this may answer an earlier one; the next read has the truth.
+                if e.bus == this.player.bus && !this.just_seeked(cx) {
                     this.set_position(e.position, cx);
                     this.poll(false, cx);
                 }
@@ -179,6 +182,7 @@ impl Panel {
             position: Duration::ZERO,
             slider,
             drag: None,
+            seeked_at: None,
             polling: None,
             focus,
             was_active: false,
@@ -198,6 +202,7 @@ impl Panel {
         let same = same_track(&old, &self.player);
         if !same {
             self.position = Duration::ZERO;
+            self.seeked_at = None;
         }
         let length = known_length(&self.player);
         if length.is_none() {
@@ -273,6 +278,7 @@ impl Panel {
             if let Command::SetPosition { position, .. } = &command {
                 self.position = *position;
             }
+            self.seeked_at = Some(cx.background_executor().now());
             self.send(command, cx);
             // Not at once: the player may still answer with the old position.
             self.poll(false, cx);
@@ -280,12 +286,19 @@ impl Panel {
         self.set_position(self.position, cx);
     }
 
+    fn just_seeked(&self, cx: &App) -> bool {
+        let now = cx.background_executor().now();
+        self.seeked_at
+            .is_some_and(|at| now.saturating_duration_since(at) < TICK)
+    }
+
     fn send(&self, command: Command, cx: &mut Context<Self>) {
         let Some(mpris) = self.store.read(cx).mpris().cloned() else {
             return;
         };
         let bus = self.player.bus.clone();
-        cx.background_spawn(async move {
+        // Not in the background, where two quick seeks could go out in the wrong order.
+        cx.spawn(async move |_, _| {
             if let Err(e) = mpris.send(&bus, command).await {
                 log::warn!("media: {e}");
             }
@@ -875,6 +888,32 @@ mod tests {
 
         update(&store, song("Two"), &mut cx);
         assert_eq!(position(&panel, &cx), Duration::ZERO);
+    }
+
+    #[gpui::test]
+    async fn late_answer_to_an_earlier_seek_is_ignored(cx: &mut TestAppContext) {
+        let (store, panel, mut cx) = open(song("One"), cx).await;
+        let release = |value, cx: &mut VisualTestContext| {
+            panel.update(cx, |p, cx| {
+                p.drag = Some(p.player.clone());
+                p.seek(value, cx);
+            });
+        };
+        let seeked = |position, cx: &mut VisualTestContext| {
+            let event = Event::Seeked {
+                bus: "org.mpris.MediaPlayer2.a".into(),
+                position,
+            };
+            store.update(cx, |s, cx| s.apply(&event, cx));
+        };
+        release(0.25, &mut cx);
+        release(0.5, &mut cx);
+        seeked(LENGTH / 4, &mut cx);
+        assert_eq!(position(&panel, &cx), LENGTH / 2);
+
+        cx.advance_clock(TICK);
+        seeked(LENGTH / 4, &mut cx);
+        assert_eq!(position(&panel, &cx), LENGTH / 4);
     }
 
     #[gpui::test]
