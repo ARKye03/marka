@@ -413,9 +413,10 @@ mod tests {
             marka_ui::theme::apply(cx, builtin(), Mode::Dark);
         });
         let store = cx.update(|cx| cx.new(|_| Store::for_test(dir.path().join("state"))));
-        let (_, vcx) = cx.add_window_view(|_, _| Probe { n, mode, store });
+        let (_, mut vcx) = cx.add_window_view(|_, _| Probe { n, mode, store });
+        let vcx = &mut vcx;
         vcx.update(|window, cx| {
-            window.draw(cx).clear(cx);
+            window.draw(cx);
         });
     }
 

@@ -1,6 +1,6 @@
 use gpui::{
-    App, AppContext as _, Bounds, Context, Entity, IntoElement, Render, SharedString, Size, Window,
-    WindowBackgroundAppearance, WindowBounds, WindowHandle, WindowKind, WindowOptions, div,
+    App, AppContext as _, Bounds, Context, Entity, IntoElement, Render, SharedString, Size, Task,
+    Window, WindowBackgroundAppearance, WindowBounds, WindowHandle, WindowKind, WindowOptions, div,
     layer_shell::{Anchor, KeyboardInteractivity, Layer, LayerShellOptions},
     point,
     prelude::*,
@@ -134,7 +134,7 @@ impl Render for Bar {
     }
 }
 
-pub fn open_bar(cx: &mut App) -> gpui::Result<WindowHandle<Bar>> {
+pub fn open_bar(cx: &mut App) -> Task<gpui::Result<WindowHandle<Bar>>> {
     cx.open_window(
         WindowOptions {
             titlebar: None,

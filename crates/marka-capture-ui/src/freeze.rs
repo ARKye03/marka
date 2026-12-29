@@ -10,9 +10,10 @@ use marka_capture::wayland::{CaptureError, Capturer};
 use marka_capture::windows::{Candidate, candidates};
 use marka_compositor::{Compositor, Output};
 use marka_system::bounded;
+use marka_ui::window_slot;
 
-use crate::overlay::{self, Overlay};
-use crate::services::state;
+use crate::overlay;
+use crate::services::{overlay_slot, state};
 use crate::{actions, thumbnail};
 
 pub(crate) const REPAINT: Duration = Duration::from_millis(50);
@@ -88,21 +89,21 @@ pub fn open(cx: &mut App, mode: Option<Mode>, delay: Option<u32>) {
     cx.spawn(async move |cx| match scene.await {
         Ok(scene) => cx.update(|cx| {
             close_overlay(cx);
-            if let Err(e) = overlay::open_window(cx, scene, mode, delay) {
-                log::error!("capture: open overlay: {e}");
-            }
+            let opening = overlay::open_window(cx, scene, mode, delay);
+            window_slot::open(cx, overlay_slot, opening, |e, _| {
+                log::error!("capture: open overlay: {e}")
+            });
         }),
         Err(e) => cx.update(|cx| fail(cx, &e)),
     })
     .detach();
 }
 
+/// Returns whether an open or still opening overlay was closed.
 pub fn close_overlay(cx: &mut App) -> bool {
-    let handle = state(cx).update(cx, |c, _| c.overlay.take());
-    let Some(handle) = handle.and_then(|h| h.downcast::<Overlay>()) else {
-        return false;
-    };
-    handle.update(cx, |o, window, _| o.dismiss(window)).is_ok()
+    let handle = overlay_slot(cx).handle();
+    let dismissed = handle.is_some_and(|h| h.update(cx, |o, window, _| o.dismiss(window)).is_ok());
+    window_slot::close(cx, overlay_slot) || dismissed
 }
 
 pub fn toggle(cx: &mut App) {

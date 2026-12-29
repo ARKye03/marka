@@ -240,10 +240,10 @@ mod tests {
         let capture = setup(cx);
         cx.update(|cx| countdown(cx, 5, Pending::Record(Target::Default)));
         assert!(matches!(phase(cx, &capture), Phase::Countdown { .. }));
-        cx.executor().advance_clock(Duration::from_secs(4));
+        cx.advance_clock(Duration::from_secs(4));
         cx.run_until_parked();
         assert!(matches!(phase(cx, &capture), Phase::Countdown { .. }));
-        cx.executor().advance_clock(Duration::from_secs(2));
+        cx.advance_clock(Duration::from_secs(2));
         cx.run_until_parked();
         assert_eq!(phase(cx, &capture), Phase::Idle);
         assert!(capture.read_with(cx, |c, _| c.countdown.is_none()));
@@ -264,7 +264,7 @@ mod tests {
         });
         cx.update(|cx| countdown(cx, 3, Pending::Record(Target::Default)));
         assert!(matches!(phase(cx, &capture), Phase::Countdown { .. }));
-        cx.executor().advance_clock(Duration::from_secs(4));
+        cx.advance_clock(Duration::from_secs(4));
         cx.run_until_parked();
         assert_eq!(phase(cx, &capture), Phase::Recording { since });
 

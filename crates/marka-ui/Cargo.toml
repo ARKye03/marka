@@ -4,6 +4,7 @@ version = "0.1.0"
 edition.workspace = true
 
 [dependencies]
+anyhow = "1"
 gpui.workspace = true
 marka-i18n = { path = "../marka-i18n" }
 marka-ipc = { path = "../marka-ipc" }
@@ -14,5 +15,6 @@ unicode-segmentation = "1.13.3"
 
 [dev-dependencies]
 marka-i18n = { path = "../marka-i18n", features = ["test-util"] }
+smol.workspace = true
 tempfile.workspace = true
 gpui = { workspace = true, features = ["test-support"] }
