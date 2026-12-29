@@ -19,7 +19,7 @@ const NAME_MAX_W: f32 = 160.;
 pub(crate) struct AppName {
     pub store: Entity<CompositorStore>,
     matcher: Matcher,
-    /// Left edge in the bar, so the menu opens under it.
+    /// Left edge in the bar, so the menu opens under it; less when the menu would not fit.
     pub left: f32,
     /// While it lives, its target's name is shown: opening it can take focus off the app.
     menu: WeakEntity<AppMenu>,
@@ -71,9 +71,14 @@ impl Render for AppName {
         };
         let t = cx.theme();
         let hover = t.palette.foreground.opacity(0.12);
+        let gap = t.shape.gap;
         let this = cx.entity();
         let anchor = canvas(
-            move |bounds, _, cx| this.update(cx, |this, _| this.left = f32::from(bounds.left())),
+            move |bounds, window, cx| {
+                let viewport_w = f32::from(window.viewport_size().width);
+                let left = app_menu::menu_left(f32::from(bounds.left()), viewport_w, gap);
+                this.update(cx, |this, _| this.left = left)
+            },
             |_, _, _, _| (),
         )
         .absolute()
@@ -85,6 +90,7 @@ impl Render for AppName {
             .px_2()
             .cursor_pointer()
             .hover(|s| s.bg(hover))
+            .on_hover(|hovered, _, cx| app_menu::name_hovered(*hovered, cx))
             .on_click(cx.listener(|_, _, _, cx| {
                 let this = cx.entity();
                 // Deferred: this opens or closes a window from inside the bar's dispatch.

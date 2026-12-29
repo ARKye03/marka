@@ -23,6 +23,7 @@ marka-caffeine = { path = "../marka-caffeine" }
 marka-capture-ui = { path = "../marka-capture-ui" }
 
 [dev-dependencies]
+gpui = { workspace = true, features = ["test-support"] }
 marka-settings = { path = "../marka-settings" }
 marka-i18n = { path = "../marka-i18n", features = ["test-util"] }
 

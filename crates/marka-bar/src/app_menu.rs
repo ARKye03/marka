@@ -32,6 +32,8 @@ const CONTEXT: &str = "AppMenu";
 const PANEL: &str = "app-menu";
 const WIDTH: f32 = 260.;
 const ROW_H: f32 = 28.;
+/// Taller menus scroll, so the last rows stay reachable on short screens.
+const MAX_H: f32 = 600.;
 /// Focus follows the mouse, so crossing a tiled window on the way to the menu
 /// deactivates it; it closes only if the pointer is still away after this.
 const DISMISS_GRACE: Duration = Duration::from_millis(400);
@@ -76,6 +78,18 @@ pub(crate) fn toggle(app: Entity<AppName>, cx: &mut App) {
         }
     });
     window_slot::open(cx, slot, opening, |e, _| log::warn!("open app menu: {e}"));
+}
+
+/// A menu that never got focus is never deactivated, so the pointer leaving the name
+/// also starts its dismissal.
+pub(crate) fn name_hovered(hovered: bool, cx: &mut App) {
+    window_slot::when_open(cx, slot, move |menu, window, cx| {
+        if hovered {
+            menu.dismiss_task = None;
+        } else {
+            menu.dismiss_unless_hovered(window, cx);
+        }
+    });
 }
 
 pub(crate) struct Target {
@@ -191,6 +205,11 @@ fn actions(row: &Row, target: &Target) -> Vec<Action> {
     }
 }
 
+/// Left margin that lines the menu up with the name, kept on screen.
+pub(crate) fn menu_left(name_left: f32, viewport_w: f32, gap: f32) -> f32 {
+    name_left.min(viewport_w - WIDTH - gap).max(0.)
+}
+
 fn separator_height(shape: &Shape) -> f32 {
     shape.border_width.max(1.)
 }
@@ -202,9 +221,10 @@ fn open_window(
 ) -> Task<gpui::Result<WindowHandle<AppMenu>>> {
     let shape = cx.theme().shape;
     let rows = rows(&target);
-    let height = rows.iter().map(|r| r.height(&shape)).sum::<f32>()
+    let height = (rows.iter().map(|r| r.height(&shape)).sum::<f32>()
         + rows.len().saturating_sub(1) as f32 * shape.gap
-        + 2. * (shape.padding + shape.border_width);
+        + 2. * (shape.padding + shape.border_width))
+        .min(MAX_H);
     let left = app.read(cx).left;
     cx.open_window(
         WindowOptions {
@@ -253,7 +273,7 @@ pub(crate) struct AppMenu {
     was_active: bool,
     window_hovered: bool,
     dismiss_task: Option<Task<()>>,
-    _activation: Subscription,
+    _subscriptions: [Subscription; 2],
 }
 
 impl AppMenu {
@@ -274,6 +294,16 @@ impl AppMenu {
                 this.dismiss_unless_hovered(window, cx);
             }
         });
+        // Covers focus moved by the keyboard, with the pointer still on the name.
+        let focus_moved = cx.observe_in(&store, window, |this, store, window, cx| {
+            let active_id = &store.read(cx).state.active_id;
+            let moved = active_id
+                .as_ref()
+                .is_some_and(|id| *id != this.target.window.id);
+            if moved && !window.is_window_active() {
+                this.dismiss_unless_hovered(window, cx);
+            }
+        });
         Self {
             target,
             store,
@@ -281,7 +311,7 @@ impl AppMenu {
             was_active: false,
             window_hovered: false,
             dismiss_task: None,
-            _activation: activation,
+            _subscriptions: [activation, focus_moved],
         }
     }
 
@@ -426,7 +456,10 @@ impl Render for AppMenu {
             })
             .child(
                 div()
+                    .id("rows")
                     .w(px(WIDTH))
+                    .max_h(px(MAX_H))
+                    .overflow_y_scroll()
                     .flex()
                     .flex_col()
                     .gap(px(t.shape.gap))
@@ -594,7 +627,21 @@ mod tests {
         assert_eq!(actions(&Row::NewWindow, &t), []);
     }
 
+    #[test]
+    fn menu_left_stays_on_screen() {
+        assert_eq!(menu_left(400., 1920., 10.), 400.);
+        assert_eq!(menu_left(400., 640., 10.), 370.);
+        assert_eq!(menu_left(400., 200., 10.), 0.);
+    }
+
     async fn open_menu(cx: &mut TestAppContext) -> (Entity<AppName>, WindowHandle<AppMenu>) {
+        open_menu_for(target_of("1", &[window("1", "brave")]), cx).await
+    }
+
+    async fn open_menu_for(
+        target: Target,
+        cx: &mut TestAppContext,
+    ) -> (Entity<AppName>, WindowHandle<AppMenu>) {
         let app = cx.update(|cx| {
             marka_ui::theme::apply(cx, marka_ui::theme::builtin(), marka_settings::Mode::Dark);
             init(cx);
@@ -607,7 +654,6 @@ mod tests {
             });
             cx.new(|cx| AppName::new(store, cx))
         });
-        let target = target_of("1", &[window("1", "brave")]);
         let handle = cx.update(|cx| {
             let app = app.clone();
             cx.open_window(WindowOptions::default(), move |window, cx| {
@@ -645,6 +691,62 @@ mod tests {
         cx.update(close);
         cx.run_until_parked();
         assert_eq!(cx.read(|cx| app.read(cx).name(cx)), None);
+    }
+
+    #[gpui::test]
+    async fn focus_on_another_window_dismisses_a_menu_that_never_got_focus(
+        cx: &mut TestAppContext,
+    ) {
+        let (app, _) = open_menu(cx).await;
+        unfocus(&app, cx);
+        cx.advance_clock(2 * DISMISS_GRACE);
+        cx.run_until_parked();
+        assert_eq!(cx.update(|cx| cx.windows().len()), 1);
+
+        cx.update(|cx| {
+            let store = app.read(cx).store.clone();
+            store.update(cx, |s, cx| {
+                s.state.active_id = Some("2".into());
+                s.state.active_class = Some("foot".into());
+                cx.notify();
+            });
+        });
+        cx.run_until_parked();
+        cx.advance_clock(2 * DISMISS_GRACE);
+        cx.run_until_parked();
+        assert!(cx.update(|cx| cx.windows().is_empty()));
+        assert_eq!(cx.read(|cx| app.read(cx).name(cx)), Some("foot".into()));
+    }
+
+    #[gpui::test]
+    async fn leaving_the_name_dismisses_a_menu_that_never_got_focus(cx: &mut TestAppContext) {
+        let (_app, _) = open_menu(cx).await;
+        cx.update(|cx| {
+            name_hovered(false, cx);
+            name_hovered(true, cx);
+        });
+        cx.advance_clock(2 * DISMISS_GRACE);
+        cx.run_until_parked();
+        assert_eq!(cx.update(|cx| cx.windows().len()), 1);
+
+        cx.update(|cx| name_hovered(false, cx));
+        cx.advance_clock(2 * DISMISS_GRACE);
+        cx.run_until_parked();
+        assert!(cx.update(|cx| cx.windows().is_empty()));
+    }
+
+    #[gpui::test]
+    async fn long_menu_is_capped(cx: &mut TestAppContext) {
+        let mut target = target_of("1", &[window("1", "brave")]);
+        let mut entry = AppEntry::clone(target.entry.as_ref().unwrap());
+        entry.actions = entry.actions.iter().cycle().take(30).cloned().collect();
+        target.entry = Some(Arc::new(entry));
+        let (_app, handle) = open_menu_for(target, cx).await;
+        cx.run_until_parked();
+        let size = handle
+            .update(cx, |_, window, _| window.bounds().size)
+            .unwrap();
+        assert_eq!(size, gpui::size(px(WIDTH), px(MAX_H)));
     }
 
     #[gpui::test]
