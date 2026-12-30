@@ -58,6 +58,7 @@ pub fn to_window(
         at: (origin.0 + w.location.0, origin.1 + w.location.1),
         size: (w.size.0 as i32, w.size.1 as i32),
         floating: !w.tiled,
+        fullscreen: w.fullscreened,
         hidden: false,
         focus_history: rank(mru, w),
         identifier: w.foreign_handle.clone(),
@@ -111,12 +112,12 @@ impl Mirror {
                     self.mru.retain(|&i| i != id);
                     self.mru.insert(0, id);
                 }
-                let title = id
+                let class = id
                     .and_then(|id| self.windows.get(&id))
-                    .and_then(|w| w.title.clone());
+                    .and_then(|w| w.app_id.clone());
                 vec![
                     Change::ActiveWindow(id.map(|i| i.to_string())),
-                    Change::ActiveTitle(title),
+                    Change::ActiveClass(class),
                 ]
             }
             Event::WindowChanged(w) => {
@@ -126,12 +127,17 @@ impl Mirror {
                     id: id.to_string(),
                     title,
                 };
-                match self.windows.insert(id, w) {
+                let old = self.windows.insert(id, w);
+                let new = &self.windows[&id];
+                let class_changed = old.as_ref().is_none_or(|old| old.app_id != new.app_id);
+                let class_change =
+                    (new.focused && class_changed).then(|| Change::ActiveClass(new.app_id.clone()));
+                let mut changes = match old {
                     None => vec![Change::Windows, title_change],
                     Some(old) => {
-                        let new = &self.windows[&id];
                         if old.workspace_id != new.workspace_id
                             || old.tiled != new.tiled
+                            || old.fullscreened != new.fullscreened
                             || old.app_id != new.app_id
                             || old.foreign_handle != new.foreign_handle
                         {
@@ -142,7 +148,9 @@ impl Mirror {
                             vec![]
                         }
                     }
-                }
+                };
+                changes.extend(class_change);
+                changes
             }
             Event::WindowClosed(id) => {
                 self.windows.remove(&id);
@@ -203,6 +211,10 @@ mod tests {
             id: id.into(),
             title: t.into(),
         }
+    }
+
+    fn class(c: Option<&str>) -> Change {
+        Change::ActiveClass(c.map(Into::into))
     }
 
     fn occ(slots: &[usize]) -> [bool; WORKSPACE_COUNT] {
@@ -292,6 +304,36 @@ mod tests {
     }
 
     #[test]
+    fn mirror_focus_emits_window_then_class() {
+        let mut m = Mirror::default();
+        m.apply(Event::Windows(HashMap::from([(5, window(5, "a", 7))])));
+        assert_eq!(
+            m.apply(Event::FocusedWindowChanged(Some(5))),
+            [Change::ActiveWindow(Some("5".into())), class(Some("foot"))]
+        );
+        assert_eq!(
+            m.apply(Event::FocusedWindowChanged(None)),
+            [Change::ActiveWindow(None), class(None)]
+        );
+    }
+
+    #[test]
+    fn mirror_unfocused_window_emits_no_class() {
+        let mut m = Mirror::default();
+        let mut w = window(5, "a", 7);
+        w.focused = false;
+        assert_eq!(
+            m.apply(Event::WindowChanged(w.clone())),
+            [Change::Windows, title("5", "a")]
+        );
+        w.app_id = Some("bar".into());
+        assert_eq!(
+            m.apply(Event::WindowChanged(w)),
+            [Change::Windows, title("5", "a")]
+        );
+    }
+
+    #[test]
     fn mirror_title_change_emits_window_title() {
         let mut m = Mirror::default();
         m.apply(Event::Windows(HashMap::from([(5, window(5, "a", 7))])));
@@ -310,7 +352,7 @@ mod tests {
         let mut m = Mirror::default();
         assert_eq!(
             m.apply(Event::WindowChanged(window(5, "a", 7))),
-            [Change::Windows, title("5", "a")]
+            [Change::Windows, title("5", "a"), class(Some("foot"))]
         );
         assert_eq!(
             m.apply(Event::WindowChanged(window(5, "a", 8))),
@@ -351,12 +393,37 @@ mod tests {
         m.apply(Event::WindowChanged(w));
         assert_eq!(
             m.apply(Event::WindowChanged(window(5, "a", 7))),
-            [Change::Windows, title("5", "a")]
+            [Change::Windows, title("5", "a"), class(Some("foot"))]
         );
         let mut h = window(5, "a", 7);
         h.foreign_handle = Some("zzz".into());
         assert_eq!(
             m.apply(Event::WindowChanged(h)),
+            [Change::Windows, title("5", "a")]
+        );
+    }
+
+    #[test]
+    fn to_window_copies_fullscreened() {
+        let mut w = window(5, "t", 12);
+        let full = |w: &wire::Window| to_window(w, &space(), &HashMap::new(), &[], &[]).fullscreen;
+        assert!(!full(&w));
+        w.fullscreened = true;
+        assert!(full(&w));
+    }
+
+    #[test]
+    fn mirror_fullscreen_change_emits_windows() {
+        let mut m = Mirror::default();
+        m.apply(Event::WindowChanged(window(5, "a", 7)));
+        let mut full = window(5, "a", 7);
+        full.fullscreened = true;
+        assert_eq!(
+            m.apply(Event::WindowChanged(full)),
+            [Change::Windows, title("5", "a")]
+        );
+        assert_eq!(
+            m.apply(Event::WindowChanged(window(5, "a", 7))),
             [Change::Windows, title("5", "a")]
         );
     }

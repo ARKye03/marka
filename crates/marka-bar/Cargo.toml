@@ -11,6 +11,7 @@ log.workspace = true
 marka-ui = { path = "../marka-ui" }
 marka-system = { path = "../marka-system" }
 marka-i18n = { path = "../marka-i18n" }
+marka-apps = { path = "../marka-apps" }
 marka-compositor = { path = "../marka-compositor" }
 marka-runner = { path = "../marka-runner" }
 marka-quickmenu = { path = "../marka-quickmenu" }
@@ -22,6 +23,8 @@ marka-caffeine = { path = "../marka-caffeine" }
 marka-capture-ui = { path = "../marka-capture-ui" }
 
 [dev-dependencies]
+gpui = { workspace = true, features = ["test-support"] }
+marka-settings = { path = "../marka-settings" }
 marka-i18n = { path = "../marka-i18n", features = ["test-util"] }
 
 [lints]

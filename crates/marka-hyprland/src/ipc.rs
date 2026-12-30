@@ -71,11 +71,11 @@ impl Hypr {
         state.set_occupancy(
             &parse_workspaces(&self.request("j/workspaces").await?).map_err(invalid)?,
         );
-        if let Some((addr, title)) =
+        if let Some((addr, class)) =
             parse_active_window(&self.request("j/activewindow").await?).map_err(invalid)?
         {
             state.active_addr = Some(addr);
-            state.active_title = title;
+            state.active_class = class;
         }
         Ok(state)
     }
