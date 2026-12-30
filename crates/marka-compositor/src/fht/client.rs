@@ -101,19 +101,30 @@ impl Fht {
         Ok(BarState {
             focused_ws: active_monitor(&space).map_or(0, |m| m.active_workspace_idx as i32 + 1),
             occupied: occupancy(&space, &windows),
-            active_title: focused
+            active_class: focused
                 .as_ref()
-                .and_then(|w| w.title.clone())
-                .filter(|t| !t.is_empty()),
+                .and_then(|w| w.app_id.clone())
+                .filter(|c| !c.is_empty()),
             active_id: focused.map(|w| w.id.to_string()),
         })
     }
 
     pub async fn dispatch(&self, a: &Action) -> io::Result<()> {
+        // Unsetting a window that is not fullscreen makes fht drop another window's fullscreen.
+        if let Action::SetFullscreen { id, on: false } = a
+            && let Ok(id) = id.parse::<usize>()
+            && let Some(w) = self
+                .query::<Option<wire::Window>>(&format!(r#"{{"window":{id}}}"#), "window")
+                .await?
+            && !w.fullscreened
+        {
+            return Ok(());
+        }
         let (space, occupied) = match a {
-            Action::FocusWindow(_) | Action::CloseWindow(_) => {
-                (Space::default(), [false; WORKSPACE_COUNT])
-            }
+            Action::FocusWindow(_)
+            | Action::CloseWindow(_)
+            | Action::SetFullscreen { .. }
+            | Action::SetFloating { .. } => (Space::default(), [false; WORKSPACE_COUNT]),
             Action::FocusRelative { .. } => {
                 let (space, windows) = self.space_and_windows().await?;
                 let occupied = occupancy(&space, &windows);
@@ -210,6 +221,19 @@ mod tests {
         let reply = smol::block_on(Fht::new(sock).request("\"windows\"")).unwrap();
         assert_eq!(reply, "\"noop\"");
         assert_eq!(smol::block_on(server.recv()).unwrap(), "\"windows\"\n");
+    }
+
+    #[test]
+    fn unset_fullscreen_skips_window_not_fullscreen() {
+        let window = include_str!("fixtures/window.json").trim();
+        let dir = tempfile::tempdir().unwrap();
+        let (sock, server) = serve(dir.path(), format!("{{\"window\":{window}}}\n"));
+        let unset = Action::SetFullscreen {
+            id: "5".into(),
+            on: false,
+        };
+        smol::block_on(Fht::new(sock).dispatch(&unset)).unwrap();
+        assert_eq!(smol::block_on(server.recv()).unwrap(), "{\"window\":5}\n");
     }
 
     #[test]

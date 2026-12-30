@@ -10,14 +10,14 @@ use gpui::{
     prelude::*,
     px, size,
 };
-use marka_apps::{AppAction, AppEntry};
+use marka_apps::{AppAction, AppEntry, AppKey};
 use marka_i18n::{Msg, tr};
 use marka_settings::Position;
 use marka_ui::theme::{ActiveTheme, Shape};
 use marka_ui::window_slot::WindowSlot;
 
 use crate::geometry::{divider_width, thickness};
-use crate::model::{AppKey, DockItem};
+use crate::model::DockItem;
 use crate::store::DockStore;
 use crate::view::Dock;
 
@@ -454,7 +454,7 @@ mod tests {
     use marka_apps::{AppEntry, parse_entry};
 
     use super::*;
-    use crate::model::{AppKey, test_window};
+    use crate::model::test_window;
 
     fn app_with_action() -> Arc<AppEntry> {
         let src = "[Desktop Entry]\nType=Application\nName=App\nExec=app\nActions=private;\n\n\

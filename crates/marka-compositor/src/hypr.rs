@@ -12,7 +12,7 @@ pub(crate) fn change(line: Option<&str>) -> Option<Change> {
     if let Some(e) = parse_event(line) {
         return Some(match e {
             Event::Workspace(n) => Change::Workspace(n),
-            Event::ActiveWindowTitle(t) => Change::ActiveTitle(t),
+            Event::ActiveWindowClass(c) => Change::ActiveClass(c),
             Event::ActiveWindowAddr(a) => {
                 Change::ActiveWindow(a.map(|a| normalize_addr(&a).to_owned()))
             }
@@ -37,6 +37,8 @@ pub(crate) fn lua(a: &Action) -> Option<String> {
         Action::MoveWindow { id, slot } => dsp::move_window_to(id, *slot),
         Action::FocusWindow(id) => dsp::focus_window(id),
         Action::CloseWindow(id) => dsp::close_window(id),
+        Action::SetFullscreen { id, on } => dsp::fullscreen_window(id, *on),
+        Action::SetFloating { id, on } => dsp::float_window(id, *on),
     })
 }
 
@@ -51,6 +53,7 @@ pub(crate) fn window(c: ClientRect) -> Window {
         at: c.at,
         size: c.size,
         floating: c.floating,
+        fullscreen: c.fullscreen,
         hidden: c.hidden,
         focus_history: c.focus_history,
         identifier: Some(format!("{:x}", c.stable_id)),
@@ -84,6 +87,7 @@ mod tests {
             at: (1, 2),
             size: (30, 40),
             floating: true,
+            fullscreen: true,
             hidden: false,
             focus_history: 1,
             stable_id,
@@ -95,8 +99,12 @@ mod tests {
         assert_eq!(change(None), Some(Change::Connected));
         assert_eq!(change(Some("workspacev2>>3,3")), Some(Change::Workspace(3)));
         assert_eq!(
-            change(Some("activewindow>>foot,a, b")),
-            Some(Change::ActiveTitle(Some("a, b".into())))
+            change(Some("activewindow>>brave-browser,Claude, a, b")),
+            Some(Change::ActiveClass(Some("brave-browser".into())))
+        );
+        assert_eq!(
+            change(Some("activewindow>>,")),
+            Some(Change::ActiveClass(None))
         );
         assert_eq!(
             change(Some("activewindowv2>>0x5654eb146620")),
@@ -120,6 +128,7 @@ mod tests {
             "createworkspacev2>>4,4",
             "destroyworkspacev2>>4,4",
             "changefloatingmode>>abc,1",
+            "fullscreen>>1",
         ] {
             assert_eq!(change(Some(l)), Some(Change::Windows), "{l}");
         }
@@ -157,10 +166,34 @@ mod tests {
             ),
             (Action::FocusWindow("abc".into()), dsp::focus_window("abc")),
             (Action::CloseWindow("abc".into()), dsp::close_window("abc")),
+            (
+                Action::SetFullscreen {
+                    id: "abc".into(),
+                    on: true,
+                },
+                dsp::fullscreen_window("abc", true),
+            ),
+            (
+                Action::SetFloating {
+                    id: "abc".into(),
+                    on: false,
+                },
+                dsp::float_window("abc", false),
+            ),
         ];
         for (a, want) in cases {
             assert_eq!(lua(&a), Some(want), "{a:?}");
         }
+    }
+
+    #[test]
+    fn window_copies_fullscreen() {
+        assert!(window(rect(1)).fullscreen);
+        let tiled = ClientRect {
+            fullscreen: false,
+            ..rect(1)
+        };
+        assert!(!window(tiled).fullscreen);
     }
 
     #[test]

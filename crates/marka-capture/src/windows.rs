@@ -69,6 +69,7 @@ mod tests {
             at,
             size: (100, 100),
             floating,
+            fullscreen: false,
             hidden: false,
             focus_history: fh,
             identifier: Some("10".into()),

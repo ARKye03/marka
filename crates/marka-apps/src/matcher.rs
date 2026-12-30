@@ -3,6 +3,13 @@ use std::sync::Arc;
 
 use crate::AppEntry;
 
+/// What makes two windows belong to the same app.
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+pub enum AppKey {
+    Desktop(String),
+    Class(String),
+}
+
 pub struct Matcher {
     by_exact_id: HashMap<String, Arc<AppEntry>>,
     // Rule order: ID, StartupWMClass, last ID segment, exec basename.
@@ -51,6 +58,13 @@ impl Matcher {
                 .find_map(|k| rule.get(k))
                 .cloned()
         })
+    }
+
+    pub fn key(&self, class: &str, initial_class: &str) -> (AppKey, Option<Arc<AppEntry>>) {
+        match self.lookup(class, initial_class) {
+            Some(entry) => (AppKey::Desktop(entry.id.clone()), Some(entry)),
+            None => (AppKey::Class(class.to_lowercase()), None),
+        }
     }
 
     pub fn by_id(&self, id: &str) -> Option<Arc<AppEntry>> {
@@ -132,6 +146,15 @@ mod tests {
         let m = Matcher::new(&[app("firefox.desktop", "", "firefox")]);
         assert_eq!(id_of(&m, "xyz", ""), None);
         assert_eq!(id_of(&m, "", ""), None);
+    }
+
+    #[test]
+    fn key_is_the_entry_or_the_lowercase_class() {
+        let m = Matcher::new(&[app("firefox.desktop", "", "firefox")]);
+        let (key, entry) = m.key("weird", "Firefox");
+        assert_eq!(key, AppKey::Desktop("firefox.desktop".into()));
+        assert_eq!(entry.unwrap().id, "firefox.desktop");
+        assert_eq!(m.key("Xyz", ""), (AppKey::Class("xyz".into()), None));
     }
 
     #[test]
