@@ -22,6 +22,9 @@ pub const BUS_NAME: &str = "org.bluez";
 pub const CALL_TIMEOUT: Duration = Duration::from_secs(10);
 pub const CONNECT_TIMEOUT: Duration = Duration::from_secs(30);
 pub const PAIR_TIMEOUT: Duration = Duration::from_secs(90);
+/// BlueZ answers from memory, so a late reply is a lost one.
+const SNAPSHOT_TIMEOUT: Duration = Duration::from_secs(2);
+const SNAPSHOT_TRIES: usize = 3;
 
 pub struct Bluez {
     pub(crate) conn: Connection,
@@ -265,7 +268,16 @@ impl Bluez {
     }
 
     async fn snapshot(&self, manager: &ObjectManagerProxy<'_>) -> Event {
-        match manager.get_managed_objects().await {
+        let read = || bounded(SNAPSHOT_TIMEOUT, manager.get_managed_objects());
+        let mut objects = read().await;
+        // A service that has just started can miss a call, or not have its objects yet.
+        for _ in 1..SNAPSHOT_TRIES {
+            let Err(e) = &objects else { break };
+            log::debug!("bluez: GetManagedObjects, trying again: {e}");
+            smol::Timer::after(Duration::from_millis(300)).await;
+            objects = read().await;
+        }
+        match objects {
             Ok(objects) => Event::Snapshot(
                 objects
                     .into_iter()
@@ -486,7 +498,7 @@ mod tests {
 
     async fn within<T>(f: impl Future<Output = T>) -> T {
         smol::future::or(async { Some(f.await) }, async {
-            smol::Timer::after(Duration::from_secs(5)).await;
+            smol::Timer::after(Duration::from_secs(20)).await;
             None
         })
         .await
