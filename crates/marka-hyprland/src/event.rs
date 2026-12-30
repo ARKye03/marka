@@ -1,7 +1,7 @@
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Event {
     Workspace(i32),
-    ActiveWindowTitle(Option<String>),
+    ActiveWindowClass(Option<String>),
     ActiveWindowAddr(Option<String>),
     WindowTitle { addr: String, title: String },
     OccupancyChanged,
@@ -21,8 +21,8 @@ pub fn parse_event(line: &str) -> Option<Event> {
         }
         // Titles may contain commas, so only the first comma separates the class.
         "activewindow" => {
-            let (_class, title) = data.split_once(',')?;
-            Some(Event::ActiveWindowTitle(non_empty(title)))
+            let (class, _title) = data.split_once(',')?;
+            Some(Event::ActiveWindowClass(non_empty(class)))
         }
         "activewindowv2" => Some(Event::ActiveWindowAddr(non_empty(data))),
         "windowtitlev2" => {
@@ -90,19 +90,17 @@ mod tests {
         );
     }
     #[test]
-    fn active_window_title_keeps_commas() {
+    fn active_window_class_ignores_commas_in_title() {
         assert_eq!(
-            parse_event("activewindow>>brave-browser,Claude Code - Brave, a, b"),
-            Some(Event::ActiveWindowTitle(Some(
-                "Claude Code - Brave, a, b".into()
-            )))
+            parse_event("activewindow>>brave-browser,Claude, a, b"),
+            Some(Event::ActiveWindowClass(Some("brave-browser".into())))
         );
     }
     #[test]
-    fn empty_active_window_clears_title() {
+    fn empty_active_window_clears_class() {
         assert_eq!(
             parse_event("activewindow>>,"),
-            Some(Event::ActiveWindowTitle(None))
+            Some(Event::ActiveWindowClass(None))
         );
     }
     #[test]

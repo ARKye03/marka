@@ -4374,6 +4374,7 @@ dependencies = [
  "chrono",
  "gpui",
  "log",
+ "marka-apps",
  "marka-caffeine",
  "marka-capture-ui",
  "marka-compositor",

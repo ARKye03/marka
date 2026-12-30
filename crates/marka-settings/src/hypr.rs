@@ -40,6 +40,7 @@ impl Default for Hyprland {
 const LAYER_RULES: &[(&str, &str)] = &[
     ("marka.bar", "animation = \"slide\""),
     ("marka.bar.corners", "no_anim = true"),
+    ("marka.bar.menu", "animation = \"popin 80%\""),
     ("marka.dock", "animation = \"slide\""),
     ("marka.dock.menu", "animation = \"popin 80%\""),
     ("marka.quickmenu", "animation = \"slide right\""),

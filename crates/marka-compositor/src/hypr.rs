@@ -12,7 +12,7 @@ pub(crate) fn change(line: Option<&str>) -> Option<Change> {
     if let Some(e) = parse_event(line) {
         return Some(match e {
             Event::Workspace(n) => Change::Workspace(n),
-            Event::ActiveWindowTitle(t) => Change::ActiveTitle(t),
+            Event::ActiveWindowClass(c) => Change::ActiveClass(c),
             Event::ActiveWindowAddr(a) => {
                 Change::ActiveWindow(a.map(|a| normalize_addr(&a).to_owned()))
             }
@@ -99,8 +99,12 @@ mod tests {
         assert_eq!(change(None), Some(Change::Connected));
         assert_eq!(change(Some("workspacev2>>3,3")), Some(Change::Workspace(3)));
         assert_eq!(
-            change(Some("activewindow>>foot,a, b")),
-            Some(Change::ActiveTitle(Some("a, b".into())))
+            change(Some("activewindow>>brave-browser,Claude, a, b")),
+            Some(Change::ActiveClass(Some("brave-browser".into())))
+        );
+        assert_eq!(
+            change(Some("activewindow>>,")),
+            Some(Change::ActiveClass(None))
         );
         assert_eq!(
             change(Some("activewindowv2>>0x5654eb146620")),
