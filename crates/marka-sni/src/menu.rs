@@ -115,8 +115,9 @@ mod tests {
     use crate::testbus::{TestBus, within};
     use crate::{Host, Item, TrayEvent, start};
 
-    const LIMIT: Duration = Duration::from_millis(300);
-    const WAIT: Duration = Duration::from_secs(2);
+    const LIMIT: Duration = Duration::from_secs(2);
+    /// Generous: only a failing test waits this long.
+    const WAIT: Duration = Duration::from_secs(20);
 
     struct Rig {
         _bus: TestBus,

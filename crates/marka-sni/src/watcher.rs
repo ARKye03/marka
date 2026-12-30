@@ -187,7 +187,7 @@ mod tests {
     use super::*;
     use crate::testbus::{TestBus, within};
 
-    const WAIT: Duration = Duration::from_secs(2);
+    const WAIT: Duration = Duration::from_secs(20);
 
     async fn watcher(bus: &TestBus) -> (Connection, smol::Task<()>) {
         let conn = bus.connect().await.unwrap();

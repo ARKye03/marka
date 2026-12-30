@@ -1,6 +1,7 @@
 //! A fake `StatusNotifierItem` served at `/StatusNotifierItem` on a test bus.
 
 use std::collections::HashMap;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard};
 
 use zbus::Connection;
@@ -17,8 +18,8 @@ pub(crate) const MENU_PATH: &str = "/MenuBar";
 #[derive(Clone, Default)]
 pub(crate) struct FakeItem {
     pub props: Arc<Mutex<HashMap<String, OwnedValue>>>,
-    /// Property reads never answer.
-    pub hang: bool,
+    /// Property reads never answer while this is set.
+    pub hang: Arc<AtomicBool>,
     pub calls: Arc<Mutex<Vec<String>>>,
 }
 
@@ -46,7 +47,7 @@ impl FakeItem {
     }
 
     async fn string(&self, key: &str) -> String {
-        if self.hang {
+        if self.hang.load(Ordering::SeqCst) {
             std::future::pending::<()>().await;
         }
         lock(&self.props)

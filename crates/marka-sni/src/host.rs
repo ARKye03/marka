@@ -73,6 +73,15 @@ impl Host {
     }
 }
 
+/// Pauses between attempts to read an item that did not answer, for apps that are busy starting.
+const RETRIES: [Duration; 5] = [
+    Duration::from_millis(250),
+    Duration::from_millis(500),
+    Duration::from_secs(1),
+    Duration::from_secs(2),
+    Duration::from_secs(4),
+];
+
 enum Signal {
     Registered(String),
     Unregistered(String),
@@ -96,6 +105,29 @@ struct Tracker {
     owns_watcher: bool,
 }
 
+/// Tries again after a pause, or as soon as the item signals a change.
+async fn fetch_retrying(
+    conn: &Connection,
+    id: &ItemId,
+    limit: Duration,
+    signals: &mut (impl Stream + Unpin),
+) -> Result<crate::Item, String> {
+    let mut result = fetch(conn, id, limit).await;
+    for pause in RETRIES {
+        let Err(e) = &result else { break };
+        log::debug!("tray: reading {id} again in {pause:?} at most: {e}");
+        let paused = async {
+            smol::Timer::after(pause).await;
+            true
+        };
+        if !smol::future::or(next_burst(signals), paused).await {
+            break;
+        }
+        result = fetch(conn, id, limit).await;
+    }
+    result
+}
+
 async fn run_item(
     conn: Connection,
     id: ItemId,
@@ -107,7 +139,7 @@ async fn run_item(
         Ok(s) => s,
         Err(e) => return log::debug!("tray: no signals from {id}: {e}"),
     };
-    let mut item = match fetch(&conn, &id, limit).await {
+    let mut item = match fetch_retrying(&conn, &id, limit, &mut stream).await {
         Ok(i) => i,
         Err(e) => return log::debug!("tray: skipping {id}: {e}"),
     };
@@ -120,7 +152,7 @@ async fn run_item(
         return;
     }
     while next_burst(&mut stream).await {
-        match fetch(&conn, &id, limit).await {
+        match fetch_retrying(&conn, &id, limit, &mut stream).await {
             Ok(next) if next != item => {
                 item = next;
                 if tx
@@ -308,8 +340,11 @@ mod tests {
     use crate::testbus::{TestBus, within};
     use crate::{Icon, Status};
 
-    const LIMIT: Duration = Duration::from_millis(300);
-    const WAIT: Duration = Duration::from_secs(2);
+    const LIMIT: Duration = Duration::from_secs(2);
+    /// Generous: only a failing test waits this long.
+    const WAIT: Duration = Duration::from_secs(20);
+    /// How long to watch for an event that must not come.
+    const QUIET: Duration = Duration::from_millis(300);
 
     async fn recv_within(rx: &Receiver<TrayEvent>, d: Duration) -> Option<TrayEvent> {
         within(d, rx.recv()).await?.ok()
@@ -376,7 +411,7 @@ mod tests {
             let (id, _) = added(&rx).await;
             drop(app);
             assert_eq!(next(&rx).await, TrayEvent::Removed(id));
-            assert!(recv_within(&rx, LIMIT).await.is_none());
+            assert!(recv_within(&rx, QUIET).await.is_none());
         });
     }
 
@@ -393,9 +428,9 @@ mod tests {
             for _ in 0..50 {
                 fake.emit_new_icon(&app).await.unwrap();
             }
-            let item = recv_within(&rx, Duration::from_secs(1)).await;
+            let item = recv_within(&rx, WAIT).await;
             assert!(matches!(item, Some(TrayEvent::Changed(..))));
-            assert!(recv_within(&rx, LIMIT).await.is_none());
+            assert!(recv_within(&rx, QUIET).await.is_none());
         });
     }
 
@@ -406,7 +441,7 @@ mod tests {
             let (_host, rx) = host(&bus).await;
             let hung_app = bus.connect().await.unwrap();
             let hung = FakeItem {
-                hang: true,
+                hang: Arc::new(AtomicBool::new(true)),
                 ..FakeItem::new("x")
             };
             hung.register(&hung_app).await.unwrap();
@@ -414,9 +449,26 @@ mod tests {
             FakeItem::new("a").register(&app).await.unwrap();
             let (id, _) = added(&rx).await;
             assert_eq!(id.bus, unique(&app));
-            assert!(recv_within(&rx, LIMIT).await.is_none());
+            assert!(recv_within(&rx, LIMIT + QUIET).await.is_none());
             drop(hung_app);
-            assert!(recv_within(&rx, LIMIT).await.is_none());
+            assert!(recv_within(&rx, QUIET).await.is_none());
+        });
+    }
+
+    #[test]
+    fn slow_item_appears_once_it_answers() {
+        let Some(bus) = TestBus::start() else { return };
+        smol::block_on(async {
+            let (_host, rx) = host(&bus).await;
+            let app = bus.connect().await.unwrap();
+            let fake = FakeItem {
+                hang: Arc::new(AtomicBool::new(true)),
+                ..FakeItem::new("a")
+            };
+            fake.register(&app).await.unwrap();
+            assert!(recv_within(&rx, LIMIT + QUIET).await.is_none());
+            fake.hang.store(false, Ordering::SeqCst);
+            assert_eq!(added(&rx).await.0.bus, unique(&app));
         });
     }
 
@@ -478,7 +530,7 @@ mod tests {
             fake.register(&app).await.unwrap();
             fake.register(&app).await.unwrap();
             added(&rx).await;
-            assert!(recv_within(&rx, LIMIT).await.is_none());
+            assert!(recv_within(&rx, QUIET).await.is_none());
         });
     }
 
@@ -498,11 +550,11 @@ mod tests {
                 .unwrap();
             let (id, _) = added(&rx).await;
             assert_eq!(id.bus, unique(&app));
-            assert!(recv_within(&rx, LIMIT).await.is_none());
+            assert!(recv_within(&rx, QUIET).await.is_none());
             drop(proxy);
             drop(app);
             assert_eq!(next(&rx).await, TrayEvent::Removed(id));
-            assert!(recv_within(&rx, LIMIT).await.is_none());
+            assert!(recv_within(&rx, QUIET).await.is_none());
         });
     }
 
