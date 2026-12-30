@@ -25,19 +25,15 @@ pub fn keep_open<V: Render>(
             loop {
                 // Also gives an owner that replaces its window time to do so.
                 cx.background_executor().timer(RETRY).await;
-                let opening = cx.update(|cx| {
-                    let done = is_open::<V>(cx) || commands::shutting_down(cx);
-                    if done {
-                        return Some(Task::ready(Ok(())));
-                    }
-                    (!cx.displays().is_empty()).then(|| open(cx))
-                });
-                match opening {
-                    None => {}
-                    Some(opening) => match opening.await {
-                        Ok(()) => break,
-                        Err(e) => log::warn!("reopen window: {e}"),
-                    },
+                if cx.update(|cx| is_open::<V>(cx) || commands::shutting_down(cx)) {
+                    break;
+                }
+                let opening = cx.update(|cx| (!cx.displays().is_empty()).then(|| open(cx)));
+                // Checked again after `RETRY`: the new window may close before `opening` is done.
+                if let Some(opening) = opening
+                    && let Err(e) = opening.await
+                {
+                    log::warn!("reopen window: {e}");
                 }
             }
             reopening.set(false);
@@ -98,6 +94,32 @@ mod tests {
             assert_eq!(cx.windows().len(), 0);
             assert_eq!(after_retry(cx), 1);
         }
+    }
+
+    #[gpui::test]
+    fn window_closed_before_its_opening_is_done_comes_back(cx: &mut TestAppContext) {
+        let opened = Rc::new(Cell::new(0));
+        let count = opened.clone();
+        cx.update(|cx| {
+            keep_open::<View>(cx, move |cx| {
+                count.set(count.get() + 1);
+                let first = count.get() == 1;
+                let opening = cx.open_window(WindowOptions::default(), |_, cx| cx.new(|_| View));
+                cx.spawn(async move |cx| {
+                    let window = opening.await?;
+                    if first {
+                        window.update(cx, |_, window, _| window.remove_window())?;
+                    }
+                    Ok(())
+                })
+            });
+            open(cx).detach();
+        });
+        cx.run_until_parked();
+        close_all(cx);
+        assert_eq!(after_retry(cx), 0);
+        assert_eq!(after_retry(cx), 1);
+        assert_eq!(opened.get(), 2);
     }
 
     #[gpui::test]

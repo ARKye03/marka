@@ -35,6 +35,17 @@ pub fn init(cx: &mut App) {
     // The store never opens windows; they follow its state.
     cx.observe(&store, |_, cx| popup_view::sync_window(cx))
         .detach();
+    follow_center(cx);
+}
+
+/// The compositor closes the center when its display goes away. Popups stay off while it is open.
+fn follow_center(cx: &mut App) {
+    cx.on_window_closed(|cx, id| {
+        if slot(cx).handle().is_some_and(|h| h.window_id() == id) {
+            close(cx);
+        }
+    })
+    .detach();
 }
 
 fn slot(cx: &mut App) -> &mut WindowSlot<CenterView> {

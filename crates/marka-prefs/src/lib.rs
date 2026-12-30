@@ -23,6 +23,10 @@ pub fn init(cx: &mut App) {
     cx.set_global(State::default());
     commands::register_window(cx, "settings", toggle);
     commands::register_opener(cx, "settings", open);
+}
+
+/// Not part of `init`, whose tests must not touch the user's own Hyprland files.
+pub fn update_layer_rules(cx: &App) {
     if Compositor::detect().is_some_and(|c| c.kind() == Kind::Hyprland) {
         cx.background_spawn(async {
             match pages::binds::update_rules(&hypr::lua_path()) {

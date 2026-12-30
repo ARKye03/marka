@@ -232,6 +232,20 @@ mod tests {
     }
 
     #[gpui::test]
+    fn center_closed_by_the_compositor_lets_popups_show_again(cx: &mut TestAppContext) {
+        let (store, _dir) = setup(cx);
+        cx.update(crate::follow_center);
+        cx.update(crate::toggle);
+        cx.run_until_parked();
+        assert!(store.read_with(cx, |s, _| s.center_open));
+        let center = cx.windows()[0];
+        cx.update_window(center, |_, window, _| window.remove_window())
+            .unwrap();
+        cx.run_until_parked();
+        assert!(!store.read_with(cx, |s, _| s.center_open));
+    }
+
+    #[gpui::test]
     async fn renders_history_and_drains_drops(cx: &mut TestAppContext) {
         let (store, _dir) = setup(cx);
         let h = cx.update(open).await.unwrap();

@@ -44,7 +44,8 @@ impl CompositorStore {
         Self {
             state: BarState::default(),
             comp,
-            wave_wanted: false,
+            // Music may already play when the bar is opened again.
+            wave_wanted: marka_media::wave_wanted(cx),
             cover_check: None,
             _tasks: tasks,
         }
