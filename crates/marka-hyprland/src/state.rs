@@ -6,7 +6,7 @@ pub const WORKSPACE_COUNT: usize = 9;
 pub struct HyprState {
     pub focused_ws: i32,
     pub occupied: [bool; WORKSPACE_COUNT],
-    pub active_title: Option<String>,
+    pub active_class: Option<String>,
     pub active_addr: Option<String>,
 }
 
