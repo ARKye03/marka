@@ -22,7 +22,14 @@ pub fn kelvin_to_rgb(temp: u16) -> [f64; 3] {
 }
 
 pub fn ramp(size: u32, temp: u16) -> Vec<u16> {
-    let rgb = kelvin_to_rgb(temp);
+    scaled_ramp(size, kelvin_to_rgb(temp))
+}
+
+pub(crate) fn neutral_ramp(size: u32) -> Vec<u16> {
+    scaled_ramp(size, [1.0; 3])
+}
+
+fn scaled_ramp(size: u32, rgb: [f64; 3]) -> Vec<u16> {
     let n = size as usize;
     let mut out = Vec::with_capacity(3 * n);
     for c in rgb {
@@ -68,6 +75,12 @@ mod tests {
         assert_eq!(r[0], 0);
         assert_eq!(r[255], 65535);
         assert!((r[511] as f64 - 0.9965 * 65535.).abs() < 0.01 * 65535.);
+    }
+
+    #[test]
+    fn neutral_ramp_is_identity() {
+        let one: Vec<u16> = (0..=255).map(|i| i * 257).collect();
+        assert_eq!(neutral_ramp(256), one.repeat(3));
     }
 
     #[test]

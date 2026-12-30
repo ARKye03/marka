@@ -14,7 +14,8 @@ use wayland_protocols_wlr::gamma_control::v1::client::zwlr_gamma_control_v1::{
     self, ZwlrGammaControlV1,
 };
 
-use crate::{Status, ramp};
+use crate::Status;
+use crate::ramp::{neutral_ramp, ramp};
 
 /// Output bookkeeping keyed by `wl_output` global name, kept apart from the proxies.
 pub(crate) struct OutputSet {
@@ -112,6 +113,11 @@ impl State {
         if !on {
             for (name, out) in &mut self.outputs {
                 if let Some(control) = out.control.take() {
+                    // Destroying should restore the original gamma, but some compositors
+                    // (fht-compositor) leave the last ramp in place.
+                    if let Some(size) = self.set.size(*name) {
+                        upload(&self.conn, &control, &neutral_ramp(size));
+                    }
                     control.destroy();
                 }
                 self.set.set_size(*name, None);
@@ -127,7 +133,7 @@ impl State {
             match &out.control {
                 Some(control) => {
                     if let Some(size) = self.set.size(*name) {
-                        upload(&self.conn, control, size, temp);
+                        upload(&self.conn, control, &ramp(size, temp));
                     }
                 }
                 None => out.control = Some(manager.get_gamma_control(&out.wl, qh, *name)),
@@ -158,11 +164,8 @@ impl State {
 }
 
 // Runs inside dispatch: only flushes, never roundtrips. The fd closes once flushed.
-fn upload(conn: &Connection, control: &ZwlrGammaControlV1, size: u32, temp: u16) {
-    let bytes: Vec<u8> = ramp(size, temp)
-        .iter()
-        .flat_map(|v| v.to_ne_bytes())
-        .collect();
+fn upload(conn: &Connection, control: &ZwlrGammaControlV1, ramp: &[u16]) {
+    let bytes: Vec<u8> = ramp.iter().flat_map(|v| v.to_ne_bytes()).collect();
     let result = memfd_create("marka-gamma", MemfdFlags::CLOEXEC)
         .map_err(std::io::Error::from)
         .and_then(|fd| {
@@ -248,7 +251,7 @@ impl Dispatch<ZwlrGammaControlV1, u32> for State {
             zwlr_gamma_control_v1::Event::GammaSize { size } => {
                 state.set.on_gamma_size(*name, size);
                 if state.on {
-                    upload(conn, control, size, state.temp);
+                    upload(conn, control, &ramp(size, state.temp));
                 }
             }
             zwlr_gamma_control_v1::Event::Failed => {
