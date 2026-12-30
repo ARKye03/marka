@@ -490,8 +490,13 @@ fn start_capture(
 
 /// Needs the mainloop locked, like everything that touches a stream.
 fn stop_capture(conn: &mut Conn) {
-    conn.closing
-        .retain(|s| s.borrow().get_state() == stream::State::Creating);
+    // One that is ready still waits for its disconnect, which calls the state callback.
+    conn.closing.retain(|s| {
+        matches!(
+            s.borrow().get_state(),
+            stream::State::Creating | stream::State::Ready
+        )
+    });
     let Some(capture) = conn.capture.take() else {
         return;
     };
