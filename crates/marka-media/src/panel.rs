@@ -644,7 +644,7 @@ fn seek_command(
 #[cfg(test)]
 mod tests {
     use gpui::{Modifiers, TestAppContext, VisualTestContext};
-    use marka_mpris::{Can, Event};
+    use marka_mpris::{Can, Event, LINGER};
 
     use super::*;
     use crate::store::tests::player;
@@ -973,6 +973,9 @@ mod tests {
         store.update(&mut cx, |s, cx| {
             s.apply(&Event::Removed("org.mpris.MediaPlayer2.a".into()), cx);
         });
+        cx.run_until_parked();
+        assert!(weak.upgrade().is_some());
+        cx.advance_clock(LINGER);
         cx.run_until_parked();
         cx.cx.update(|cx| {
             assert!(cx.windows().is_empty());

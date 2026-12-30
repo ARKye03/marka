@@ -4,6 +4,8 @@ use crate::{Event, Player, Status};
 
 /// How long a paused player stays shown.
 pub const PAUSED_FOR: Duration = Duration::from_secs(5 * 60);
+/// How long a player stays shown after it stops or quits. Browsers do that between two tracks.
+pub const LINGER: Duration = Duration::from_secs(2);
 
 /// Decides which player the bar shows. It never reads the clock: call `tick` at `expires_at`.
 #[derive(Debug, Default)]
@@ -12,6 +14,14 @@ pub struct Selector {
     /// The player picked by the user, by bus name.
     choice: Option<String>,
     turns: u64,
+    lingering: Option<Lingering>,
+}
+
+/// The shown player as it was before it stopped or quit.
+#[derive(Debug)]
+struct Lingering {
+    player: Player,
+    until: Instant,
 }
 
 #[derive(Debug)]
@@ -26,6 +36,7 @@ struct Entry {
 impl Selector {
     pub fn apply(&mut self, e: &Event, now: Instant) {
         self.tick(now);
+        let before = self.shown_entry().map(|e| e.player.clone());
         match e {
             Event::Updated(player) => self.update(player, now),
             Event::Removed(bus) => {
@@ -33,6 +44,30 @@ impl Selector {
                 self.unchoose(bus);
             }
             Event::Seeked { .. } => {}
+        }
+        self.linger(before, now);
+    }
+
+    /// Keeps a player that just stopped or quit, unless another one plays or it came back.
+    fn linger(&mut self, before: Option<Player>, now: Instant) {
+        let active = |bus: &str| self.players().any(|p| p.bus == bus);
+        let playing = self
+            .shown_entry()
+            .is_some_and(|e| e.player.status == Status::Playing);
+        if playing
+            || self
+                .lingering
+                .as_ref()
+                .is_some_and(|l| active(&l.player.bus))
+        {
+            self.lingering = None;
+        } else if self.lingering.is_none()
+            && let Some(player) = before.filter(|p| !active(&p.bus))
+        {
+            self.lingering = Some(Lingering {
+                player,
+                until: now + LINGER,
+            });
         }
     }
 
@@ -71,10 +106,12 @@ impl Selector {
             Status::Playing => {}
         }
         self.choice = Some(bus.into());
+        self.lingering = None;
     }
 
-    /// Drops paused players whose time has run out.
+    /// Drops paused and lingering players whose time has run out.
     pub fn tick(&mut self, now: Instant) {
+        self.lingering.take_if(|l| l.until <= now);
         for entry in &mut self.entries {
             if entry.expires.is_some_and(|at| at <= now) {
                 entry.expires = None;
@@ -84,7 +121,10 @@ impl Selector {
     }
 
     pub fn shown(&self) -> Option<&Player> {
-        self.shown_entry().map(|e| &e.player)
+        match &self.lingering {
+            Some(l) => Some(&l.player),
+            None => self.shown_entry().map(|e| &e.player),
+        }
     }
 
     /// Every player that is not stopped, in the order they appeared.
@@ -97,7 +137,10 @@ impl Selector {
 
     /// When to call `tick`, or `None` when the shown player cannot run out of time.
     pub fn expires_at(&self) -> Option<Instant> {
-        self.shown_entry()?.expires
+        match &self.lingering {
+            Some(l) => Some(l.until),
+            None => self.shown_entry()?.expires,
+        }
     }
 
     fn shown_entry(&self) -> Option<&Entry> {
@@ -298,7 +341,7 @@ mod tests {
         b.set(Duration::ZERO, "a", Paused);
         b.set(3 * MIN, "b", Paused);
         b.quit(6 * MIN, "b");
-        assert_eq!(b.shown(), None);
+        assert_eq!(b.shown_at(6 * MIN + LINGER), None);
     }
 
     #[test]
@@ -447,6 +490,68 @@ mod tests {
         b.tick(60 * MIN);
         assert_eq!(b.shown(), None);
         assert_eq!(b.players(), ["c"]);
+    }
+
+    #[test]
+    fn gap_between_tracks_is_bridged() {
+        for quits in [false, true] {
+            let mut b = Bench::new();
+            b.set(Duration::ZERO, "old", Paused);
+            b.set(SEC, "a", Playing);
+            if quits {
+                b.quit(2 * SEC, "a");
+            } else {
+                b.set(2 * SEC, "a", Stopped);
+            }
+            assert_eq!(b.shown(), Some("a"));
+            assert_eq!(b.expires_at(), Some(2 * SEC + LINGER));
+            b.set_track(3 * SEC, "a", Playing, "Next");
+            let shown = b.selector.shown().unwrap();
+            assert_eq!(shown.track.title.as_deref(), Some("Next"));
+            assert_eq!(b.expires_at(), None);
+        }
+    }
+
+    #[test]
+    fn stopping_then_quitting_lingers_once() {
+        let mut b = Bench::new();
+        b.set(Duration::ZERO, "a", Playing);
+        b.set(SEC, "a", Stopped);
+        b.quit(2 * SEC, "a");
+        assert_eq!(b.shown(), Some("a"));
+        assert_eq!(b.shown_at(SEC + LINGER), None);
+        assert_eq!(b.expires_at(), None);
+    }
+
+    #[test]
+    fn paused_player_waits_for_the_lingering_one() {
+        let mut b = Bench::new();
+        b.set(Duration::ZERO, "a", Paused);
+        b.set(SEC, "b", Playing);
+        b.quit(2 * SEC, "b");
+        assert_eq!(b.shown(), Some("b"));
+        assert_eq!(b.shown_at(2 * SEC + LINGER), Some("a"));
+        assert_eq!(b.expires_at(), Some(5 * MIN));
+    }
+
+    #[test]
+    fn start_or_choice_ends_the_lingering() {
+        let gap = || {
+            let mut b = Bench::new();
+            b.set(Duration::ZERO, "a", Paused);
+            b.set(SEC, "b", Playing);
+            b.set(2 * SEC, "b", Stopped);
+            b
+        };
+        let mut b = gap();
+        b.set(3 * SEC, "c", Playing);
+        assert_eq!(b.shown(), Some("c"));
+        b.set(3 * SEC, "c", Paused);
+        assert_eq!(b.shown(), Some("c"));
+
+        let mut b = gap();
+        b.choose(3 * SEC, "a");
+        assert_eq!(b.shown(), Some("a"));
     }
 
     #[test]

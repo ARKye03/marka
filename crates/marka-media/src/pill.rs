@@ -273,7 +273,7 @@ mod tests {
     use std::rc::Rc;
 
     use gpui::{TestAppContext, VisualTestContext};
-    use marka_mpris::{Event, Status, Track};
+    use marka_mpris::{Event, LINGER, Status, Track};
 
     use super::*;
     use crate::store::tests::player;
@@ -349,6 +349,8 @@ mod tests {
         assert_eq!(value(&cx), 1.);
 
         store.update(&mut cx, |s, cx| s.apply(&Event::Removed(bus), cx));
+        cx.advance_clock(LINGER);
+        cx.run_until_parked();
         draw(&mut cx);
         cx.advance_clock(FADE / 2);
         draw(&mut cx);
@@ -527,6 +529,8 @@ mod tests {
         assert!(shown(&mut cx));
 
         store.update(&mut cx, |s, cx| s.apply(&Event::Removed(bus), cx));
+        cx.advance_clock(LINGER);
+        cx.run_until_parked();
         draw(&mut cx);
         cx.advance_clock(FADE);
         assert!(!shown(&mut cx));
