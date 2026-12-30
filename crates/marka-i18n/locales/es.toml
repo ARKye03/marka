@@ -79,6 +79,14 @@ unpin = "Desanclar"
 close_all = "Cerrar todo"
 unknown = "Desconocido"
 
+[app_menu]
+fullscreen = "Pantalla completa"
+float = "Flotante"
+move_to_workspace = "Mover al espacio de trabajo"
+close_window = "Cerrar ventana"
+quit = "Salir de {name}"
+quit_many = "Salir de {name} ({n})"
+
 [overview]
 untitled = "Sin título"
 
@@ -254,6 +262,7 @@ system = "SISTEMA"
 services = "SERVICIOS"
 appearance = "Apariencia"
 wallpaper = "Fondo de pantalla"
+bar = "Barra"
 dock = "Dock"
 display = "Pantalla"
 lock = "Bloqueo"
@@ -269,6 +278,9 @@ light = "Claro"
 dark = "Oscuro"
 language = "Idioma"
 theme = "Tema"
+
+[prefs.bar]
+corners = "Esquinas redondeadas bajo la barra"
 
 [prefs.dock]
 position = "Posición"

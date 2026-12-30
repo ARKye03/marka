@@ -7,7 +7,7 @@ use std::process::ExitCode;
 use clap::Parser;
 use cli::Cli;
 use gpui::{App, AppContext as _};
-use marka_bar::open_bar;
+use marka_bar::{corners, open_bar};
 use marka_ipc::{BindError, Reply, Request, Responder, SendError, bind, send, serve, socket_path};
 use marka_ui::assets::Assets;
 use marka_ui::theme::{apply, discover, find_in};
@@ -75,6 +75,7 @@ fn run_shell() -> ExitCode {
             marka_caffeine::init(cx);
             marka_capture_ui::init(cx);
             marka_colourpicker::init(cx);
+            marka_bar::init(cx);
             let bar = open_bar(cx);
             cx.spawn(async move |_| {
                 if let Err(e) = bar.await {
@@ -83,6 +84,7 @@ fn run_shell() -> ExitCode {
                 }
             })
             .detach();
+            corners::init(cx);
             marka_runner::init(cx);
             marka_dock::init(cx);
             marka_overview::init(cx);

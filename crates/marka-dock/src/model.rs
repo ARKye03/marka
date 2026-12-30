@@ -2,14 +2,8 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use gpui::{SharedString, TouchPhase};
-use marka_apps::{AppEntry, Matcher};
+use marka_apps::{AppEntry, AppKey, Matcher};
 use marka_compositor::Window;
-
-#[derive(Clone, Debug, PartialEq, Eq, Hash)]
-pub(crate) enum AppKey {
-    Desktop(String),
-    Class(String),
-}
 
 #[derive(Default)]
 pub(crate) struct LaunchOrder(Vec<AppKey>);
@@ -41,13 +35,6 @@ pub(crate) enum Click {
     Focus(String),
 }
 
-fn key_for(client: &Window, matcher: &Matcher) -> (AppKey, Option<Arc<AppEntry>>) {
-    match matcher.lookup(&client.class, &client.initial_class) {
-        Some(entry) => (AppKey::Desktop(entry.id.clone()), Some(entry)),
-        None => (AppKey::Class(client.class.to_lowercase()), None),
-    }
-}
-
 pub(crate) fn build_items(
     pinned: &[String],
     clients: &[Window],
@@ -61,7 +48,7 @@ pub(crate) fn build_items(
     let mut running: Vec<(AppKey, Option<Arc<AppEntry>>, &Window)> = sorted
         .into_iter()
         .map(|c| {
-            let (key, entry) = key_for(c, matcher);
+            let (key, entry) = matcher.key(&c.class, &c.initial_class);
             (key, entry, c)
         })
         .collect();
@@ -237,6 +224,7 @@ pub(crate) fn test_window(id: &str, class: &str) -> Window {
         at: (0, 0),
         size: (0, 0),
         floating: false,
+        fullscreen: false,
         hidden: false,
         focus_history: 0,
         identifier: None,

@@ -43,6 +43,14 @@ blur = true
 opacity = 0.9
 ```
 
+Keep blur off for the rounded corners under the bar, in a later rule. Their surface spans the screen and is mostly transparent, so it would show as a blurred strip:
+
+```toml
+[[layer-rules]]
+match-namespace = ["^marka\\.bar\\.corners$"]
+blur.disable = true
+```
+
 Namespaces are listed at the end of [hyprland.md](hyprland.md).
 
 ## Known gaps

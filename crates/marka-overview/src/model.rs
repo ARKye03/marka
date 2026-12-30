@@ -120,6 +120,7 @@ mod tests {
             at: (0, 0),
             size: (100, 100),
             floating: false,
+            fullscreen: false,
             hidden: false,
             focus_history,
             identifier: None,

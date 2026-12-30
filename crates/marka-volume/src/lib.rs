@@ -4,10 +4,12 @@ mod page;
 mod store;
 mod tile;
 
+use std::num::NonZeroUsize;
+
 use gpui::App;
 use marka_ipc::Topic;
 
-pub use marka_audio::{Change, Origin, Target};
+pub use marka_audio::{Change, Levels, Origin, Target};
 pub use page::page;
 pub use store::AudioStore;
 pub use tile::tile;
@@ -37,4 +39,9 @@ pub fn init(cx: &mut App) {
 
 pub fn changes(cx: &mut App) -> smol::channel::Receiver<Change> {
     store::store(cx).update(cx, |s, _| s.subscribe())
+}
+
+/// See [`Audio::levels`].
+pub fn levels(cx: &App, bars: NonZeroUsize) -> Levels {
+    store::store(cx).read(cx).audio.levels(bars)
 }
