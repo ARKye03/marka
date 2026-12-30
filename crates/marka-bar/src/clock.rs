@@ -3,6 +3,7 @@ use std::time::Duration;
 use chrono::{DateTime, Datelike, Local, Timelike};
 use gpui::{Context, IntoElement, Render, Task, Window, prelude::*, px};
 use marka_ui::{
+    rolling::rolling,
     theme::ActiveTheme,
     widgets::{pill, tabular_figures},
 };
@@ -46,7 +47,7 @@ impl Clock {
 }
 
 impl Render for Clock {
-    fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let t = cx.theme();
         pill(t)
             .id("clock")
@@ -56,7 +57,11 @@ impl Render for Clock {
             .px_2()
             .font_features(tabular_figures())
             .text_color(t.palette.foreground)
-            .child(format_clock(&Local::now()))
+            .child(rolling(
+                "time",
+                &format_clock(&Local::now()),
+                window.line_height(),
+            ))
     }
 }
 
