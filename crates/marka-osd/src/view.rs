@@ -8,8 +8,9 @@ use gpui::{
     px, relative, size,
 };
 use marka_i18n::{Msg, tr};
+use marka_ui::rolling::rolling;
 use marka_ui::theme::{ActiveTheme, Theme};
-use marka_ui::widgets::{icon, pill};
+use marka_ui::widgets::{icon, pill, tabular_figures};
 
 use crate::Service;
 use crate::state::{BatteryEvent, Osd};
@@ -97,7 +98,14 @@ fn card_box(t: &Theme) -> Div {
         .py(px(t.shape.padding * 1.5))
 }
 
-fn level_card(t: &Theme, icon_path: &'static str, level: f32, muted: bool) -> Div {
+fn level_card(
+    t: &Theme,
+    id: &'static str,
+    icon_path: &'static str,
+    level: f32,
+    muted: bool,
+    line_height: Pixels,
+) -> Div {
     let p = t.palette;
     card_box(t)
         .w(px(BAR_CARD_WIDTH))
@@ -122,8 +130,9 @@ fn level_card(t: &Theme, icon_path: &'static str, level: f32, muted: bool) -> Di
             div()
                 .w(px(PERCENT_WIDTH))
                 .flex_none()
-                .text_right()
-                .child(percent(level)),
+                .flex()
+                .justify_end()
+                .child(rolling(id, &percent(level), line_height)),
         )
 }
 
@@ -151,7 +160,13 @@ fn stroke_arc(window: &mut Window, bounds: Bounds<Pixels>, frac: f32, color: Hsl
     }
 }
 
-fn battery_card(t: &Theme, osd: &Osd, percent_value: f64, event: BatteryEvent) -> Div {
+fn battery_card(
+    t: &Theme,
+    osd: &Osd,
+    percent_value: f64,
+    event: BatteryEvent,
+    line_height: Pixels,
+) -> Div {
     let p = t.palette;
     let frac = fill_fraction(percent_value as f32 / 100.);
     let arc = match event {
@@ -185,10 +200,10 @@ fn battery_card(t: &Theme, osd: &Osd, percent_value: f64, event: BatteryEvent) -
                 .child(icon(glyph, p.foreground)),
         )
         .children(caption(osd))
-        .child(percent(frac))
+        .child(rolling("battery", &percent(frac), line_height))
 }
 
-fn render_card(t: &Theme, osd: &Osd) -> AnyElement {
+fn render_card(t: &Theme, osd: &Osd, line_height: Pixels) -> AnyElement {
     let p = t.palette;
     match osd {
         Osd::Volume { level, muted } => {
@@ -197,13 +212,19 @@ fn render_card(t: &Theme, osd: &Osd) -> AnyElement {
             } else {
                 "icons/volume.svg"
             };
-            level_card(t, glyph, *level, *muted).into_any_element()
+            level_card(t, "volume", glyph, *level, *muted, line_height).into_any_element()
         }
-        Osd::Brightness(level) => {
-            level_card(t, "icons/brightness.svg", *level, false).into_any_element()
-        }
+        Osd::Brightness(level) => level_card(
+            t,
+            "brightness",
+            "icons/brightness.svg",
+            *level,
+            false,
+            line_height,
+        )
+        .into_any_element(),
         Osd::Battery { percent, event } => {
-            battery_card(t, osd, *percent, *event).into_any_element()
+            battery_card(t, osd, *percent, *event, line_height).into_any_element()
         }
         Osd::Layout { name, code } => card_box(t)
             .flex_col()
@@ -233,13 +254,13 @@ fn render_card(t: &Theme, osd: &Osd) -> AnyElement {
 }
 
 impl Render for OsdView {
-    fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let t = cx.theme().clone();
         let card = cx
             .global::<Service>()
             .state
             .card()
-            .map(|osd| render_card(&t, osd));
+            .map(|osd| render_card(&t, osd, window.line_height()));
         div()
             .size_full()
             .flex()
@@ -247,6 +268,7 @@ impl Render for OsdView {
             .justify_end()
             .items_center()
             .text_color(t.palette.foreground)
+            .font_features(tabular_figures())
             .when_some(t.font.clone(), |d, f| d.font_family(f))
             .children(card)
     }
