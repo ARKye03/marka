@@ -98,7 +98,7 @@ fn hide_now(cx: &mut App) {
 mod tests {
     use std::time::Duration;
 
-    use gpui::TestAppContext;
+    use gpui::{AppContext as _, TestAppContext};
     use marka_settings::Mode;
     use marka_ui::settings_store;
     use marka_ui::theme::builtin;
@@ -188,5 +188,34 @@ mod tests {
         cx.update(|cx| show(Osd::CapsLock(true), cx));
         cx.run_until_parked();
         assert_eq!(windows(cx), 1);
+    }
+
+    /// Animation frames asked for by the draw that `osd` causes.
+    fn frames_after(osd: Osd, cx: &mut TestAppContext) -> usize {
+        cx.update(|cx| show(osd, cx));
+        cx.run_until_parked();
+        let window = cx.update(|cx| slot(cx).handle()).unwrap();
+        cx.update_window(window.into(), |_, window, cx| {
+            window.draw(cx);
+            window.run_next_frame_callbacks(cx)
+        })
+        .unwrap()
+    }
+
+    #[gpui::test]
+    fn percentage_rolls_only_within_one_quantity(cx: &mut TestAppContext) {
+        let _dir = setup(cx);
+        let volume = |level| Osd::Volume {
+            level,
+            muted: false,
+        };
+        let battery = Osd::Battery {
+            percent: 19.,
+            event: BatteryEvent::Low,
+        };
+        assert_eq!(frames_after(volume(0.62), cx), 0);
+        assert_eq!(frames_after(volume(0.67), cx), 1);
+        assert_eq!(frames_after(Osd::Brightness(0.35), cx), 0);
+        assert_eq!(frames_after(battery, cx), 0);
     }
 }
