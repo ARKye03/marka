@@ -5,6 +5,8 @@ use marka_ui::theme::Shape;
 pub(crate) const ICON: f32 = 48.;
 pub(crate) const HOVER_SCALE: f32 = 1.2;
 pub(crate) const DOT: f32 = 4.;
+/// Outer size of the hollow mark of a background app.
+pub(crate) const RING: f32 = 6.;
 /// Fixed box per icon, large enough for the hovered icon.
 pub(crate) const SLOT: f32 = ICON * HOVER_SCALE;
 /// The dot plus equal spacing from the icon slot.
@@ -137,6 +139,11 @@ mod tests {
         gap: 4.,
         border_width: 1.,
     };
+
+    #[test]
+    fn ring_is_hollow_and_fits_the_dot_row() {
+        const { assert!(RING > DOT && RING <= DOT_ROW) };
+    }
 
     fn close(a: f32, b: f32) -> bool {
         (a - b).abs() < 1e-3

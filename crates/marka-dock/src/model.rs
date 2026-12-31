@@ -2,8 +2,9 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use gpui::{SharedString, TouchPhase};
-use marka_apps::{AppEntry, AppKey, Matcher};
+use marka_apps::{AppEntry, AppKey, Matcher, unit_app_name};
 use marka_compositor::Window;
+use marka_tray::TrayApp;
 
 #[derive(Default)]
 pub(crate) struct LaunchOrder(Vec<AppKey>);
@@ -27,6 +28,8 @@ pub(crate) struct DockItem {
     pub(crate) pinned: bool,
     pub(crate) windows: Vec<Window>,
     pub(crate) focused: bool,
+    /// In the tray with no window open.
+    pub(crate) background: bool,
 }
 
 #[derive(Debug, PartialEq, Eq)]
@@ -35,9 +38,24 @@ pub(crate) enum Click {
     Focus(String),
 }
 
+/// The installed apps behind the tray items.
+///
+/// The item's own name goes first: an app started from a terminal can share the terminal's unit.
+pub(crate) fn background_apps(apps: &[TrayApp], matcher: &Matcher) -> Vec<Arc<AppEntry>> {
+    apps.iter()
+        .filter_map(|app| {
+            matcher.lookup(&app.app_id, &app.title).or_else(|| {
+                let name = unit_app_name(app.unit.as_deref()?)?;
+                matcher.lookup(&name, "")
+            })
+        })
+        .collect()
+}
+
 pub(crate) fn build_items(
     pinned: &[String],
     clients: &[Window],
+    background: &[Arc<AppEntry>],
     focused: Option<&str>,
     matcher: &Matcher,
     order: &mut LaunchOrder,
@@ -53,7 +71,17 @@ pub(crate) fn build_items(
         })
         .collect();
 
-    let present: Vec<AppKey> = running.iter().map(|(k, ..)| k.clone()).collect();
+    let background: Vec<(AppKey, &Arc<AppEntry>)> = background
+        .iter()
+        .map(|e| (AppKey::Desktop(e.id.clone()), e))
+        .collect();
+
+    let present: Vec<AppKey> = running
+        .iter()
+        .map(|(k, ..)| k)
+        .chain(background.iter().map(|(k, _)| k))
+        .cloned()
+        .collect();
     order.sync(&present);
 
     let mut items: Vec<DockItem> = Vec::new();
@@ -72,6 +100,7 @@ pub(crate) fn build_items(
             pinned: true,
             windows: Vec::new(),
             focused: false,
+            background: false,
         });
     }
 
@@ -79,20 +108,23 @@ pub(crate) fn build_items(
         if items.iter().any(|i| &i.key == key) {
             continue;
         }
-        let Some(pos) = running.iter().position(|(k, ..)| k == key) else {
+        let (entry, name) = if let Some((_, entry, first)) = running.iter().find(|(k, ..)| k == key)
+        {
+            let name = entry.as_ref().map_or(&first.class, |e| &e.name);
+            (entry.clone(), name.clone())
+        } else if let Some((_, entry)) = background.iter().find(|(k, _)| k == key) {
+            (Some((*entry).clone()), entry.name.clone())
+        } else {
             continue;
         };
-        let (key, entry, first) = running[pos].clone();
         items.push(DockItem {
-            name: entry
-                .as_ref()
-                .map_or_else(|| first.class.clone(), |e| e.name.clone())
-                .into(),
-            key,
+            name: name.into(),
+            key: key.clone(),
             entry,
             pinned: false,
             windows: Vec::new(),
             focused: false,
+            background: false,
         });
     }
 
@@ -103,6 +135,7 @@ pub(crate) fn build_items(
     }
     for item in &mut items {
         item.focused = focused.is_some_and(|f| item.windows.iter().any(|w| w.id == f));
+        item.background = item.windows.is_empty() && background.iter().any(|(k, _)| *k == item.key);
     }
 
     items
@@ -269,6 +302,7 @@ mod tests {
             pinned: false,
             windows,
             focused: false,
+            background: false,
         }
     }
 
@@ -282,7 +316,7 @@ mod tests {
             client("c1", "c", 1, 2),
             client("a1", "a", 3, 0),
         ];
-        let items = build_items(&pins, &clients, None, &m, &mut order);
+        let items = build_items(&pins, &clients, &[], None, &m, &mut order);
         assert_eq!(keys(&items), [desktop("a"), desktop("c"), desktop("b")]);
 
         let clients = vec![
@@ -290,7 +324,7 @@ mod tests {
             client("a1", "a", 3, 0),
             client("d1", "d", 4, 2),
         ];
-        let items = build_items(&pins, &clients, None, &m, &mut order);
+        let items = build_items(&pins, &clients, &[], None, &m, &mut order);
         assert_eq!(keys(&items), [desktop("a"), desktop("b"), desktop("d")]);
     }
 
@@ -299,10 +333,10 @@ mod tests {
         let m = matcher();
         let mut order = LaunchOrder::default();
         let mut clients = vec![client("b1", "b", 1, 0), client("c1", "c", 2, 1)];
-        let first = keys(&build_items(&[], &clients, None, &m, &mut order));
+        let first = keys(&build_items(&[], &clients, &[], None, &m, &mut order));
         clients[0].focus_history = 5;
         clients[1].focus_history = 0;
-        let second = keys(&build_items(&[], &clients, Some("c1"), &m, &mut order));
+        let second = keys(&build_items(&[], &clients, &[], Some("c1"), &m, &mut order));
         assert_eq!(first, second);
     }
 
@@ -311,7 +345,7 @@ mod tests {
         let m = matcher();
         let mut order = LaunchOrder::default();
         let pins = vec!["gone.desktop".to_string(), "a".to_string()];
-        let items = build_items(&pins, &[], None, &m, &mut order);
+        let items = build_items(&pins, &[], &[], None, &m, &mut order);
         assert_eq!(keys(&items), [desktop("a")]);
     }
 
@@ -319,7 +353,7 @@ mod tests {
     fn unmatched_class_item() {
         let m = matcher();
         let mut order = LaunchOrder::default();
-        let items = build_items(&[], &[client("x1", "Xyz", 1, 0)], None, &m, &mut order);
+        let items = build_items(&[], &[client("x1", "Xyz", 1, 0)], &[], None, &m, &mut order);
         assert_eq!(items.len(), 1);
         assert_eq!(items[0].key, AppKey::Class("xyz".into()));
         assert!(items[0].entry.is_none());
@@ -335,6 +369,7 @@ mod tests {
         let items = build_items(
             &pins,
             &[client("a1", "a", 1, 0)],
+            &[],
             Some("a1"),
             &m,
             &mut order,
@@ -343,6 +378,89 @@ mod tests {
         assert!(items[0].pinned);
         assert!(items[0].focused);
         assert_eq!(items[0].windows.len(), 1);
+    }
+
+    fn in_background(items: &[DockItem]) -> Vec<AppKey> {
+        let items = items.iter().filter(|i| i.background);
+        items.map(|i| i.key.clone()).collect()
+    }
+
+    #[test]
+    fn pinned_app_without_windows_is_marked() {
+        let pins = vec!["a".to_string()];
+        let mut order = LaunchOrder::default();
+        let items = build_items(&pins, &[], &[app("a")], None, &matcher(), &mut order);
+        assert_eq!(keys(&items), [desktop("a")]);
+        assert!(items[0].background && items[0].pinned);
+    }
+
+    #[test]
+    fn unpinned_app_keeps_its_place_in_the_background() {
+        let m = matcher();
+        let mut order = LaunchOrder::default();
+        let clients = [client("b1", "b", 1, 0), client("c1", "c", 2, 1)];
+        build_items(&[], &clients, &[app("b")], None, &m, &mut order);
+
+        let left = &clients[1..];
+        let items = build_items(&[], left, &[app("b")], None, &m, &mut order);
+        assert_eq!(keys(&items), [desktop("b"), desktop("c")]);
+        assert_eq!(in_background(&items), [desktop("b")]);
+
+        let items = build_items(&[], left, &[], None, &m, &mut order);
+        assert_eq!(keys(&items), [desktop("c")]);
+    }
+
+    #[test]
+    fn app_with_a_window_is_not_in_the_background() {
+        let mut order = LaunchOrder::default();
+        let clients = [client("a1", "a", 1, 0)];
+        let items = build_items(&[], &clients, &[app("a")], None, &matcher(), &mut order);
+        assert_eq!(keys(&items), [desktop("a")]);
+        assert_eq!(in_background(&items), []);
+    }
+
+    #[test]
+    fn app_with_two_tray_items_appears_once() {
+        let mut order = LaunchOrder::default();
+        let twice = [app("a"), app("a")];
+        let items = build_items(&[], &[], &twice, None, &matcher(), &mut order);
+        assert_eq!(keys(&items), [desktop("a")]);
+    }
+
+    #[test]
+    fn background_app_that_never_had_a_window_appears() {
+        let mut order = LaunchOrder::default();
+        let items = build_items(&[], &[], &[app("d")], None, &matcher(), &mut order);
+        assert_eq!(in_background(&items), [desktop("d")]);
+        assert_eq!(items[0].entry.as_ref().unwrap().id, "d");
+        assert_eq!(items[0].name.as_ref(), "d");
+        assert!(!items[0].pinned);
+    }
+
+    #[test]
+    fn background_apps_match_by_name_then_unit() {
+        let ids = ["discord.desktop", "telegram.desktop", "zellij.desktop"];
+        let m = Matcher::new(&ids.map(app));
+        let tray = |app_id: &str, unit: Option<&str>| TrayApp {
+            app_id: app_id.into(),
+            title: app_id.into(),
+            unit: unit.map(Into::into),
+        };
+        let found = |t: TrayApp| -> Vec<String> {
+            let apps = background_apps(&[t], &m);
+            apps.iter().map(|a| a.id.clone()).collect()
+        };
+        let terminal = Some(r"app-fht\x2dcompositor-zellij-d495c4b7.scope");
+        assert_eq!(
+            found(tray(
+                "discord_status_icon_1",
+                Some("app-discord-97609.scope")
+            )),
+            ["discord.desktop"]
+        );
+        assert_eq!(found(tray("telegram", terminal)), ["telegram.desktop"]);
+        assert!(found(tray("unknown", Some("app-other-1.scope"))).is_empty());
+        assert!(found(tray("unknown", None)).is_empty());
     }
 
     #[test]

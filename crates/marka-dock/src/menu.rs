@@ -485,6 +485,7 @@ mod tests {
             pinned,
             windows,
             focused: false,
+            background: false,
         }
     }
 

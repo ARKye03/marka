@@ -13,6 +13,7 @@ marka-apps = { path = "../marka-apps" }
 marka-compositor = { path = "../marka-compositor" }
 marka-runner = { path = "../marka-runner" }
 marka-settings = { path = "../marka-settings" }
+marka-tray = { path = "../marka-tray" }
 
 [dev-dependencies]
 marka-i18n = { path = "../marka-i18n", features = ["test-util"] }

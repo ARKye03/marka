@@ -78,6 +78,7 @@ pin = "Pin"
 unpin = "Unpin"
 close_all = "Close All"
 unknown = "Unknown"
+background = "{name} (in background)"
 
 [app_menu]
 fullscreen = "Fullscreen"

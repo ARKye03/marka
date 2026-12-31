@@ -4534,6 +4534,7 @@ dependencies = [
  "marka-i18n",
  "marka-runner",
  "marka-settings",
+ "marka-tray",
  "marka-ui",
  "smol",
 ]

@@ -7,11 +7,14 @@ use gpui::{App, AppContext as _, AsyncApp, Context, Subscription, Task, WeakEnti
 use marka_apps::{AppEntry, Matcher};
 use marka_compositor::{Action, Change, Compositor, Window};
 use marka_runner::AppIndex;
+use marka_tray::TrayApps;
 use marka_ui::settings_store::{self, SettingsStore};
 use smol::channel::{Receiver, unbounded};
 
 use crate::defaults::{pick_defaults, should_seed, system_defaults};
-use crate::model::{Click, DockItem, LaunchOrder, build_items, click_target, cycle, reorder};
+use crate::model::{
+    Click, DockItem, LaunchOrder, background_apps, build_items, click_target, cycle, reorder,
+};
 
 const PENDING_TIMEOUT: Duration = Duration::from_secs(10);
 
@@ -60,6 +63,7 @@ impl DockStore {
         let subscriptions = vec![
             cx.observe_global::<AppIndex>(|this, cx| this.on_index(cx)),
             cx.observe_global::<SettingsStore>(|this, cx| this.rebuild(cx)),
+            cx.observe_global::<TrayApps>(|this, cx| this.rebuild(cx)),
         ];
         let mut this = Self {
             items: Vec::new(),
@@ -112,9 +116,14 @@ impl DockStore {
 
     fn rebuild(&mut self, cx: &mut Context<Self>) {
         let pinned = settings_store::pins(cx).unwrap_or_default().to_vec();
+        let background = cx
+            .try_global::<TrayApps>()
+            .map(|t| background_apps(&t.0, &self.matcher))
+            .unwrap_or_default();
         let items = build_items(
             &pinned,
             &self.clients,
+            &background,
             self.focused.as_deref(),
             &self.matcher,
             &mut self.order,
@@ -361,6 +370,7 @@ mod tests {
 
     use gpui::{Entity, TestAppContext};
     use marka_apps::parse_entry;
+    use marka_tray::TrayApp;
 
     use super::*;
     use crate::model::test_window;
@@ -486,6 +496,52 @@ mod tests {
             s.items.iter().map(|i| i.name.to_string()).collect()
         });
         assert_eq!(ids, ["c.desktop", "a.desktop"]);
+    }
+
+    fn set_tray(cx: &mut TestAppContext, ids: &[&str]) {
+        let app = |id: &&str| TrayApp {
+            app_id: id.to_string(),
+            title: String::new(),
+            unit: None,
+        };
+        let apps = TrayApps(ids.iter().map(app).collect());
+        cx.update(|cx| cx.set_global(apps));
+    }
+
+    fn marked(cx: &mut TestAppContext, store: &Entity<DockStore>) -> Vec<String> {
+        store.read_with(cx, |s, _| {
+            let items = s.items.iter().filter(|i| i.background);
+            items.map(|i| i.name.to_string()).collect()
+        })
+    }
+
+    #[gpui::test]
+    fn tray_apps_come_and_go(cx: &mut TestAppContext) {
+        let store = store(cx, vec![app("a.desktop", "a")], &[]);
+        set_tray(cx, &["a", "a"]);
+        assert_eq!(marked(cx, &store), ["a.desktop"]);
+        set_tray(cx, &["a"]);
+        assert_eq!(marked(cx, &store), ["a.desktop"]);
+        set_tray(cx, &[]);
+        assert!(store.read_with(cx, |s, _| s.items.is_empty()));
+    }
+
+    #[gpui::test]
+    fn tray_apps_appear_once_the_app_list_loads(cx: &mut TestAppContext) {
+        let store = store(cx, Vec::new(), &[]);
+        set_tray(cx, &["a"]);
+        assert!(marked(cx, &store).is_empty());
+        let apps = vec![app("a.desktop", "a")];
+        cx.update(|cx| cx.set_global(AppIndex { apps }));
+        assert_eq!(marked(cx, &store), ["a.desktop"]);
+    }
+
+    #[gpui::test]
+    fn activating_a_background_app_launches_it(cx: &mut TestAppContext) {
+        let store = store(cx, vec![app("a.desktop", "a")], &[]);
+        set_tray(cx, &["a"]);
+        store.update(cx, |s, cx| s.activate(0, cx));
+        assert!(store.read_with(cx, |s, _| s.is_pending("a.desktop")));
     }
 
     #[test]

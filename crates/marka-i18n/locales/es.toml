@@ -78,6 +78,7 @@ pin = "Anclar"
 unpin = "Desanclar"
 close_all = "Cerrar todo"
 unknown = "Desconocido"
+background = "{name} (en segundo plano)"
 
 [app_menu]
 fullscreen = "Pantalla completa"

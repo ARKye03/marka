@@ -14,7 +14,7 @@ use gpui::{
     pulsating_between, px, svg,
 };
 use marka_apps::{AppEntry, AppKey};
-use marka_i18n::{Msg, tr};
+use marka_i18n::{Msg, tr, trf};
 use marka_settings::{DockSettings, Position, Visibility};
 use marka_ui::pointer::clear_stale_pointer;
 use marka_ui::scaled_img::scaled_img;
@@ -24,7 +24,7 @@ use marka_ui::widgets::pill;
 use marka_ui::window_slot;
 
 use crate::geometry::{
-    DOT, DOT_ROW, ICON, SLOT, Surface, anchor, divider_width, margin, surface_thickness,
+    DOT, DOT_ROW, ICON, RING, SLOT, Surface, anchor, divider_width, margin, surface_thickness,
 };
 use crate::menu;
 use crate::model::{DockItem, ScrollAccum, is_empty_dock};
@@ -377,6 +377,15 @@ impl Dock {
             })
             .when(item.running, |d| {
                 d.child(div().size(px(DOT)).rounded_full().bg(dot_color))
+            })
+            .when(item.background, |d| {
+                d.child(
+                    div()
+                        .size(px(RING))
+                        .rounded_full()
+                        .border_1()
+                        .border_color(t.palette.muted_foreground),
+                )
             });
 
         let name = if item.name.is_empty() {
@@ -384,6 +393,7 @@ impl Dock {
         } else {
             item.name
         };
+        let tip = tip_text(name, item.background);
         let id = key_id(&item.key);
         let preview = DragPreview {
             entry: item.entry.clone(),
@@ -407,7 +417,7 @@ impl Dock {
             .on_hover(
                 cx.listener(move |this, hovered: &bool, _, cx| this.set_hover(&key, *hovered, cx)),
             )
-            .tooltip(move |_, cx| cx.new(|_| Tip(name.clone())).into())
+            .tooltip(move |_, cx| cx.new(|_| Tip(tip.clone())).into())
             .on_click(cx.listener(move |this, ev: &ClickEvent, window, cx| {
                 if ev.standard_click() {
                     this.close_menu(window, cx);
@@ -467,6 +477,7 @@ impl Render for Dock {
                 pinned: i.pinned,
                 running: !i.windows.is_empty(),
                 focused: i.focused,
+                background: i.background,
                 pending: i.entry.as_ref().is_some_and(|e| store.is_pending(&e.id)),
             })
             .collect();
@@ -567,6 +578,7 @@ struct Cell {
     pinned: bool,
     running: bool,
     focused: bool,
+    background: bool,
     pending: bool,
 }
 
@@ -638,6 +650,14 @@ fn strip(pos: Position, size: Size<Pixels>) -> Bounds<Pixels> {
         Position::Right => (point(size.width - s, px(0.)), Size::new(s, size.height)),
     };
     Bounds { origin, size }
+}
+
+fn tip_text(name: SharedString, background: bool) -> SharedString {
+    if background {
+        trf(Msg::DockBackground, &[("name", &name)]).into()
+    } else {
+        name
+    }
 }
 
 fn key_id(key: &AppKey) -> ElementId {
@@ -728,9 +748,11 @@ fn open_with(store: Entity<DockStore>, cx: &mut App) -> Task<gpui::Result<()>> {
 mod tests {
     use gpui::{SpringState, TestAppContext, WindowHandle};
     use marka_apps::parse_entry;
+    use marka_i18n::{Lang, with_lang};
 
     use super::*;
     use crate::menu::DockMenu;
+    use crate::model::test_window;
 
     fn store(cx: &mut TestAppContext) -> Entity<DockStore> {
         let src = "[Desktop Entry]\nType=Application\nName=App\nExec=app\n";
@@ -751,6 +773,43 @@ mod tests {
         cx.update_window(dock.into(), |_, window, cx| window.draw(cx))
             .unwrap();
         dock
+    }
+
+    #[test]
+    fn tip_says_when_an_app_is_in_the_background() {
+        let tip = |background| tip_text("Discord".into(), background);
+        assert_eq!(tip(false).as_ref(), "Discord");
+        with_lang(Lang::En, || {
+            assert_eq!(tip(true).as_ref(), "Discord (in background)");
+        });
+        with_lang(Lang::Es, || {
+            assert_eq!(tip(true).as_ref(), "Discord (en segundo plano)");
+        });
+    }
+
+    #[gpui::test]
+    fn going_to_the_background_keeps_the_dock_size(cx: &mut TestAppContext) {
+        let dock = open_dock(cx);
+        let store = dock.read_with(cx, |d, _| d.store.clone()).unwrap();
+        let size = |cx: &mut TestAppContext| dock.read_with(cx, |d, _| d.applied.size).unwrap();
+        store.update(cx, |s, cx| {
+            s.set_clients(vec![test_window("a1", "app")], cx)
+        });
+        cx.run_until_parked();
+        let open = size(cx);
+
+        let app = marka_tray::TrayApp {
+            app_id: "app".into(),
+            title: String::new(),
+            unit: None,
+        };
+        cx.update(|cx| cx.set_global(marka_tray::TrayApps(vec![app])));
+        store.update(cx, |s, cx| s.set_clients(Vec::new(), cx));
+        cx.run_until_parked();
+        assert!(store.read_with(cx, |s, _| s.items[0].background));
+        cx.update_window(dock.into(), |_, window, cx| window.draw(cx))
+            .unwrap();
+        assert_eq!(size(cx), open);
     }
 
     fn request_menu(cx: &mut App, dock: WindowHandle<Dock>) {
