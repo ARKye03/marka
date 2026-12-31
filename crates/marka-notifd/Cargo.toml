@@ -9,6 +9,7 @@ image = { version = "0.25", default-features = false, features = ["gif", "jpeg",
 libc = "0.2"
 log.workspace = true
 marka-apps = { path = "../marka-apps" }
+marka-system = { path = "../marka-system" }
 resvg = { version = "0.46", default-features = false }
 serde.workspace = true
 serde_json.workspace = true

@@ -3,7 +3,7 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 
-use marka_system::bounded;
+use marka_system::{bounded, unit_of};
 use smol::channel::{Receiver, Sender, unbounded};
 use smol::stream::{Stream, StreamExt};
 use zbus::Connection;
@@ -11,7 +11,6 @@ use zbus::fdo::{self, RequestNameFlags};
 use zbus::proxy::CacheProperties;
 
 use crate::item::{StatusNotifierItemProxy, changes, fetch, next_burst};
-use crate::unit::unit_of;
 use crate::watcher::resolve;
 use crate::{
     Item, ItemId, MenuClient, Orientation, TrayEvent, WATCHER_NAME, WatcherProxy, claim,
@@ -140,7 +139,7 @@ fn unit_lookup(
 ) -> impl Fn() -> smol::future::Boxed<Option<String>> {
     move || {
         let (dbus, id) = (dbus.clone(), id.clone());
-        Box::pin(async move { unit_of(&dbus, &id, limit).await })
+        Box::pin(async move { unit_of(&dbus, &id.bus, limit).await })
     }
 }
 
@@ -374,13 +373,13 @@ pub async fn start(
 mod tests {
     use std::sync::Mutex;
 
+    use marka_system::unit_from_cgroup;
     use zbus::fdo::DBusProxy;
     use zbus::names::BusName;
 
     use super::*;
     use crate::fake::FakeItem;
     use crate::testbus::{TestBus, within};
-    use crate::unit::unit_from_cgroup;
     use crate::{Icon, Status};
 
     const LIMIT: Duration = Duration::from_secs(2);

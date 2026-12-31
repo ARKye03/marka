@@ -15,6 +15,7 @@ use marka_ui::scaled_img::scaled_img;
 use marka_ui::theme::Theme;
 use marka_ui::widgets::icon;
 
+use crate::focus;
 use crate::store::Store;
 
 const ICON_SIZE: f32 = 24.;
@@ -160,7 +161,6 @@ pub fn card(
     let id = n.id;
     let accent = urgency_color(n.urgency, t);
     let muted = t.palette.muted_foreground;
-    let has_default = n.actions.iter().any(|(k, _)| k == "default");
     let card_icon = store.read(cx).icon(id, || resolve_icon(n));
     let (text, highlights, links) = styled_body(&n.body, t);
     let (ranges, hrefs): (Vec<_>, Vec<_>) = links.into_iter().unzip();
@@ -248,10 +248,10 @@ pub fn card(
         .border(px(t.shape.border_width))
         .border_color(t.palette.border)
         .bg(t.palette.surface)
-        .when(has_default, |d| {
+        .cursor_pointer()
+        .on_click({
             let store = store.clone();
-            d.cursor_pointer()
-                .on_click(move |_, _, cx| store.update(cx, |s, cx| s.invoke(id, "default", cx)))
+            move |_, _, cx| focus::activate(id, &store, cx)
         })
         .when(mode == CardMode::Popup, |d| {
             let store = store.clone();
@@ -289,11 +289,13 @@ mod tests {
     use chrono::{Local, TimeZone};
     use gpui::{Context, FontStyle, FontWeight, Render, TestAppContext, Window, px};
     use marka_notifd::markup::parse;
-    use marka_notifd::model::{Notification, SoundReq};
+    use marka_notifd::model::{CloseReason, Notification, SoundReq};
     use marka_settings::Mode;
     use marka_ui::settings_store;
     use marka_ui::theme::ActiveTheme;
     use marka_ui::theme::{Theme, builtin};
+
+    use crate::store::tests::{closed_log, feed, history_ids, notified, visible};
 
     fn theme() -> Theme {
         Theme::new(builtin(), Mode::Dark)
@@ -386,6 +388,7 @@ mod tests {
             resident: false,
             sound: SoundReq::Suppressed,
             desktop_entry: None,
+            sender_unit: None,
         }
     }
 
@@ -425,6 +428,54 @@ mod tests {
     fn renders_in_both_modes(cx: &mut TestAppContext) {
         mount(cx, note(), CardMode::Popup);
         mount(cx, note(), CardMode::Center);
+    }
+
+    /// Clicks card 1, whose offset from its top-left corner `at` picks, and returns its store.
+    fn click(
+        cx: &mut TestAppContext,
+        n: Notification,
+        mode: CardMode,
+        at: impl Fn(&Theme) -> gpui::Point<gpui::Pixels>,
+    ) -> Entity<Store> {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path();
+        cx.update(|cx| {
+            settings_store::init(cx, path.join("settings.toml"), path.join("dock.json"));
+            marka_ui::theme::apply(cx, builtin(), Mode::Dark);
+        });
+        let store = cx.update(|cx| cx.new(|_| Store::for_test(path.join("state"))));
+        feed(&store, cx, notified(n.clone()));
+        let at = cx.update(|cx| at(cx.theme()));
+        let probe = Probe {
+            n,
+            mode,
+            store: store.clone(),
+        };
+        let (_, mut vcx) = cx.add_window_view(|_, _| probe);
+        vcx.run_until_parked();
+        vcx.simulate_click(at, Default::default());
+        store
+    }
+
+    #[gpui::test]
+    fn card_click_activates(cx: &mut TestAppContext) {
+        let mut n = note();
+        n.actions.clear();
+        let store = click(cx, n, CardMode::Popup, |t| {
+            let edge = t.shape.padding + t.shape.border_width;
+            gpui::point(px(edge + 5.), px(edge + ICON_SIZE + 2. * t.shape.gap + 10.))
+        });
+        assert!(visible(&store, cx).is_empty());
+        assert_eq!(history_ids(&store, cx), [1]);
+    }
+
+    #[gpui::test]
+    fn close_click_does_not_activate(cx: &mut TestAppContext) {
+        let store = click(cx, note(), CardMode::Center, |t| {
+            let edge = t.shape.padding + t.shape.border_width;
+            gpui::point(px(330. - edge - 10.), px(edge + ICON_SIZE / 2.))
+        });
+        assert_eq!(closed_log(&store, cx), [(1, CloseReason::Dismissed)]);
     }
 
     #[gpui::test]
