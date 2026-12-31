@@ -8,7 +8,6 @@ mod model;
 mod registry;
 #[cfg(test)]
 mod testbus;
-mod unit;
 mod watcher;
 
 pub use host::*;

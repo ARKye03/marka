@@ -11,6 +11,7 @@ pub mod wallpaper;
 
 mod bounded;
 mod origin;
+mod unit;
 
 pub use backlight::{Backlight, BacklightWatch};
 pub use battery::{Battery, BatteryInfo, ChargeState, PowerState, battery_line};
@@ -21,6 +22,7 @@ pub use logind::{Inhibitor, Logind};
 pub use origin::Origin;
 pub use profiles::{PowerProfiles, Profile, ProfilesInfo, degraded_message};
 pub use rfkill::{RadioType, Rfkill, RfkillState};
+pub use unit::{unit_from_cgroup, unit_of};
 pub use uptime::{format_uptime, uptime};
 pub use wallpaper::{Output, WallState, Wallpaper};
 

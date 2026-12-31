@@ -77,6 +77,7 @@ pub(crate) fn sample(id: u32, summary: &str) -> Notification {
         resident: false,
         sound: SoundReq::Default,
         desktop_entry: None,
+        sender_unit: None,
     }
 }
 

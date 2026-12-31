@@ -12,7 +12,9 @@ image = { version = "0.25", default-features = false }
 marka-ui = { path = "../marka-ui" }
 marka-i18n = { path = "../marka-i18n" }
 marka-apps = { path = "../marka-apps" }
+marka-compositor = { path = "../marka-compositor" }
 marka-notifd = { path = "../marka-notifd" }
+marka-runner = { path = "../marka-runner" }
 marka-settings = { path = "../marka-settings" }
 marka-sound = { path = "../marka-sound" }
 

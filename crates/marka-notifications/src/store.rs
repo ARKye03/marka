@@ -423,6 +423,7 @@ pub(crate) mod tests {
             resident: false,
             sound: SoundReq::Suppressed,
             desktop_entry: None,
+            sender_unit: None,
         }
     }
 
@@ -430,7 +431,7 @@ pub(crate) mod tests {
         Event::Notified { n, replaced: false }
     }
 
-    fn setup(cx: &mut TestAppContext) -> (Entity<Store>, tempfile::TempDir) {
+    pub(crate) fn setup(cx: &mut TestAppContext) -> (Entity<Store>, tempfile::TempDir) {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().to_path_buf();
         let store = cx.update(|cx| {
@@ -440,15 +441,15 @@ pub(crate) mod tests {
         (store, dir)
     }
 
-    fn feed(store: &Entity<Store>, cx: &mut TestAppContext, ev: Event) {
+    pub(crate) fn feed(store: &Entity<Store>, cx: &mut TestAppContext, ev: Event) {
         store.update(cx, |s, cx| s.on_event(ev, cx));
     }
 
-    fn history_ids(store: &Entity<Store>, cx: &mut TestAppContext) -> Vec<u32> {
+    pub(crate) fn history_ids(store: &Entity<Store>, cx: &mut TestAppContext) -> Vec<u32> {
         store.read_with(cx, |s, _| s.history.items().iter().map(|n| n.id).collect())
     }
 
-    fn visible(store: &Entity<Store>, cx: &mut TestAppContext) -> Vec<u32> {
+    pub(crate) fn visible(store: &Entity<Store>, cx: &mut TestAppContext) -> Vec<u32> {
         store.read_with(cx, |s, _| {
             s.popups
                 .iter()
@@ -662,7 +663,10 @@ pub(crate) mod tests {
         assert!(file.exists());
         assert_eq!(persist::load(&dir.path().join("state")).items().len(), 1);
     }
-    fn closed_log(store: &Entity<Store>, cx: &mut TestAppContext) -> Vec<(u32, CloseReason)> {
+    pub(crate) fn closed_log(
+        store: &Entity<Store>,
+        cx: &mut TestAppContext,
+    ) -> Vec<(u32, CloseReason)> {
         store.read_with(cx, |s, _| s.closed_log.clone())
     }
 

@@ -85,6 +85,8 @@ pub struct Notification {
     pub resident: bool,
     pub sound: SoundReq,
     pub desktop_entry: Option<String>,
+    /// The systemd unit of the process that sent it, as systemd escapes it.
+    pub sender_unit: Option<String>,
 }
 
 impl Notification {
