@@ -9,6 +9,8 @@ use gpui::{AnyView, App, AppContext as _, Entity, Global};
 use marka_ui::window_slot::{self, WindowSlot};
 use marka_ui::{commands, panel as exclusive};
 
+pub use crate::model::{TrayApp, TrayApps};
+
 use crate::button::TrayButton;
 use crate::model::{Tray, spawn_host};
 use crate::panel::TrayPanel;
@@ -48,6 +50,7 @@ pub fn init(cx: &mut App) {
         tip: WindowSlot::default(),
         anchor: Anchor::default(),
     });
+    cx.set_global(TrayApps::default());
     spawn_host(tray, cx);
     commands::register_window(cx, "tray", toggle);
     exclusive::register_panel(cx, "tray", close);

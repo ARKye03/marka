@@ -342,6 +342,8 @@ mod tests {
     fn item_gone_closes() {
         let item = Item {
             id: item_id(),
+            app_id: "nm-applet".into(),
+            unit: None,
             title: "nm-applet".into(),
             status: Status::Active,
             icon: Icon::Name(String::new()),

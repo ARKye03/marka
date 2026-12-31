@@ -11,6 +11,7 @@ use zbus::fdo::{self, RequestNameFlags};
 use zbus::proxy::CacheProperties;
 
 use crate::item::{StatusNotifierItemProxy, changes, fetch, next_burst};
+use crate::unit::unit_of;
 use crate::watcher::resolve;
 use crate::{
     Item, ItemId, MenuClient, Orientation, TrayEvent, WATCHER_NAME, WatcherProxy, claim,
@@ -130,6 +131,7 @@ async fn fetch_retrying(
 
 async fn run_item(
     conn: Connection,
+    dbus: fdo::DBusProxy<'static>,
     id: ItemId,
     limit: Duration,
     tx: Sender<TrayEvent>,
@@ -143,6 +145,8 @@ async fn run_item(
         Ok(i) => i,
         Err(e) => return log::debug!("tray: skipping {id}: {e}"),
     };
+    let unit = unit_of(&dbus, &id, limit).await;
+    item.unit = unit.clone();
     announced.store(true, Ordering::SeqCst);
     if tx
         .try_send(TrayEvent::Added(id.clone(), item.clone()))
@@ -152,7 +156,11 @@ async fn run_item(
         return;
     }
     while next_burst(&mut stream).await {
-        match fetch_retrying(&conn, &id, limit, &mut stream).await {
+        let next = fetch_retrying(&conn, &id, limit, &mut stream).await;
+        match next.map(|i| Item {
+            unit: unit.clone(),
+            ..i
+        }) {
             Ok(next) if next != item => {
                 item = next;
                 if tx
@@ -180,6 +188,7 @@ impl Tracker {
         let announced = Arc::new(AtomicBool::new(false));
         let task = smol::spawn(run_item(
             self.conn.clone(),
+            self.dbus.clone(),
             id.clone(),
             self.limit,
             self.tx.clone(),
@@ -338,6 +347,7 @@ mod tests {
     use super::*;
     use crate::fake::FakeItem;
     use crate::testbus::{TestBus, within};
+    use crate::unit::unit_from_cgroup;
     use crate::{Icon, Status};
 
     const LIMIT: Duration = Duration::from_secs(2);
@@ -368,6 +378,10 @@ mod tests {
         }
     }
 
+    fn own_unit() -> Option<String> {
+        unit_from_cgroup(&std::fs::read_to_string("/proc/self/cgroup").unwrap())
+    }
+
     async fn host(bus: &TestBus) -> (Host, Receiver<TrayEvent>) {
         start(bus.connect().await.unwrap(), LIMIT).await.unwrap()
     }
@@ -387,10 +401,14 @@ mod tests {
             let (id, item) = added(&rx).await;
             assert_eq!(id.bus, unique(&app));
             assert_eq!(item.icon, Icon::Name("a".into()));
+            assert_eq!(item.app_id, "fake");
+            assert_eq!(item.unit, own_unit());
 
             fake.set("IconName", "b");
             fake.emit_new_icon(&app).await.unwrap();
-            assert_eq!(changed(&rx).await.icon, Icon::Name("b".into()));
+            let item = changed(&rx).await;
+            assert_eq!(item.icon, Icon::Name("b".into()));
+            assert_eq!(item.unit, own_unit());
 
             fake.set("Status", "NeedsAttention");
             fake.emit_new_status(&app).await.unwrap();
@@ -398,6 +416,30 @@ mod tests {
 
             drop(app);
             assert_eq!(next(&rx).await, TrayEvent::Removed(id));
+        });
+    }
+
+    #[test]
+    fn item_without_a_process_is_announced() {
+        let (Some(bus), Some(other)) = (TestBus::start(), TestBus::start()) else {
+            return;
+        };
+        smol::block_on(async {
+            let _first = bus.connect().await.unwrap();
+            let app = bus.connect().await.unwrap();
+            FakeItem::new("a").serve(&app).await.unwrap();
+            let id = ItemId {
+                bus: unique(&app),
+                path: crate::fake::ITEM_PATH.into(),
+            };
+            // The other bus does not know the app, so asking it for the process fails.
+            let dbus = DBusProxy::new(&other.connect().await.unwrap())
+                .await
+                .unwrap();
+            let (tx, rx) = unbounded();
+            let conn = bus.connect().await.unwrap();
+            let _task = smol::spawn(run_item(conn, dbus, id, LIMIT, tx, Arc::default()));
+            assert_eq!(added(&rx).await.1.unit, None);
         });
     }
 

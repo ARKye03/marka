@@ -1,6 +1,6 @@
 use std::sync::Arc;
 
-use gpui::{App, AppContext as _, Entity, RenderImage};
+use gpui::{App, AppContext as _, Entity, Global, RenderImage};
 use marka_sni::{CALL_TIMEOUT, Host, Item, ItemId, Status, TrayEvent, connect, start};
 
 use crate::icon::{Resolved, TrayIcon, resolve};
@@ -9,6 +9,20 @@ pub(crate) struct Entry {
     pub item: Item,
     pub icons: Resolved,
 }
+
+/// What is known about the app behind one tray item.
+#[derive(Clone, Debug, PartialEq)]
+pub struct TrayApp {
+    pub app_id: String,
+    pub title: String,
+    pub unit: Option<String>,
+}
+
+/// The apps in the tray, in tray order. Replaced only when the list differs.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct TrayApps(pub Vec<TrayApp>);
+
+impl Global for TrayApps {}
 
 #[expect(clippy::large_enum_variant, reason = "short-lived, one per event")]
 pub(crate) enum Update {
@@ -83,8 +97,34 @@ impl Tray {
             .any(|e| e.item.status == Status::NeedsAttention)
     }
 
+    fn apps(&self) -> TrayApps {
+        let app = |e: &Entry| TrayApp {
+            app_id: e.item.app_id.clone(),
+            title: e.item.title.clone(),
+            unit: e.item.unit.clone(),
+        };
+        TrayApps(self.entries.iter().map(app).collect())
+    }
+
     pub fn get(&self, id: &ItemId) -> Option<&Entry> {
         self.entries.iter().find(|e| &e.item.id == id)
+    }
+}
+
+fn apply(tray: &Entity<Tray>, u: Update, cx: &mut App) {
+    let changed = tray.update(cx, |t, cx| {
+        let changed = t.apply(u);
+        if changed {
+            cx.notify();
+        }
+        changed
+    });
+    if !changed {
+        return;
+    }
+    let apps = tray.read(cx).apps();
+    if *cx.global::<TrayApps>() != apps {
+        cx.set_global(apps);
     }
 }
 
@@ -100,11 +140,7 @@ pub(crate) fn spawn_host(tray: Entity<Tray>, cx: &mut App) {
             Ok(started) => started,
             Err(e) => {
                 log::warn!("tray unavailable: {e}");
-                tray.update(cx, |t, cx| {
-                    if t.apply(Update::Unavailable) {
-                        cx.notify();
-                    }
-                });
+                cx.update(|cx| apply(&tray, Update::Unavailable, cx));
                 return;
             }
         };
@@ -121,11 +157,7 @@ pub(crate) fn spawn_host(tray: Entity<Tray>, cx: &mut App) {
                 TrayEvent::Removed(id) => Update::Removed(id),
                 TrayEvent::Unavailable => Update::Unavailable,
             };
-            tray.update(cx, |t, cx| {
-                if t.apply(update) {
-                    cx.notify();
-                }
-            });
+            cx.update(|cx| apply(&tray, update, cx));
         }
     })
     .detach();
@@ -133,6 +165,10 @@ pub(crate) fn spawn_host(tray: Entity<Tray>, cx: &mut App) {
 
 #[cfg(test)]
 pub(crate) mod tests {
+    use std::cell::Cell;
+    use std::rc::Rc;
+
+    use gpui::TestAppContext;
     use marka_sni::{Icon, ItemId};
 
     use super::*;
@@ -143,6 +179,8 @@ pub(crate) mod tests {
                 bus: format!(":1.{name}"),
                 path: "/StatusNotifierItem".into(),
             },
+            app_id: name.into(),
+            unit: Some(format!("app-{name}-1.scope")),
             title: title.into(),
             status,
             icon: Icon::Name(String::new()),
@@ -184,6 +222,48 @@ pub(crate) mod tests {
         assert_eq!(t.get(&b.id).unwrap().item.title, "B");
         assert!(t.apply(Update::Removed(b.id.clone())));
         assert!(!t.apply(Update::Removed(b.id)));
+    }
+
+    fn app(name: &str, title: &str) -> TrayApp {
+        TrayApp {
+            app_id: name.into(),
+            title: title.into(),
+            unit: Some(format!("app-{name}-1.scope")),
+        }
+    }
+
+    #[gpui::test]
+    fn publishes_the_apps_in_the_tray(cx: &mut TestAppContext) {
+        let notified = Rc::new(Cell::new(0));
+        let tray = cx.update(|cx| {
+            cx.set_global(TrayApps::default());
+            let count = notified.clone();
+            cx.observe_global::<TrayApps>(move |_| count.set(count.get() + 1))
+                .detach();
+            cx.new(|_| Tray::new())
+        });
+        let send = |u: Update, cx: &mut TestAppContext| {
+            cx.update(|cx| apply(&tray, u, cx));
+            cx.update(|cx| cx.global::<TrayApps>().0.clone())
+        };
+        let (a, b) = (
+            item("a", "A", Status::Active),
+            item("b", "", Status::Active),
+        );
+        send(upsert(a.clone()), cx);
+        assert_eq!(send(upsert(b.clone()), cx), [app("a", "A"), app("b", "")]);
+        assert_eq!(notified.get(), 2);
+
+        let new_icon = Item {
+            icon: Icon::Name("other".into()),
+            ..b
+        };
+        send(upsert(new_icon), cx);
+        assert_eq!(notified.get(), 2);
+
+        assert_eq!(send(Update::Removed(a.id), cx), [app("b", "")]);
+        assert_eq!(send(Update::Unavailable, cx), []);
+        assert_eq!(notified.get(), 4);
     }
 
     #[test]

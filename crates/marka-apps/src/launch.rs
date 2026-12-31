@@ -22,6 +22,42 @@ pub fn scope_name(id: &str, salt: u32) -> String {
     format!("app-marka-{}-{salt:08x}.scope", systemd_escape(id))
 }
 
+/// The app a systemd unit was started for, from its raw (escaped) unit name.
+///
+/// Raw dashes separate the parts of the name; dashes inside a part are escaped.
+pub fn unit_app_name(unit: &str) -> Option<String> {
+    let unit = unit.strip_prefix("app-")?;
+    let parts = match unit.strip_suffix(".scope") {
+        Some(scope) => scope.rsplit_once('-')?.0,
+        None => {
+            let service = unit.strip_suffix(".service")?;
+            service.split_once('@').map_or(service, |(name, _)| name)
+        }
+    };
+    let name = systemd_unescape(parts.rsplit('-').next()?)?;
+    let name = name.strip_suffix(".desktop").unwrap_or(&name);
+    (!name.is_empty()).then(|| name.to_string())
+}
+
+/// Leaves malformed escapes as they are. `None` when the result is not UTF-8.
+fn systemd_unescape(s: &str) -> Option<String> {
+    let hex = |b: u8| (b as char).to_digit(16).map(|d| d as u8);
+    let mut out = Vec::with_capacity(s.len());
+    let mut rest = s.as_bytes();
+    while let [first, tail @ ..] = rest {
+        if let [b'\\', b'x', hi, lo, after @ ..] = rest
+            && let (Some(hi), Some(lo)) = (hex(*hi), hex(*lo))
+        {
+            out.push(hi << 4 | lo);
+            rest = after;
+        } else {
+            out.push(*first);
+            rest = tail;
+        }
+    }
+    String::from_utf8(out).ok()
+}
+
 fn systemd_escape(s: &str) -> String {
     let mut out = String::with_capacity(s.len());
     for (i, b) in s.bytes().enumerate() {
@@ -366,6 +402,42 @@ mod tests {
             r"app-marka-\x2ehidden-00000002.scope"
         );
         assert_eq!(scope_name("é", 3), r"app-marka-\xc3\xa9-00000003.scope");
+    }
+
+    #[test]
+    fn unit_app_names() {
+        let name = |unit: &str| unit_app_name(unit);
+        for (unit, app) in [
+            ("app-discord-97609.scope", "discord"),
+            (
+                "app-md.obsidian.Obsidian-99171.scope",
+                "md.obsidian.Obsidian",
+            ),
+            (r"app-fht\x2dcompositor-zellij-d495c4b7.scope", "zellij"),
+            (r"app-marka-code\x2doss.desktop-0000002a.scope", "code-oss"),
+            ("app-Hyprland-firefox@1a2b3c4d.service", "firefox"),
+            (r"app-marka-\xc3\xa9-00000003.scope", "é"),
+        ] {
+            assert_eq!(name(unit).as_deref(), Some(app), "{unit}");
+        }
+        for unit in ["marka-idle.service", "init.scope", "app-123.scope", ""] {
+            assert_eq!(name(unit), None, "{unit}");
+        }
+        assert_eq!(
+            name(&scope_name("nm-applet", 1)).as_deref(),
+            Some("nm-applet")
+        );
+    }
+
+    #[test]
+    fn malformed_unit_escapes_are_harmless() {
+        assert_eq!(
+            unit_app_name(r"app-a\xzz-1.scope").as_deref(),
+            Some(r"a\xzz")
+        );
+        assert_eq!(unit_app_name(r"app-a\x2-1.scope").as_deref(), Some(r"a\x2"));
+        assert_eq!(unit_app_name(r"app-a\xé-1.scope").as_deref(), Some(r"a\xé"));
+        assert_eq!(unit_app_name(r"app-a\xff-1.scope"), None);
     }
 
     #[test]

@@ -50,6 +50,10 @@ pub enum Icon {
 #[derive(Clone, Debug, PartialEq)]
 pub struct Item {
     pub id: ItemId,
+    /// The `Id` property as the app sent it.
+    pub app_id: String,
+    /// The systemd unit of the app's process.
+    pub unit: Option<String>,
     pub title: String,
     pub status: Status,
     pub icon: Icon,
@@ -140,6 +144,8 @@ impl Item {
         let theme = string(props, "IconThemePath");
         Item {
             id,
+            app_id: string(props, "Id"),
+            unit: None,
             title,
             status: Status::parse(&string(props, "Status")),
             icon: icon_prop(props, "IconName", "IconPixmap")
@@ -272,6 +278,7 @@ mod tests {
             ("ItemIsMenu", true.into()),
         ]);
         assert_eq!(i.title, "nm");
+        assert_eq!(i.app_id, "nm");
         assert_eq!(i.status, Status::NeedsAttention);
         assert_eq!(i.icon, Icon::Name("nm-signal-75".into()));
         assert!(i.is_menu);
