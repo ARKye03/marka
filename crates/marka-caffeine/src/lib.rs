@@ -2,17 +2,18 @@ mod button;
 mod state;
 
 use std::sync::Arc;
-use std::time::{Duration, Instant};
+use std::time::{Duration, SystemTime};
 
 use gpui::{AnyView, App, AppContext as _, Entity, Global, Task};
-use marka_system::{Inhibitor, Logind};
+use marka_system::{BUS_TIMEOUT, Caffeine, CaffeineStatus, bounded};
 use marka_ui::panel as exclusive;
 use marka_ui::window_slot::{self, WindowSlot};
+use smol::channel::{Sender, unbounded};
 
 use crate::button::{CaffeineButton, Menu};
 use crate::state::{CaffeineState, Preset};
 
-const TICK: Duration = Duration::from_secs(60);
+const MINUTE: Duration = Duration::from_secs(60);
 
 /// Where the bar button sits, so the popover opens under it.
 #[derive(Clone, Copy, Default)]
@@ -21,54 +22,54 @@ pub(crate) struct Anchor {
     pub viewport_w: f32,
 }
 
-#[derive(Default)]
-pub(crate) struct Model {
-    pub state: CaffeineState,
-    pub available: bool,
-}
-
 pub(crate) struct Services {
-    model: Entity<Model>,
+    model: Entity<CaffeineState>,
     button: Entity<CaffeineButton>,
-    logind: Option<Arc<Logind>>,
-    inhibitor: Option<Inhibitor>,
-    timer: Option<Task<()>>,
+    daemon: Option<Daemon>,
+    ticker: Option<Task<()>>,
     pub popover: WindowSlot<Menu>,
     pub anchor: Anchor,
 }
 
 impl Global for Services {}
 
+#[derive(Clone)]
+struct Daemon {
+    client: Arc<Caffeine>,
+    /// Makes the status be read again.
+    refresh: Sender<()>,
+}
+
 pub fn init(cx: &mut App) {
     install(cx);
     button::bind_keys(cx);
     exclusive::register_panel(cx, "caffeine", close_popover);
-    let model = cx.global::<Services>().model.clone();
     cx.spawn(async move |cx| {
-        let logind = match Logind::connect().await {
-            Ok(l) => Arc::new(l),
-            Err(e) => return log::warn!("logind unavailable; caffeine disabled: {e}"),
+        let client = match Caffeine::connect().await {
+            Ok(c) => Arc::new(c),
+            Err(e) => return log::warn!("session bus unavailable; caffeine disabled: {e}"),
         };
-        cx.update(|cx| {
-            cx.global_mut::<Services>().logind = Some(logind);
-            model.update(cx, |m, cx| {
-                m.available = true;
-                cx.notify();
-            });
-        });
+        let (refresh, refreshes) = unbounded();
+        let daemon = Daemon {
+            client: client.clone(),
+            refresh,
+        };
+        cx.update(|cx| cx.global_mut::<Services>().daemon = Some(daemon));
+        client
+            .follow(refreshes, |status| cx.update(|cx| report(cx, status)))
+            .await;
     })
     .detach();
 }
 
 fn install(cx: &mut App) {
-    let model = cx.new(|_| Model::default());
+    let model = cx.new(|_| CaffeineState::default());
     let button = cx.new(|cx| CaffeineButton::new(model.clone(), cx));
     cx.set_global(Services {
         model,
         button,
-        logind: None,
-        inhibitor: None,
-        timer: None,
+        daemon: None,
+        ticker: None,
         popover: WindowSlot::default(),
         anchor: Anchor::default(),
     });
@@ -78,12 +79,12 @@ pub fn button(cx: &App) -> AnyView {
     cx.global::<Services>().button.clone().into()
 }
 
-pub(crate) fn model(cx: &App) -> Entity<Model> {
+pub(crate) fn model(cx: &App) -> Entity<CaffeineState> {
     cx.global::<Services>().model.clone()
 }
 
 pub(crate) fn is_active(cx: &App) -> bool {
-    model(cx).read(cx).state.is_active()
+    model(cx).read(cx).is_active()
 }
 
 fn slot(cx: &mut App) -> &mut WindowSlot<Menu> {
@@ -105,46 +106,44 @@ fn close_popover(cx: &mut App) {
     window_slot::close(cx, slot);
 }
 
-/// Restarting while active takes the new lock first, then drops the old lock and timer.
-pub(crate) fn start(cx: &mut App, preset: Preset) {
-    let Some(logind) = cx.global::<Services>().logind.clone() else {
-        return;
-    };
+/// Shows what the daemon reported, and keeps the time left fresh while a timer runs.
+fn report(cx: &mut App, status: Option<CaffeineStatus>) {
     let model = model(cx);
-    let epoch = model.update(cx, |m, _| m.state.request());
-    cx.spawn(async move |cx| {
-        let inhibitor = match logind.inhibit_idle("Marka", "Caffeine").await {
-            Ok(i) => i,
-            Err(e) => return log::warn!("caffeine: {e}"),
-        };
-        cx.update(|cx| {
-            let activated = model.update(cx, |m, cx| {
-                let activated = m.state.activate(epoch, Instant::now(), preset);
-                if activated {
-                    cx.notify();
-                }
-                activated
-            });
-            if !activated {
-                return;
-            }
-            let timer = preset.duration().map(|_| timer(model.clone(), cx));
-            let s = cx.global_mut::<Services>();
-            s.inhibitor = Some(inhibitor);
-            s.timer = timer;
-        });
-    })
-    .detach();
+    let until = model.update(cx, |state, cx| {
+        *state = CaffeineState(status);
+        cx.notify();
+        state.until()
+    });
+    let ticker = until.map(|until| ticker(model, until, cx));
+    cx.global_mut::<Services>().ticker = ticker;
+}
+
+pub(crate) fn start(cx: &mut App, preset: Preset) {
+    request(cx, async move |c| c.start(preset.duration()).await);
 }
 
 pub(crate) fn stop(cx: &mut App) {
-    let s = cx.global_mut::<Services>();
-    s.inhibitor = None;
-    s.timer = None;
-    model(cx).update(cx, |m, cx| {
-        m.state.stop();
-        cx.notify();
-    });
+    request(cx, async |c| c.stop().await);
+}
+
+/// The daemon announces the result; only a failure needs a fresh read.
+fn request<E: std::fmt::Display + 'static>(
+    cx: &mut App,
+    call: impl AsyncFnOnce(&Caffeine) -> Result<(), E> + 'static,
+) {
+    let Some(daemon) = cx.global::<Services>().daemon.clone() else {
+        return;
+    };
+    if !model(cx).read(cx).is_available() {
+        return;
+    }
+    cx.spawn(async move |_| {
+        if let Err(e) = bounded(BUS_TIMEOUT, call(&daemon.client)).await {
+            log::warn!("caffeine: {e}");
+            let _ = daemon.refresh.try_send(());
+        }
+    })
+    .detach();
 }
 
 pub(crate) fn toggle(cx: &mut App) {
@@ -155,40 +154,18 @@ pub(crate) fn toggle(cx: &mut App) {
     }
 }
 
-fn wake_delay(until: Instant, now: Instant) -> Duration {
-    until.saturating_duration_since(now).min(TICK)
+/// Time until the label's minutes change; `None` once the end has passed.
+fn label_delay(until: SystemTime, now: SystemTime) -> Option<Duration> {
+    let left = until.duration_since(now).ok().filter(|d| !d.is_zero())?;
+    let over = Duration::from_nanos((left.as_nanos() % MINUTE.as_nanos()) as u64);
+    Some(if over.is_zero() { MINUTE } else { over })
 }
 
-/// Acts through the model and the `Services` global so it keeps working with the popover closed.
-/// Dropping the returned task cancels it.
-fn timer(model: Entity<Model>, cx: &mut App) -> Task<()> {
+fn ticker(model: Entity<CaffeineState>, until: SystemTime, cx: &mut App) -> Task<()> {
     cx.spawn(async move |cx| {
-        loop {
-            let Some(until) = model.read_with(cx, |m, _| m.state.until()) else {
-                return;
-            };
-            cx.background_executor()
-                .timer(wake_delay(until, Instant::now()))
-                .await;
-            let expired = cx.update(|cx| {
-                let expired = model.update(cx, |m, cx| {
-                    let expired = m.state.expire_if_due(Instant::now());
-                    cx.notify();
-                    expired
-                });
-                if expired {
-                    let s = cx.global_mut::<Services>();
-                    s.inhibitor = None;
-                    // Detached rather than dropped: this is the running task.
-                    if let Some(t) = s.timer.take() {
-                        t.detach();
-                    }
-                }
-                expired
-            });
-            if expired {
-                return;
-            }
+        while let Some(delay) = label_delay(until, SystemTime::now()) {
+            cx.background_executor().timer(delay).await;
+            model.update(cx, |_, cx| cx.notify());
         }
     })
 }
@@ -200,22 +177,45 @@ mod tests {
     use super::*;
 
     #[test]
-    fn wake_delay_caps_and_saturates() {
-        let now = Instant::now();
+    fn label_refreshes_when_the_minute_changes() {
+        let now = SystemTime::UNIX_EPOCH;
         let secs = Duration::from_secs;
-        assert_eq!(wake_delay(now + secs(3600), now), secs(60));
-        assert_eq!(wake_delay(now + secs(20), now), secs(20));
-        assert_eq!(wake_delay(now, now + secs(5)), Duration::ZERO);
+        assert_eq!(label_delay(now + secs(3600), now), Some(secs(60)));
+        assert_eq!(label_delay(now + secs(3610), now), Some(secs(10)));
+        assert_eq!(label_delay(now + secs(20), now), Some(secs(20)));
+        assert_eq!(label_delay(now, now), None);
+        assert_eq!(label_delay(now, now + secs(5)), None);
     }
 
     #[gpui::test]
-    fn toggle_without_logind_is_noop(cx: &mut TestAppContext) {
+    fn nothing_starts_while_unavailable(cx: &mut TestAppContext) {
         cx.update(|cx| {
             install(cx);
             toggle(cx);
             assert!(!is_active(cx));
             start(cx, Preset::Min15);
             assert!(!is_active(cx));
+        });
+    }
+
+    #[gpui::test]
+    fn losing_the_daemon_turns_the_button_off(cx: &mut TestAppContext) {
+        cx.update(|cx| {
+            install(cx);
+            let until = SystemTime::now() + Duration::from_secs(900);
+            report(
+                cx,
+                Some(CaffeineStatus {
+                    active: true,
+                    until: Some(until),
+                }),
+            );
+            assert!(is_active(cx));
+            assert!(cx.global::<Services>().ticker.is_some());
+            report(cx, None);
+            assert!(!is_active(cx));
+            assert!(!model(cx).read(cx).is_available());
+            assert!(cx.global::<Services>().ticker.is_none());
         });
     }
 

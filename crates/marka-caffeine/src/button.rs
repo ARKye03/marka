@@ -1,4 +1,4 @@
-use std::time::{Duration, Instant};
+use std::time::{Duration, SystemTime};
 
 use gpui::{
     App, AppContext as _, Bounds, Context, Entity, FocusHandle, IntoElement, KeyBinding,
@@ -15,8 +15,8 @@ use marka_ui::popover::{menu_item, menu_label};
 use marka_ui::theme::ActiveTheme;
 use marka_ui::widgets::icon_button_state;
 
-use crate::state::Preset;
-use crate::{Anchor, Model, Services};
+use crate::state::{CaffeineState, Preset};
+use crate::{Anchor, Services};
 
 actions!(caffeine, [Close]);
 
@@ -33,12 +33,12 @@ pub(crate) fn bind_keys(cx: &mut App) {
 }
 
 pub(crate) struct CaffeineButton {
-    model: Entity<Model>,
+    model: Entity<CaffeineState>,
     _sub: Subscription,
 }
 
 impl CaffeineButton {
-    pub fn new(model: Entity<Model>, cx: &mut Context<Self>) -> Self {
+    pub fn new(model: Entity<CaffeineState>, cx: &mut Context<Self>) -> Self {
         let sub = cx.observe(&model, |_, _, cx| cx.notify());
         Self { model, _sub: sub }
     }
@@ -48,8 +48,8 @@ impl Render for CaffeineButton {
     fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let t = cx.theme().clone();
         let (active, available) = {
-            let m = self.model.read(cx);
-            (m.state.is_active(), m.available)
+            let state = self.model.read(cx);
+            (state.is_active(), state.is_available())
         };
         let anchor = canvas(
             |bounds, window, cx| {
@@ -121,7 +121,7 @@ pub(crate) fn open_popover(cx: &mut App) -> Task<gpui::Result<WindowHandle<Menu>
 }
 
 pub(crate) struct Menu {
-    model: Entity<Model>,
+    model: Entity<CaffeineState>,
     focus: FocusHandle,
     /// Deactivation closes only after the first activation: one can arrive on map
     /// before the compositor grants focus.
@@ -132,7 +132,11 @@ pub(crate) struct Menu {
 }
 
 impl Menu {
-    pub(crate) fn new(model: Entity<Model>, window: &mut Window, cx: &mut Context<Self>) -> Self {
+    pub(crate) fn new(
+        model: Entity<CaffeineState>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Self {
         let focus = cx.focus_handle();
         window.focus(&focus, cx);
         clear_stale_pointer(window, cx);
@@ -188,8 +192,8 @@ impl Render for Menu {
             self.dismiss_unless_hovered(window, cx);
         }
         let t = cx.theme().clone();
-        let state = self.model.read(cx).state.clone();
-        let mut rows = vec![menu_label(&t, state.label(Instant::now())).into_any_element()];
+        let state = *self.model.read(cx);
+        let mut rows = vec![menu_label(&t, state.label(SystemTime::now())).into_any_element()];
         for preset in Preset::ALL {
             rows.push(
                 menu_item(

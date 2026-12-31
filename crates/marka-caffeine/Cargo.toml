@@ -9,6 +9,7 @@ log.workspace = true
 marka-ui = { path = "../marka-ui" }
 marka-i18n = { path = "../marka-i18n" }
 marka-system = { path = "../marka-system" }
+smol.workspace = true
 
 [dev-dependencies]
 marka-i18n = { path = "../marka-i18n", features = ["test-util"] }

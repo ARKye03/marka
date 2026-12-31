@@ -1,6 +1,7 @@
-use std::time::{Duration, Instant};
+use std::time::{Duration, SystemTime};
 
 use marka_i18n::{Msg, tr, trf};
+use marka_system::CaffeineStatus;
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub(crate) enum Preset {
@@ -42,59 +43,31 @@ impl Preset {
     }
 }
 
-/// `epoch` lets a late async result be discarded once a newer request or stop happened.
-#[derive(Clone, Debug, Default)]
-pub(crate) struct CaffeineState {
-    epoch: u64,
-    active: bool,
-    until: Option<Instant>,
-}
+/// What the daemon last reported; `None` when it can't be reached.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(crate) struct CaffeineState(pub(crate) Option<CaffeineStatus>);
 
 impl CaffeineState {
-    pub(crate) fn request(&mut self) -> u64 {
-        self.epoch += 1;
-        self.epoch
-    }
-
-    pub(crate) fn activate(&mut self, epoch: u64, now: Instant, preset: Preset) -> bool {
-        if epoch != self.epoch {
-            return false;
-        }
-        self.active = true;
-        self.until = preset.duration().map(|d| now + d);
-        true
-    }
-
-    pub(crate) fn stop(&mut self) {
-        self.active = false;
-        self.until = None;
-        self.epoch += 1;
-    }
-
-    pub(crate) fn expire_if_due(&mut self, now: Instant) -> bool {
-        if self.active && self.until.is_some_and(|u| u <= now) {
-            self.stop();
-            return true;
-        }
-        false
+    pub(crate) fn is_available(&self) -> bool {
+        self.0.is_some()
     }
 
     pub(crate) fn is_active(&self) -> bool {
-        self.active
+        self.0.is_some_and(|s| s.active)
     }
 
-    pub(crate) fn until(&self) -> Option<Instant> {
-        self.until
+    pub(crate) fn until(&self) -> Option<SystemTime> {
+        self.0.filter(|s| s.active)?.until
     }
 
-    pub(crate) fn label(&self, now: Instant) -> String {
-        if !self.active {
+    pub(crate) fn label(&self, now: SystemTime) -> String {
+        if !self.is_active() {
             return tr(Msg::QuickmenuOff).into();
         }
-        let Some(until) = self.until else {
+        let Some(until) = self.until() else {
             return tr(Msg::QuickmenuOn).into();
         };
-        let secs = until.saturating_duration_since(now).as_secs_f64();
+        let secs = until.duration_since(now).unwrap_or_default().as_secs_f64();
         if secs < 60.0 {
             return tr(Msg::CaffeineOffInUnderMin).into();
         }
@@ -109,85 +82,61 @@ impl CaffeineState {
 
 #[cfg(test)]
 mod tests {
-    use std::time::{Duration, Instant};
+    use std::time::{Duration, UNIX_EPOCH};
 
     use super::*;
 
     const MIN: Duration = Duration::from_secs(60);
+    const NOW: SystemTime = UNIX_EPOCH;
 
-    fn active(preset: Preset, now: Instant) -> CaffeineState {
-        let mut s = CaffeineState::default();
-        let e = s.request();
-        assert!(s.activate(e, now, preset));
-        s
+    fn on(until: Option<SystemTime>) -> CaffeineState {
+        CaffeineState(Some(CaffeineStatus {
+            active: true,
+            until,
+        }))
     }
 
     #[test]
-    fn restart_replaces_epoch() {
-        let now = Instant::now();
-        let mut s = CaffeineState::default();
-        let e1 = s.request();
-        assert!(s.activate(e1, now, Preset::Min15));
-        let e2 = s.request();
-        assert!(s.activate(e2, now, Preset::Hour1));
-        assert_eq!(s.until(), Some(now + 60 * MIN));
-        assert_ne!(e1, e2);
-    }
+    fn reported_status_decides_what_shows() {
+        let unreachable = CaffeineState::default();
+        assert!(!unreachable.is_available());
+        assert!(!unreachable.is_active());
 
-    #[test]
-    fn stale_activate_ignored() {
-        let now = Instant::now();
-        let mut s = CaffeineState::default();
-        let e = s.request();
-        s.stop();
-        assert!(!s.activate(e, now, Preset::Indefinite));
-        assert!(!s.is_active());
-    }
+        let off = CaffeineState(Some(CaffeineStatus {
+            active: false,
+            until: None,
+        }));
+        assert!(off.is_available());
+        assert!(!off.is_active());
 
-    #[test]
-    fn expiry_turns_off() {
-        let now = Instant::now();
-        let mut s = active(Preset::Min15, now);
-        assert!(!s.expire_if_due(now + 14 * MIN));
-        assert!(s.is_active());
-        assert!(s.expire_if_due(now + 15 * MIN));
-        assert!(!s.is_active());
-
-        let mut s = active(Preset::Indefinite, now);
-        assert!(!s.expire_if_due(now + 1000 * 60 * MIN));
-        assert!(s.is_active());
+        let timed = on(Some(NOW + 15 * MIN));
+        assert!(timed.is_available());
+        assert!(timed.is_active());
+        assert_eq!(timed.until(), Some(NOW + 15 * MIN));
     }
 
     #[test]
     fn label_edges() {
-        let now = Instant::now();
-        assert_eq!(CaffeineState::default().label(now), "Off");
-        assert_eq!(active(Preset::Indefinite, now).label(now), "On");
+        assert_eq!(CaffeineState::default().label(NOW), "Off");
+        assert_eq!(on(None).label(NOW), "On");
 
-        let s = active(Preset::Min15, now);
-        assert_eq!(s.label(now), "Off in 15 min");
-        let until = s.until().unwrap();
-        let left = |d: Duration| s.label(until - d);
+        let left = |d: Duration| on(Some(NOW + d)).label(NOW);
+        assert_eq!(left(15 * MIN), "Off in 15 min");
         assert_eq!(left(42 * MIN), "Off in 42 min");
         assert_eq!(left(42 * MIN + Duration::from_secs(1)), "Off in 43 min");
         assert_eq!(left(Duration::from_secs(59)), "Off in <1 min");
         assert_eq!(left(120 * MIN), "Off in 2 h");
         assert_eq!(left(65 * MIN), "Off in 1 h 5 min");
-        assert_eq!(s.label(until + 5 * MIN), "Off in <1 min");
+        assert_eq!(on(Some(NOW)).label(NOW + 5 * MIN), "Off in <1 min");
     }
 
     #[test]
     fn labels_spanish() {
         marka_i18n::with_lang(marka_i18n::Lang::Es, || {
-            let now = Instant::now();
-            assert_eq!(CaffeineState::default().label(now), "Desactivado");
-            let s = active(Preset::Min15, now);
-            let until = s.until().unwrap();
-            assert_eq!(s.label(until - 65 * MIN), "Se apaga en 1 h 5 min");
-            assert_eq!(
-                s.label(until - Duration::from_secs(59)),
-                "Se apaga en <1 min"
-            );
+            assert_eq!(CaffeineState::default().label(NOW), "Desactivado");
+            let left = |d: Duration| on(Some(NOW + d)).label(NOW);
+            assert_eq!(left(65 * MIN), "Se apaga en 1 h 5 min");
+            assert_eq!(left(Duration::from_secs(59)), "Se apaga en <1 min");
             assert_eq!(Preset::Hour2.label(), "2 horas");
             assert_eq!(Preset::Indefinite.label(), "Indefinidamente");
         });

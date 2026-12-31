@@ -4435,6 +4435,7 @@ dependencies = [
  "marka-settings",
  "marka-system",
  "marka-ui",
+ "smol",
 ]
 
 [[package]]

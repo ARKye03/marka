@@ -4,6 +4,7 @@ use smol::stream::{Stream, StreamExt};
 use zbus::Connection;
 
 use crate::bounded::{BUS_TIMEOUT, bounded};
+use crate::systemd;
 
 pub const NAME: &str = "org.marka.Clipboard";
 pub const PATH: &str = "/org/marka/Clipboard";
@@ -194,16 +195,6 @@ trait Daemon {
     fn changed(&self) -> zbus::Result<()>;
 }
 
-#[zbus::proxy(
-    interface = "org.freedesktop.systemd1.Manager",
-    default_service = "org.freedesktop.systemd1",
-    default_path = "/org/freedesktop/systemd1",
-    gen_blocking = false
-)]
-trait Systemd {
-    fn start_unit(&self, name: &str, mode: &str) -> zbus::Result<zbus::zvariant::OwnedObjectPath>;
-}
-
 pub struct Clipboard {
     conn: Connection,
     proxy: DaemonProxy<'static>,
@@ -291,11 +282,7 @@ impl Clipboard {
 
     pub async fn start_daemon(&self) -> zbus::Result<()> {
         log::info!("clipboard: start {UNIT}");
-        SystemdProxy::new(&self.conn)
-            .await?
-            .start_unit(UNIT, "replace")
-            .await?;
-        Ok(())
+        systemd::start_unit(&self.conn, UNIT).await
     }
 
     pub async fn changes(&self) -> zbus::Result<impl Stream<Item = ()> + Unpin + use<>> {
@@ -315,19 +302,15 @@ impl Clipboard {
 #[cfg(test)]
 mod tests {
     use std::collections::HashMap;
-    use std::future::Future;
-    use std::io::{BufRead, BufReader, ErrorKind};
-    use std::process::{Child, Command, Stdio};
     use std::sync::atomic::{AtomicBool, Ordering};
     use std::sync::{Arc, Mutex};
-    use std::time::Duration;
 
     use smol::stream::StreamExt;
-    use zbus::connection::Builder;
     use zbus::fdo;
     use zbus::object_server::SignalEmitter;
 
     use super::*;
+    use crate::testbus::{PrivateBus, quiet, within};
 
     use ClipState::*;
 
@@ -468,73 +451,6 @@ mod tests {
         assert!(!is_down(&zbus::Error::NameTaken));
     }
 
-    struct PrivateBus {
-        address: String,
-        child: Child,
-        _dir: tempfile::TempDir,
-    }
-
-    impl PrivateBus {
-        fn start() -> Option<PrivateBus> {
-            let dir = tempfile::tempdir().expect("tempdir");
-            let socket = dir.path().join("bus");
-            let config = dir.path().join("bus.conf");
-            std::fs::write(
-                &config,
-                format!(
-                    "<busconfig><type>session</type><listen>unix:path={}</listen>\
-                     <auth>EXTERNAL</auth><policy context=\"default\">\
-                     <allow send_destination=\"*\" eavesdrop=\"true\"/>\
-                     <allow eavesdrop=\"true\"/><allow own=\"*\"/></policy></busconfig>",
-                    socket.display()
-                ),
-            )
-            .expect("write bus config");
-            let mut child = match Command::new("dbus-daemon")
-                .arg("--nofork")
-                .arg("--print-address=1")
-                .arg("--config-file")
-                .arg(&config)
-                .stdout(Stdio::piped())
-                .stderr(Stdio::null())
-                .env_remove("DBUS_SESSION_BUS_ADDRESS")
-                .spawn()
-            {
-                Ok(c) => c,
-                Err(e) if e.kind() == ErrorKind::NotFound => {
-                    eprintln!("skipping: dbus-daemon not found");
-                    return None;
-                }
-                Err(e) => panic!("dbus-daemon failed to start: {e}"),
-            };
-            let mut address = String::new();
-            let read =
-                BufReader::new(child.stdout.take().expect("piped stdout")).read_line(&mut address);
-            let address = address.trim().to_owned();
-            if read.is_err() || address.is_empty() {
-                let _ = child.kill();
-                let _ = child.wait();
-                panic!("dbus-daemon printed no address");
-            }
-            Some(PrivateBus {
-                address,
-                child,
-                _dir: dir,
-            })
-        }
-
-        async fn connect(&self) -> zbus::Result<Connection> {
-            Builder::address(self.address.as_str())?.build().await
-        }
-    }
-
-    impl Drop for PrivateBus {
-        fn drop(&mut self) {
-            let _ = self.child.kill();
-            let _ = self.child.wait();
-        }
-    }
-
     type Put = Option<(String, Vec<u8>)>;
     type Row = (i64, i64, bool, String, String, u64);
     type Items = Arc<Mutex<HashMap<i64, Vec<(String, Vec<u8>)>>>>;
@@ -652,23 +568,6 @@ mod tests {
             .await
             .expect("interface");
         Fake::changed(iface.signal_emitter()).await.expect("emit");
-    }
-
-    async fn within<T>(f: impl Future<Output = T>) -> T {
-        smol::future::or(async { Some(f.await) }, async {
-            smol::Timer::after(Duration::from_secs(10)).await;
-            None
-        })
-        .await
-        .expect("timed out")
-    }
-
-    async fn quiet(s: &mut (impl Stream<Item = ()> + Unpin)) -> bool {
-        smol::future::or(async { s.next().await.is_none() }, async {
-            smol::Timer::after(Duration::from_millis(300)).await;
-            true
-        })
-        .await
     }
 
     #[test]
