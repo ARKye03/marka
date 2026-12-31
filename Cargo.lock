@@ -4438,6 +4438,18 @@ dependencies = [
 ]
 
 [[package]]
+name = "marka-caffeined"
+version = "0.1.0"
+dependencies = [
+ "env_logger",
+ "log",
+ "marka-system",
+ "smol",
+ "tempfile",
+ "zbus 5.19.0",
+]
+
+[[package]]
 name = "marka-capture"
 version = "0.1.0"
 dependencies = [

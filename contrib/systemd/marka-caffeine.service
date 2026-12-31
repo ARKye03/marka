@@ -1,0 +1,13 @@
+[Unit]
+Description=Marka caffeine daemon
+PartOf=graphical-session.target
+After=graphical-session.target
+StartLimitIntervalSec=0
+
+[Service]
+ExecStart=%h/.local/bin/marka-caffeine
+Restart=on-failure
+RestartSec=2
+# Holds the saved state: kept across restarts and crashes, removed on stop.
+RuntimeDirectory=marka-caffeine
+RuntimeDirectoryPreserve=restart

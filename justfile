@@ -5,9 +5,9 @@ bindir := prefix / "bin"
 bin := bindir / "marka"
 appdir := env("XDG_DATA_HOME", env("HOME") / ".local/share") / "applications"
 unitdir := env("XDG_CONFIG_HOME", env("HOME") / ".config") / "systemd/user"
-packages := "marka marka-clip marka-wall marka-net marka-bluez marka-lock marka-idle"
-bins := "marka marka-clip marka-wall marka-net marka-bt marka-lock marka-idle"
-daemons := "marka marka-clip marka-wall marka-idle"
+packages := "marka marka-clip marka-wall marka-net marka-bluez marka-lock marka-idle marka-caffeined"
+bins := "marka marka-clip marka-wall marka-net marka-bt marka-lock marka-idle marka-caffeine"
+daemons := "marka marka-clip marka-wall marka-idle marka-caffeine"
 # Forge for dev builds when installed; release builds stay on cargo
 dev_cargo := env("DEV_CARGO", `command -v rforge || echo cargo`)
 

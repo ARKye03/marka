@@ -5,5 +5,5 @@ post_install() {
 }
 
 post_upgrade() {
-	echo "Restart running daemons: systemctl --user try-restart marka marka-clip marka-wall marka-idle"
+	echo "Restart running daemons: systemctl --user try-restart marka marka-clip marka-wall marka-idle marka-caffeine"
 }

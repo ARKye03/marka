@@ -29,6 +29,7 @@ Set `PREFIX` to install somewhere other than `~/.local`. Start the shell itself 
 | `marka-clip` | Clipboard history daemon and CLI ([README](crates/marka-clip/README.md)) |
 | `marka-wall` | Wallpaper daemon |
 | `marka-idle` | Dims, locks and sleeps on idle |
+| `marka-caffeine` | Keeps the session awake while caffeine is on. Not enabled by hand; `marka` controls it. |
 | `marka-lock` | Lock screen on `ext-session-lock` |
 | `marka-net` | Network CLI |
 | `marka-bt` | Bluetooth CLI ([README](crates/marka-bluez/README.md)) |

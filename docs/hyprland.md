@@ -84,7 +84,7 @@ hl.bind("SUPER + CTRL + Print", hl.dsp.exec_cmd("marka capture stop"))
 
 - `volume up|down` and `brightness up|down` take an optional percent (default 5).
 - `marka capture [screen|window|region|stop] [--record] [--delay N]`; bare `capture` opens the toolbar.
-- `just install` puts `marka`, `marka-clip`, `marka-wall`, `marka-net`, `marka-bt`, `marka-lock` and `marka-idle` in `$PREFIX/bin` (default `~/.local/bin`) and the `marka-clip`/`marka-wall`/`marka-idle` units in `~/.config/systemd/user/`.
+- `just install` puts `marka`, `marka-clip`, `marka-wall`, `marka-net`, `marka-bt`, `marka-lock`, `marka-idle` and `marka-caffeine` in `$PREFIX/bin` (default `~/.local/bin`) and the `marka-clip`/`marka-wall`/`marka-idle`/`marka-caffeine` units in `~/.config/systemd/user/`.
 - First time: `systemctl --user enable --now marka-clip.service marka-wall.service marka-idle.service`.
 - `just reload` reinstalls, restarts running daemons and restarts the shell.
 
