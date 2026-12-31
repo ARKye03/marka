@@ -26,50 +26,59 @@ pub(crate) fn init(cx: &mut App) {
     cx.set_global(Focuser(comp));
 }
 
-/// The window to focus for `n`: the most recently used one of the app that sent it.
-fn target(n: &Notification, windows: &[Window], apps: &[Arc<AppEntry>]) -> Option<String> {
+/// The window to focus for `n`: of the app that sent it, the active one or else the most recent.
+fn target(
+    n: &Notification,
+    windows: &[Window],
+    active: Option<&str>,
+    apps: &[Arc<AppEntry>],
+) -> Option<String> {
     let matcher = Matcher::new(apps);
-    let app = |name: &str| {
-        let entry = matcher.lookup(name, "").or_else(|| {
-            let named = |e: &&Arc<AppEntry>| e.name.eq_ignore_ascii_case(name);
-            apps.iter().find(named).cloned()
-        });
-        match entry {
-            Some(e) => AppKey::Desktop(e.id.clone()),
-            None => AppKey::Class(name.to_lowercase()),
-        }
+    let entries = |name: &str| match matcher.lookup(name, "") {
+        Some(e) => vec![e],
+        None => apps
+            .iter()
+            .filter(|e| e.name.eq_ignore_ascii_case(name))
+            .cloned()
+            .collect(),
     };
-    let window = |app: &AppKey| {
+    let window = |name: &str| {
+        let (found, class) = (entries(name), name.to_lowercase());
         windows
             .iter()
-            .filter(|w| matcher.key(&w.class, &w.initial_class).0 == *app)
-            .min_by_key(|w| w.focus_history)
+            .filter(|w| match matcher.key(&w.class, &w.initial_class).0 {
+                AppKey::Desktop(id) => found.iter().any(|e| e.id == id),
+                AppKey::Class(c) => found.is_empty() && c == class,
+            })
+            .min_by_key(|w| (active != Some(w.id.as_str()), w.focus_history))
             .map(|w| w.id.clone())
     };
 
+    // An id can itself end in `.desktop`, e.g. `org.telegram.desktop`, so the raw hint goes first.
     let hint = n.desktop_entry.as_deref().unwrap_or_default();
-    let hint = hint.strip_suffix(".desktop").unwrap_or(hint);
-    let sent_as: Vec<AppKey> = [hint, &n.app_name]
-        .into_iter()
-        .filter(|name| !name.is_empty())
-        .map(app)
-        .collect();
-    if let Some(id) = sent_as.iter().find_map(window) {
+    let stem = hint.strip_suffix(".desktop").unwrap_or(hint);
+    let sent_as = [hint, stem, &n.app_name];
+    let names = || sent_as.into_iter().filter(|name| !name.is_empty());
+    if let Some(id) = names().find_map(window) {
         return Some(id);
     }
-    // An app started from a terminal can share the terminal's unit, so a known app never uses it.
-    if sent_as.iter().any(|a| matches!(a, AppKey::Desktop(_))) {
+    // An app started from a terminal can share the terminal's unit, so a known app never uses it,
+    // unless it runs inside the terminal's window.
+    if names().flat_map(entries).any(|e| !e.terminal) {
         return None;
     }
-    window(&app(&unit_app_name(n.sender_unit.as_deref()?)?))
+    window(&unit_app_name(n.sender_unit.as_deref()?)?)
 }
 
 /// `true` when the app has a window, which then has focus.
 async fn focus(comp: &Compositor, n: &Notification, apps: &[Arc<AppEntry>]) -> io::Result<bool> {
-    let Some(id) = target(n, &comp.windows().await?, apps) else {
+    let windows = comp.windows().await?;
+    // Read last: the default action can make the app raise the right window itself.
+    let active = comp.bar_state().await?.active_id;
+    let Some(id) = target(n, &windows, active.as_deref(), apps) else {
         return Ok(false);
     };
-    if comp.bar_state().await?.active_id.as_ref() != Some(&id) {
+    if active.as_ref() != Some(&id) {
         comp.dispatch(&Action::FocusWindow(id)).await?;
     }
     Ok(true)
@@ -163,7 +172,7 @@ mod tests {
     }
 
     fn found(n: Notification, windows: &[Window]) -> Option<String> {
-        target(&n, windows, &apps())
+        target(&n, windows, None, &apps())
     }
 
     #[test]
@@ -207,6 +216,39 @@ mod tests {
     }
 
     #[test]
+    fn unit_finds_the_terminal_of_a_terminal_app() {
+        let src = "[Desktop Entry]\nType=Application\nName=ncspot\nExec=ncspot\nTerminal=true\n";
+        let mut apps = apps();
+        apps.push(Arc::new(parse_entry("ncspot", src, "fht").unwrap()));
+        let n = sent(None, "ncspot", Some(ZELLIJ_UNIT));
+        assert_eq!(
+            target(&n, &windows(), None, &apps).as_deref(),
+            Some("terminal")
+        );
+    }
+
+    #[test]
+    fn hint_ending_in_desktop_matches_by_class() {
+        let open = [window("telegram", "org.telegram.desktop", 0)];
+        let n = sent(Some("org.telegram.desktop"), "whatever", None);
+        assert_eq!(target(&n, &open, None, &[]).as_deref(), Some("telegram"));
+    }
+
+    #[test]
+    fn every_app_with_the_name_is_tried() {
+        let apps = [
+            app("code", "Visual Studio Code"),
+            app("com.visualstudio.code-oss", "Visual Studio Code"),
+        ];
+        let n = sent(None, "Visual Studio Code", None);
+        for class in ["code", "com.visualstudio.code-oss"] {
+            let open = [window("editor", class, 0)];
+            let got = target(&n, &open, None, &apps);
+            assert_eq!(got.as_deref(), Some("editor"), "{class}");
+        }
+    }
+
+    #[test]
     fn window_without_a_desktop_entry_matches_by_class() {
         let open = [window("game", "MyGame", 0)];
         let n = sent(None, "mygame", None);
@@ -223,6 +265,19 @@ mod tests {
         ];
         let n = sent(Some("brave-browser"), "Brave", None);
         assert_eq!(found(n, &open).as_deref(), Some("recent"));
+    }
+
+    #[test]
+    fn focused_window_of_the_app_is_kept() {
+        let open = [
+            window("recent", "brave-browser", 0),
+            window("raised", "brave-browser", 1),
+            window("terminal", "dev.zellij.Zellij", 2),
+        ];
+        let n = sent(Some("brave-browser"), "Brave", None);
+        let got = |active| target(&n, &open, Some(active), &apps());
+        assert_eq!(got("raised").as_deref(), Some("raised"));
+        assert_eq!(got("terminal").as_deref(), Some("recent"));
     }
 
     #[test]
