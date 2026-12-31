@@ -1,6 +1,7 @@
 pub mod calendar;
 pub mod card;
 mod center;
+mod focus;
 mod popup_view;
 pub mod popups;
 pub mod store;
@@ -23,6 +24,7 @@ impl Global for Services {}
 
 pub fn init(cx: &mut App) {
     store::init(cx);
+    focus::init(cx);
     center::bind_keys(cx);
     cx.set_global(Services::default());
     commands::register_window(cx, "notifications", toggle);
