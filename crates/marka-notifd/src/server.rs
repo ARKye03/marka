@@ -150,15 +150,17 @@ impl Notifications {
         #[zbus(header)] header: Header<'_>,
         #[zbus(connection)] conn: &Connection,
     ) -> u32 {
-        let _order = self.order.lock().await;
         let h = hints::parse(&hints);
         let sender = header.sender().map(|s| s.as_str());
-        // Before the reply: `notify-send` exits as soon as it gets one.
-        let ((app_icon, image), sender_unit) = smol::future::zip(
-            load_icons(self::app_icon(&app_icon), h.image),
-            sender_unit(conn, sender),
-        )
-        .await;
+        let icons = async {
+            let order = self.order.lock().await;
+            let icons = load_icons(self::app_icon(&app_icon), h.image).await;
+            (order, icons)
+        };
+        // Before the reply: `notify-send` exits as soon as it gets one. Not behind `order`:
+        // an app that wants no reply can be gone by its turn.
+        let ((_order, (app_icon, image)), sender_unit) =
+            smol::future::zip(icons, sender_unit(conn, sender)).await;
         let (id, replaced) = lock(&self.ids).resolve(replaces_id);
         let mut n = Notification {
             id,
@@ -424,6 +426,46 @@ mod tests {
             let app = bus.connect().await.unwrap();
             let proxy = NotificationsProxy::new(&app).await.unwrap();
             simple(&proxy, 0, "x").await;
+            let Event::Notified { n, .. } = rx.recv().await.unwrap() else {
+                panic!("expected Notified");
+            };
+            let cgroup = std::fs::read_to_string("/proc/self/cgroup").unwrap();
+            assert_eq!(n.sender_unit, unit_from_cgroup(&cgroup));
+        });
+    }
+
+    #[test]
+    fn sender_unit_survives_a_sender_that_left_the_queue() {
+        let Some(bus) = TestBus::start() else { return };
+        smol::block_on(async {
+            let srv = bus.builder().unwrap().serve_at("/test", Dummy).unwrap();
+            let srv = srv.build().await.unwrap();
+            let (_server, rx) = serve(&srv, 1, []).await.unwrap();
+            srv.request_name(BUS_NAME).await.unwrap();
+            let iface = srv
+                .object_server()
+                .interface::<_, super::Notifications>(PATH)
+                .await
+                .unwrap();
+            let iface = iface.get().await;
+            let order = iface.order.lock().await;
+
+            let app = bus.connect().await.unwrap();
+            let name = app.unique_name().unwrap().to_owned();
+            let proxy = NotificationsProxy::new(&app).await.unwrap();
+            let hints = HashMap::<&str, Value<'_>>::new();
+            let args = ("app", 0u32, "", "Hi", "x", [""; 0].as_slice(), hints, -1i32);
+            proxy.inner().call_noreply("Notify", &args).await.unwrap();
+            // The lookup has finished or given up by then.
+            smol::Timer::after(SENDER_LIMIT * 2).await;
+            drop(proxy);
+            app.close().await.unwrap();
+            let dbus = DBusProxy::new(&srv).await.unwrap();
+            while dbus.name_has_owner(name.clone().into()).await.unwrap() {
+                smol::Timer::after(Duration::from_millis(5)).await;
+            }
+            drop(order);
+
             let Event::Notified { n, .. } = rx.recv().await.unwrap() else {
                 panic!("expected Notified");
             };

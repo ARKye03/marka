@@ -12,7 +12,8 @@ pub fn unit_from_cgroup(cgroup: &str) -> Option<String> {
         .find_map(|l| l.strip_prefix("0::"))?
         .rsplit('/')
         .find(|s| s.ends_with(".scope") || s.ends_with(".service"))
-        .map(str::to_owned)
+        // systemd puts one `_` before names that could clash with cgroup files, like `io.*`.
+        .map(|s| s.strip_prefix('_').unwrap_or(s).to_owned())
 }
 
 /// The systemd unit of the process behind `bus_name`.
@@ -47,6 +48,14 @@ mod tests {
         assert_eq!(
             unit("1:name=systemd:/old.scope\n0::/new.scope\n").as_deref(),
             Some("new.scope")
+        );
+        assert_eq!(
+            unit(&format!("0::{slices}/_io.github.Foo.service\n")).as_deref(),
+            Some("io.github.Foo.service")
+        );
+        assert_eq!(
+            unit(&format!("0::{slices}/__own.service\n")).as_deref(),
+            Some("_own.service")
         );
         for none in ["0::/\n", "0::/user.slice/plain\n", "1:cpu:/a.scope\n", ""] {
             assert_eq!(unit(none), None, "{none:?}");
