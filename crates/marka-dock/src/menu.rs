@@ -213,7 +213,7 @@ pub(crate) fn open(
             // The item may have gone between the request and `DockMenu::new` observing the store.
             let opened = menu.clone();
             window.defer(cx, move |window, cx| {
-                opened.update(cx, |menu, cx| menu.close_if_item_gone(window, cx));
+                opened.update(cx, |menu, cx| menu.close_if_outdated(window, cx));
             });
             menu
         },
@@ -263,7 +263,7 @@ impl DockMenu {
                 }
             }),
             cx.observe_in(&store, window, |this, _, window, cx| {
-                this.close_if_item_gone(window, cx);
+                this.close_if_outdated(window, cx);
             }),
         ];
         Self {
@@ -297,8 +297,15 @@ impl DockMenu {
         }));
     }
 
-    fn close_if_item_gone(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if !self.store.read(cx).items.iter().any(|i| i.key == self.key) {
+    fn close_if_outdated(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let lists_windows = self
+            .entries
+            .iter()
+            .any(|e| matches!(e, MenuEntry::Window { .. }));
+        let items = &self.store.read(cx).items;
+        let current = items.iter().find(|i| i.key == self.key);
+        // An app can outlive its last window in the tray, which leaves only dead rows here.
+        if current.is_none_or(|i| lists_windows && i.windows.is_empty()) {
             self.close(window, cx);
         }
     }

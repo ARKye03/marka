@@ -41,13 +41,17 @@ pub(crate) enum Click {
 /// The installed apps behind the tray items.
 ///
 /// The item's own name goes first: an app started from a terminal can share the terminal's unit.
+/// The title is free text, so it counts only when the ID matches nothing.
 pub(crate) fn background_apps(apps: &[TrayApp], matcher: &Matcher) -> Vec<Arc<AppEntry>> {
     apps.iter()
         .filter_map(|app| {
-            matcher.lookup(&app.app_id, &app.title).or_else(|| {
-                let name = unit_app_name(app.unit.as_deref()?)?;
-                matcher.lookup(&name, "")
-            })
+            matcher
+                .lookup(&app.app_id, "")
+                .or_else(|| matcher.lookup(&app.title, ""))
+                .or_else(|| {
+                    let name = unit_app_name(app.unit.as_deref()?)?;
+                    matcher.lookup(&name, "")
+                })
         })
         .collect()
 }
@@ -461,6 +465,22 @@ mod tests {
         assert_eq!(found(tray("telegram", terminal)), ["telegram.desktop"]);
         assert!(found(tray("unknown", Some("app-other-1.scope"))).is_empty());
         assert!(found(tray("unknown", None)).is_empty());
+    }
+
+    #[test]
+    fn tray_title_never_outranks_the_app_id() {
+        let m = Matcher::new(&["org.example.Player", "discord"].map(app));
+        let found = |app_id: &str, title: &str| -> Vec<String> {
+            let tray = TrayApp {
+                app_id: app_id.into(),
+                title: title.into(),
+                unit: None,
+            };
+            let apps = background_apps(&[tray], &m);
+            apps.iter().map(|a| a.id.clone()).collect()
+        };
+        assert_eq!(found("player", "Discord"), ["org.example.Player"]);
+        assert_eq!(found("status_icon_1", "Discord"), ["discord"]);
     }
 
     #[test]

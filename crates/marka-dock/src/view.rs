@@ -891,6 +891,24 @@ mod tests {
     }
 
     #[gpui::test]
+    fn menu_closes_when_its_app_goes_to_the_background(cx: &mut TestAppContext) {
+        let dock = open_dock(cx);
+        let store = dock.read_with(cx, |d, _| d.store.clone()).unwrap();
+        store.update(cx, |s, cx| {
+            s.set_clients(vec![test_window("a1", "app")], cx)
+        });
+        cx.run_until_parked();
+        cx.update(|cx| request_menu(cx, dock));
+        cx.run_until_parked();
+        cx.update(|cx| assert_eq!(menus(cx).len(), 1));
+
+        store.update(cx, |s, cx| s.set_clients(Vec::new(), cx));
+        cx.run_until_parked();
+        cx.update(|cx| assert!(menus(cx).is_empty()));
+        assert_eq!(store.read_with(cx, |s, _| s.items.len()), 1);
+    }
+
+    #[gpui::test]
     fn late_close_of_a_replaced_menu_is_ignored(cx: &mut TestAppContext) {
         let dock = open_dock(cx);
         cx.update(|cx| request_menu(cx, dock));
