@@ -1,9 +1,12 @@
 use std::collections::HashSet;
 use std::sync::{Arc, Mutex, MutexGuard};
+use std::time::Duration;
 
+use marka_system::{bounded, unit_of};
 use smol::channel::{Receiver, Sender};
 use zbus::Connection;
-use zbus::fdo::{RequestNameFlags, RequestNameReply};
+use zbus::fdo::{DBusProxy, RequestNameFlags, RequestNameReply};
+use zbus::message::Header;
 
 use crate::hints::{self, ImageRef};
 use crate::markup;
@@ -28,6 +31,9 @@ const CAPABILITIES: [&str; 7] = [
 // zbus runs each call as its own task, so a full queue parks those tasks rather than
 // throttling the client; the bound only caps events buffered ahead of the UI.
 const EVENT_QUEUE: usize = 64;
+
+/// The app waits for its reply this long at most when the bus is slow to name its process.
+const SENDER_LIMIT: Duration = Duration::from_millis(200);
 
 // Nearly every event is `Notified`; boxing would only add an allocation.
 #[allow(clippy::large_enum_variant)]
@@ -141,10 +147,18 @@ impl Notifications {
         actions: Vec<String>,
         hints: hints::RawHints,
         expire_timeout: i32,
+        #[zbus(header)] header: Header<'_>,
+        #[zbus(connection)] conn: &Connection,
     ) -> u32 {
         let _order = self.order.lock().await;
         let h = hints::parse(&hints);
-        let (app_icon, image) = load_icons(self::app_icon(&app_icon), h.image).await;
+        let sender = header.sender().map(|s| s.as_str());
+        // Before the reply: `notify-send` exits as soon as it gets one.
+        let ((app_icon, image), sender_unit) = smol::future::zip(
+            load_icons(self::app_icon(&app_icon), h.image),
+            sender_unit(conn, sender),
+        )
+        .await;
         let (id, replaced) = lock(&self.ids).resolve(replaces_id);
         let mut n = Notification {
             id,
@@ -161,6 +175,7 @@ impl Notifications {
             resident: h.resident,
             sound: h.sound,
             desktop_entry: h.desktop_entry,
+            sender_unit,
         };
         n.promote_app_icon_thumb();
         let _ = self.tx.send(Event::Notified { n, replaced }).await;
@@ -190,6 +205,17 @@ fn app_icon(s: &str) -> ImageRef {
     } else {
         hints::themed_ref(s)
     }
+}
+
+async fn sender_unit(conn: &Connection, sender: Option<&str>) -> Option<String> {
+    let sender = sender?;
+    bounded(SENDER_LIMIT, async {
+        let dbus = DBusProxy::new(conn).await?;
+        Ok::<_, zbus::Error>(unit_of(&dbus, sender, SENDER_LIMIT).await)
+    })
+    .await
+    .inspect_err(|e| log::debug!("notifd: no unit for {sender}: {e}"))
+    .ok()?
 }
 
 async fn load_icons(app_icon: ImageRef, image: ImageRef) -> (Icon, Icon) {
@@ -258,6 +284,8 @@ pub async fn start(
 mod tests {
     use super::*;
     use crate::model::{CloseReason, Icon};
+    use crate::testbus::TestBus;
+    use marka_system::unit_from_cgroup;
     use smol::stream::StreamExt;
     use std::collections::HashMap;
     use std::os::unix::net::UnixStream;
@@ -378,9 +406,40 @@ mod tests {
                     assert_eq!(n.body.text, "x");
                     assert_eq!(n.app_icon, Icon::None);
                     assert!(n.time > 0);
+                    assert_eq!(n.sender_unit, None, "a peer connection has no sender");
                 }
                 e => panic!("unexpected {e:?}"),
             }
+        });
+    }
+
+    #[test]
+    fn sender_unit_is_recorded() {
+        let Some(bus) = TestBus::start() else { return };
+        smol::block_on(async {
+            let srv = bus.builder().unwrap().serve_at("/test", Dummy).unwrap();
+            let srv = srv.build().await.unwrap();
+            let (_server, rx) = serve(&srv, 1, []).await.unwrap();
+            srv.request_name(BUS_NAME).await.unwrap();
+            let app = bus.connect().await.unwrap();
+            let proxy = NotificationsProxy::new(&app).await.unwrap();
+            simple(&proxy, 0, "x").await;
+            let Event::Notified { n, .. } = rx.recv().await.unwrap() else {
+                panic!("expected Notified");
+            };
+            let cgroup = std::fs::read_to_string("/proc/self/cgroup").unwrap();
+            assert_eq!(n.sender_unit, unit_from_cgroup(&cgroup));
+        });
+    }
+
+    #[test]
+    fn silent_bus_gives_no_unit() {
+        smol::block_on(async {
+            // The peer never answers calls to the bus itself.
+            let r = rig(1).await;
+            let start = std::time::Instant::now();
+            assert_eq!(sender_unit(&r.server.conn, Some(":1.5")).await, None);
+            assert!(start.elapsed() < SENDER_LIMIT * 10);
         });
     }
 

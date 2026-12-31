@@ -90,6 +90,7 @@ struct Entry {
     resident: bool,
     sound: SoundReq,
     desktop_entry: Option<String>,
+    sender_unit: Option<String>,
 }
 
 #[derive(Serialize, Deserialize, Default)]
@@ -120,6 +121,7 @@ impl From<&Notification> for Entry {
             resident: n.resident,
             sound: n.sound.clone(),
             desktop_entry: n.desktop_entry.clone(),
+            sender_unit: n.sender_unit.clone(),
         }
     }
 }
@@ -143,6 +145,7 @@ fn entry_into_notification(e: Entry, dir: &Path) -> Notification {
         resident: e.resident,
         sound: e.sound,
         desktop_entry: e.desktop_entry.filter(|s| is_icon_name(s)),
+        sender_unit: e.sender_unit,
     };
     n.promote_app_icon_thumb();
     n
@@ -358,6 +361,7 @@ mod tests {
         a.urgency = Urgency::Critical;
         a.sound = SoundReq::File("/x.ogg".into());
         a.desktop_entry = Some("mail".into());
+        a.sender_unit = Some("app-mail-1.scope".into());
         a.resident = true;
         a.transient = true;
         h.upsert(a.clone());
@@ -374,9 +378,28 @@ mod tests {
         assert_eq!(b.app_icon, a.app_icon);
         assert_eq!(b.urgency, Urgency::Critical);
         assert_eq!(b.sound, a.sound);
+        assert_eq!(b.sender_unit, a.sender_unit);
         assert!(b.resident);
         assert!(!b.transient);
         assert!(back.items().iter().all(|n| n.actions.is_empty()));
+    }
+
+    #[test]
+    fn history_without_sender_unit_loads() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut h = History::new(1);
+        let mut n = sample(1, "old");
+        n.sender_unit = Some("app-mail-1.scope".into());
+        h.upsert(n);
+        save(dir.path(), &h).unwrap();
+        let mut v = read_json(dir.path());
+        let entry = v["items"][0].as_object_mut().unwrap();
+        assert!(entry.remove("sender_unit").is_some());
+        write_json(dir.path(), &v);
+
+        let back = load(dir.path());
+        assert_eq!(back.get(1).unwrap().summary, "old");
+        assert_eq!(back.get(1).unwrap().sender_unit, None);
     }
 
     #[test]

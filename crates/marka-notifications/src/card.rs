@@ -386,6 +386,7 @@ mod tests {
             resident: false,
             sound: SoundReq::Suppressed,
             desktop_entry: None,
+            sender_unit: None,
         }
     }
 

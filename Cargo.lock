@@ -4680,6 +4680,7 @@ dependencies = [
  "libc",
  "log",
  "marka-apps",
+ "marka-system",
  "resvg 0.46.0",
  "rustix 1.1.6",
  "serde",
