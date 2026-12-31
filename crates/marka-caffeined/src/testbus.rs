@@ -63,8 +63,11 @@ impl TestBus {
     }
 
     pub async fn connect(&self) -> Connection {
-        let builder = Builder::address(self.address.as_str()).expect("bus address");
-        builder.build().await.expect("bus connection")
+        self.builder().build().await.expect("bus connection")
+    }
+
+    pub fn builder(&self) -> Builder<'_> {
+        Builder::address(self.address.as_str()).expect("bus address")
     }
 }
 

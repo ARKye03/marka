@@ -65,7 +65,13 @@ impl PrivateBus {
     }
 
     pub async fn connect(&self) -> zbus::Result<Connection> {
-        Builder::address(self.address.as_str())?.build().await
+        self.builder()?.build().await
+    }
+
+    /// Serve objects with `serve_at` here: `ObjectServer::at` can lose a call that arrives
+    /// right after the name is claimed.
+    pub fn builder(&self) -> zbus::Result<Builder<'_>> {
+        Builder::address(self.address.as_str())
     }
 }
 

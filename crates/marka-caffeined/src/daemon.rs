@@ -5,7 +5,7 @@ use std::process::ExitCode;
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use marka_system::{BUS_TIMEOUT, Logind, bounded};
-use zbus::Connection;
+use zbus::connection::Builder;
 
 use crate::dbus;
 use crate::state::{Caffeine, Lock};
@@ -54,10 +54,8 @@ async fn daemon() -> Result<Infallible, String> {
     let resumed = caffeine.resume().await;
     resumed.map_err(|e| format!("cannot resume caffeine: {e}"))?;
 
-    let conn = Connection::session()
-        .await
-        .map_err(|e| format!("cannot connect to the session bus: {e}"))?;
-    let server = dbus::serve(&conn, caffeine).await.map_err(|e| match e {
+    let bus = Builder::session().map_err(|e| format!("no session bus: {e}"))?;
+    let server = dbus::serve(bus, caffeine).await.map_err(|e| match e {
         zbus::Error::NameTaken => format!("{} is taken: is another daemon running?", dbus::NAME),
         e => format!("cannot serve {}: {e}", dbus::NAME),
     })?;

@@ -11,6 +11,7 @@ use crate::systemd;
 
 const NAME: &str = "org.marka.Caffeine";
 const UNIT: &str = "marka-caffeine.service";
+const RETRY: Duration = Duration::from_secs(2);
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct CaffeineStatus {
@@ -96,37 +97,59 @@ impl Caffeine {
     }
 
     /// Reports the status now, after every change and on every `refresh`; `None` when it can't be
-    /// read. Starts a missing daemon once, at the beginning: one that stops later was stopped on
-    /// purpose. Returns when the bus connection is lost.
+    /// read, which is tried again every `RETRY`. Starts a missing daemon once, at the beginning:
+    /// one that stops later was stopped on purpose. Returns when the bus connection is lost.
     pub async fn follow(
         &self,
         refresh: Receiver<()>,
         mut report: impl FnMut(Option<CaffeineStatus>),
     ) {
-        let changes = match bounded(BUS_TIMEOUT, self.changes()).await {
-            Ok(changes) => changes,
-            Err(e) => {
-                log::warn!("caffeine: cannot watch the daemon: {e}");
-                return report(None);
+        let changes = loop {
+            match bounded(BUS_TIMEOUT, self.changes()).await {
+                Ok(changes) => break changes,
+                Err(e) => log::warn!("caffeine: cannot watch the daemon: {e}"),
+            }
+            report(None);
+            let lost = async {
+                self.conn.closed().await;
+                true
+            };
+            let retry = async {
+                smol::Timer::after(RETRY).await;
+                false
+            };
+            if smol::future::or(lost, retry).await {
+                return;
             }
         };
         // `or` ends with its second stream, which is the one tied to the connection.
         let mut events = pin!(refresh.or(changes));
-        let mut read = bounded(BUS_TIMEOUT, self.status()).await;
-        if read == Ok(None)
-            && let Err(e) = bounded(BUS_TIMEOUT, self.start_daemon()).await
-        {
-            log::warn!("caffeine: cannot start {UNIT}: {e}");
-        }
+        let mut answered = false;
         loop {
+            let read = bounded(BUS_TIMEOUT, self.status()).await;
+            if !answered
+                && read == Ok(None)
+                && let Err(e) = bounded(BUS_TIMEOUT, self.start_daemon()).await
+            {
+                log::warn!("caffeine: cannot start {UNIT}: {e}");
+            }
+            answered |= read.is_ok();
+            // A daemon that recovers announces nothing, so only a retry can notice it.
+            let retry = read.is_err();
             report(read.unwrap_or_else(|e| {
                 log::warn!("caffeine: cannot read the status: {e}");
                 None
             }));
-            if !next_burst(&mut events).await {
+            let retry = async {
+                if !retry {
+                    std::future::pending::<()>().await;
+                }
+                smol::Timer::after(RETRY).await;
+                true
+            };
+            if !smol::future::or(next_burst(&mut events), retry).await {
                 return report(None);
             }
-            read = bounded(BUS_TIMEOUT, self.status()).await;
         }
     }
 }
@@ -199,20 +222,17 @@ mod tests {
     }
 
     async fn serve(bus: &PrivateBus, fake: &Fake) -> Connection {
-        let conn = bus.connect().await.unwrap();
-        conn.object_server().at(PATH, fake.clone()).await.unwrap();
+        let builder = bus.builder().unwrap().serve_at(PATH, fake.clone());
+        let conn = builder.unwrap().build().await.unwrap();
         conn.request_name(NAME).await.unwrap();
         conn
     }
 
     async fn serve_systemd(bus: &PrivateBus) -> (Connection, FakeSystemd) {
-        let conn = bus.connect().await.unwrap();
         let systemd = FakeSystemd::default();
         let path = "/org/freedesktop/systemd1";
-        conn.object_server()
-            .at(path, systemd.clone())
-            .await
-            .unwrap();
+        let builder = bus.builder().unwrap().serve_at(path, systemd.clone());
+        let conn = builder.unwrap().build().await.unwrap();
         conn.request_name("org.freedesktop.systemd1").await.unwrap();
         (conn, systemd)
     }
@@ -354,6 +374,51 @@ mod tests {
             refresh.send(()).await.unwrap();
             assert_eq!(reports.recv().await.unwrap(), Some(FOREVER));
             assert!(started.0.lock().unwrap().is_empty());
+        }));
+    }
+
+    #[test]
+    fn follow_retries_a_failed_read_and_then_starts_a_missing_daemon() {
+        let Some(bus) = PrivateBus::start() else {
+            return;
+        };
+        smol::block_on(within(async {
+            let (_systemd, started) = serve_systemd(&bus).await;
+            let fake = Fake::default();
+            fake.set(true, 0);
+            *fake.broken.lock().unwrap() = true;
+            let service = serve(&bus, &fake).await;
+            let client = client(&bus).await;
+            let (_refresh, refreshes) = unbounded();
+            let (tx, reports) = unbounded();
+            let _follow = smol::spawn(async move {
+                client.follow(refreshes, |s| tx.try_send(s).unwrap()).await;
+            });
+            assert_eq!(reports.recv().await.unwrap(), None);
+            assert!(started.0.lock().unwrap().is_empty());
+            drop(service);
+            assert_eq!(reports.recv().await.unwrap(), None);
+            assert_eq!(started.0.lock().unwrap().len(), 1);
+
+            let _service = serve(&bus, &fake).await;
+            assert_eq!(reports.recv().await.unwrap(), None);
+            *fake.broken.lock().unwrap() = false;
+            assert_eq!(reports.recv().await.unwrap(), Some(FOREVER));
+        }));
+    }
+
+    #[test]
+    fn follow_ends_when_the_bus_is_already_gone() {
+        let Some(bus) = PrivateBus::start() else {
+            return;
+        };
+        smol::block_on(within(async {
+            let client = client(&bus).await;
+            drop(bus);
+            let (_refresh, refreshes) = unbounded();
+            let mut last = Some(FOREVER);
+            client.follow(refreshes, |s| last = s).await;
+            assert_eq!(last, None);
         }));
     }
 

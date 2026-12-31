@@ -117,15 +117,9 @@ fn caffeine_survives_restart_and_crash() {
     let dir = tempfile::tempdir().unwrap();
     smol::block_on(async {
         let logind = Logind::default();
-        let system = bus.connect().await;
         let path = "/org/freedesktop/login1";
-        assert!(
-            system
-                .object_server()
-                .at(path, logind.clone())
-                .await
-                .unwrap()
-        );
+        let builder = bus.builder().serve_at(path, logind.clone()).unwrap();
+        let system = builder.build().await.unwrap();
         system.request_name("org.freedesktop.login1").await.unwrap();
         let client = bus.connect().await;
 

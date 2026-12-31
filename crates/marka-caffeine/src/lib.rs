@@ -116,6 +116,10 @@ fn report(cx: &mut App, status: Option<CaffeineStatus>) {
     });
     let ticker = until.map(|until| ticker(model, until, cx));
     cx.global_mut::<Services>().ticker = ticker;
+    if status.is_none() {
+        // Its rows would do nothing.
+        close_popover(cx);
+    }
 }
 
 pub(crate) fn start(cx: &mut App, preset: Preset) {
@@ -234,5 +238,21 @@ mod tests {
             .update(cx, |menu, window, cx| menu.close(window, cx))
             .unwrap();
         assert!(cx.update(|cx| cx.global::<Services>().popover.handle().is_none()));
+    }
+
+    #[gpui::test]
+    fn losing_the_daemon_closes_the_popover(cx: &mut TestAppContext) {
+        let model = cx.update(|cx| {
+            marka_ui::theme::apply(cx, marka_ui::theme::builtin(), marka_settings::Mode::Dark);
+            install(cx);
+            model(cx)
+        });
+        let handle = cx.add_window(|window, cx| Menu::new(model, window, cx));
+        cx.update(|cx| {
+            cx.global_mut::<Services>().popover.set(handle);
+            report(cx, None);
+            assert!(cx.global::<Services>().popover.handle().is_none());
+        });
+        assert!(handle.update(cx, |_, _, _| ()).is_err());
     }
 }

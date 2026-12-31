@@ -555,8 +555,12 @@ mod tests {
     }
 
     async fn serve(bus: &PrivateBus, fake: Fake) -> Connection {
-        let conn = bus.connect().await.expect("service connection");
-        conn.object_server().at(PATH, fake).await.expect("register");
+        let builder = bus.builder().expect("address").serve_at(PATH, fake);
+        let conn = builder
+            .expect("register")
+            .build()
+            .await
+            .expect("service connection");
         conn.request_name(NAME).await.expect("claim name");
         conn
     }
