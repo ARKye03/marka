@@ -83,6 +83,10 @@ const RETRIES: [Duration; 5] = [
     Duration::from_secs(4),
 ];
 
+/// Some apps, such as Electron ones, move to a systemd scope of their own shortly after their
+/// tray item appears.
+const UNIT_SETTLE: Duration = Duration::from_secs(1);
+
 enum Signal {
     Registered(String),
     Unregistered(String),
@@ -129,9 +133,20 @@ async fn fetch_retrying(
     result
 }
 
-async fn run_item(
-    conn: Connection,
+fn unit_lookup(
     dbus: fdo::DBusProxy<'static>,
+    id: ItemId,
+    limit: Duration,
+) -> impl Fn() -> smol::future::Boxed<Option<String>> {
+    move || {
+        let (dbus, id) = (dbus.clone(), id.clone());
+        Box::pin(async move { unit_of(&dbus, &id, limit).await })
+    }
+}
+
+async fn run_item<F: Future<Output = Option<String>>>(
+    conn: Connection,
+    unit_of: impl Fn() -> F,
     id: ItemId,
     limit: Duration,
     tx: Sender<TrayEvent>,
@@ -145,8 +160,7 @@ async fn run_item(
         Ok(i) => i,
         Err(e) => return log::debug!("tray: skipping {id}: {e}"),
     };
-    let unit = unit_of(&dbus, &id, limit).await;
-    item.unit = unit.clone();
+    item.unit = unit_of().await;
     announced.store(true, Ordering::SeqCst);
     if tx
         .try_send(TrayEvent::Added(id.clone(), item.clone()))
@@ -155,23 +169,40 @@ async fn run_item(
         announced.store(false, Ordering::SeqCst);
         return;
     }
-    while next_burst(&mut stream).await {
-        let next = fetch_retrying(&conn, &id, limit, &mut stream).await;
-        match next.map(|i| Item {
-            unit: unit.clone(),
-            ..i
-        }) {
-            Ok(next) if next != item => {
-                item = next;
-                if tx
-                    .try_send(TrayEvent::Changed(id.clone(), item.clone()))
-                    .is_err()
-                {
-                    return;
+    let mut settle = Some(smol::Timer::after(UNIT_SETTLE));
+    loop {
+        let signalled = async { next_burst(&mut stream).await.then_some(true) };
+        let settled = async {
+            match &mut settle {
+                Some(timer) => timer.await,
+                None => std::future::pending().await,
+            };
+            Some(false)
+        };
+        let Some(refresh) = smol::future::or(signalled, settled).await else {
+            return;
+        };
+        let mut next = if refresh {
+            match fetch_retrying(&conn, &id, limit, &mut stream).await {
+                Ok(next) => next,
+                Err(e) => {
+                    log::warn!("tray: refreshing {id}: {e}");
+                    continue;
                 }
             }
-            Ok(_) => {}
-            Err(e) => log::warn!("tray: refreshing {id}: {e}"),
+        } else {
+            settle = None;
+            item.clone()
+        };
+        next.unit = unit_of().await.or_else(|| item.unit.clone());
+        if next != item {
+            item = next;
+            if tx
+                .try_send(TrayEvent::Changed(id.clone(), item.clone()))
+                .is_err()
+            {
+                return;
+            }
         }
     }
 }
@@ -188,7 +219,7 @@ impl Tracker {
         let announced = Arc::new(AtomicBool::new(false));
         let task = smol::spawn(run_item(
             self.conn.clone(),
-            self.dbus.clone(),
+            unit_lookup(self.dbus.clone(), id.clone(), self.limit),
             id.clone(),
             self.limit,
             self.tx.clone(),
@@ -341,6 +372,8 @@ pub async fn start(
 
 #[cfg(test)]
 mod tests {
+    use std::sync::Mutex;
+
     use zbus::fdo::DBusProxy;
     use zbus::names::BusName;
 
@@ -438,8 +471,66 @@ mod tests {
                 .unwrap();
             let (tx, rx) = unbounded();
             let conn = bus.connect().await.unwrap();
-            let _task = smol::spawn(run_item(conn, dbus, id, LIMIT, tx, Arc::default()));
+            let lookup = unit_lookup(dbus, id.clone(), LIMIT);
+            let _task = smol::spawn(run_item(conn, lookup, id, LIMIT, tx, Arc::default()));
             assert_eq!(added(&rx).await.1.unit, None);
+        });
+    }
+
+    /// Follows a fake item whose unit is whatever the returned handle holds.
+    async fn follow_unit(
+        bus: &TestBus,
+        app: &Connection,
+    ) -> (
+        Arc<Mutex<Option<String>>>,
+        Receiver<TrayEvent>,
+        smol::Task<()>,
+    ) {
+        let unit = Arc::new(Mutex::new(Some("terminal.scope".to_string())));
+        let id = ItemId {
+            bus: unique(app),
+            path: crate::fake::ITEM_PATH.into(),
+        };
+        let (tx, rx) = unbounded();
+        let conn = bus.connect().await.unwrap();
+        let current = unit.clone();
+        let lookup = move || std::future::ready(current.lock().unwrap().clone());
+        let task = smol::spawn(run_item(conn, lookup, id, LIMIT, tx, Arc::default()));
+        (unit, rx, task)
+    }
+
+    #[test]
+    fn app_that_moves_to_its_own_unit_is_followed() {
+        let Some(bus) = TestBus::start() else { return };
+        smol::block_on(async {
+            let app = bus.connect().await.unwrap();
+            FakeItem::new("a").serve(&app).await.unwrap();
+            let (unit, rx, _task) = follow_unit(&bus, &app).await;
+            assert_eq!(added(&rx).await.1.unit.as_deref(), Some("terminal.scope"));
+            *unit.lock().unwrap() = Some("app.scope".into());
+            assert_eq!(changed(&rx).await.unit.as_deref(), Some("app.scope"));
+        });
+    }
+
+    #[test]
+    fn refresh_reads_the_unit_again() {
+        let Some(bus) = TestBus::start() else { return };
+        smol::block_on(async {
+            let app = bus.connect().await.unwrap();
+            let fake = FakeItem::new("a");
+            fake.serve(&app).await.unwrap();
+            let (unit, rx, _task) = follow_unit(&bus, &app).await;
+            added(&rx).await;
+            assert!(recv_within(&rx, UNIT_SETTLE + QUIET).await.is_none());
+
+            *unit.lock().unwrap() = Some("app.scope".into());
+            fake.emit_new_icon(&app).await.unwrap();
+            assert_eq!(changed(&rx).await.unit.as_deref(), Some("app.scope"));
+
+            *unit.lock().unwrap() = None;
+            fake.set("IconName", "b");
+            fake.emit_new_icon(&app).await.unwrap();
+            assert_eq!(changed(&rx).await.unit.as_deref(), Some("app.scope"));
         });
     }
 
