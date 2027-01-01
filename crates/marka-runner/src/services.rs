@@ -34,7 +34,9 @@ pub(crate) enum ClipClient {
 /// while a layer holds the keyboard.
 const UNMAP_DELAY: Duration = Duration::from_millis(50);
 
-type ListWindows = Rc<dyn Fn(&App) -> Task<io::Result<Vec<Window>>>>;
+/// Every open window, and the active workspace when known.
+pub(crate) type OpenWindows = (Vec<Window>, Option<i32>);
+type ListWindows = Rc<dyn Fn(&App) -> Task<io::Result<OpenWindows>>>;
 type Sink = Rc<dyn Fn(Action, &App)>;
 
 /// What the windows mode needs from the compositor.
@@ -60,7 +62,18 @@ impl WindowAccess {
         Some(Self {
             list: Rc::new(move |cx| {
                 let comp = lister.clone();
-                cx.background_spawn(async move { comp.windows().await })
+                cx.background_spawn(async move {
+                    let windows = comp.windows().await?;
+                    let active = comp.outputs().await.map(|outputs| {
+                        let focused = outputs.into_iter().find(|o| o.focused)?;
+                        Some(focused.active_workspace)
+                    });
+                    let active = active.unwrap_or_else(|e| {
+                        log::warn!("runner: active workspace: {e}");
+                        None
+                    });
+                    Ok((windows, active))
+                })
             }),
             sink: Rc::new(move |action, cx| {
                 let comp = comp.clone();

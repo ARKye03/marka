@@ -446,8 +446,13 @@ fn find(name: &str) -> Option<&'static Unit> {
     UNITS.iter().find(|u| u.names.contains(&name.as_str()))
 }
 
-/// Rounds to 6 significant digits, without trailing zeros.
+/// Whole numbers are exact; others are rounded to 6 significant digits, without trailing zeros.
 pub fn format_converted(v: f64) -> String {
+    // Scaling can leave a whole number off by a few units in the last place.
+    let whole = v.round();
+    if whole != 0. && whole.abs() < 2f64.powi(53) && (v - whole).abs() <= whole.abs() * 1e-15 {
+        return format_result(whole);
+    }
     format_result(format!("{v:.5e}").parse().unwrap_or(v))
 }
 
@@ -526,6 +531,9 @@ mod tests {
             ("3 pies a pulgadas", "36 in"),
             ("2 Días en HORAS", "48 h"),
             ("2 millas a metros", "3218.69 m"),
+            ("1 gib to b", "1073741824 B"),
+            ("1000 mi to m", "1609344 m"),
+            ("5 tib to bits", "43980465111040 bit"),
             ("1 m to ft", "3.28084 ft"),
         ] {
             assert_eq!(run(input).as_deref(), Some(want), "{input}");
@@ -555,11 +563,13 @@ mod tests {
     }
 
     #[test]
-    fn formats_six_significant_digits() {
+    fn formats_whole_numbers_exactly_and_others_to_six_digits() {
         for (v, want) in [
             (6.2137119, "6.21371"),
             (1.50, "1.5"),
             (10000., "10000"),
+            (1_234_567., "1234567"),
+            (-1_234_567.000_000_000_2, "-1234567"),
             (1_234_567.8, "1234570"),
             (-0.0, "0"),
             (1. / 3., "0.333333"),

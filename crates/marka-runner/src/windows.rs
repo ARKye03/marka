@@ -25,9 +25,20 @@ pub(crate) fn matches(window: &Window, app_name: Option<&str>, query: &str) -> b
         .all(|word| fields.iter().any(|field| field.contains(word)))
 }
 
-/// The previous window until the user types, so that Enter switches back to it.
-pub(crate) fn initial(len: usize, query: &str) -> usize {
-    usize::from(len > 1 && query.trim().is_empty())
+/// Whether the most recent window is the one in use, and not left behind on another workspace.
+/// Without a usable workspace number it counts as in use.
+pub(crate) fn in_use(latest: Option<&Window>, active_workspace: Option<i32>) -> bool {
+    match (latest, active_workspace) {
+        // Hyprland's special workspaces are negative and show over the active one.
+        (Some(w), Some(active)) => w.workspace < 0 || w.workspace == active,
+        _ => true,
+    }
+}
+
+/// The window to switch back to until the user types: the previous one,
+/// or the latest when it isn't in use.
+pub(crate) fn initial(len: usize, query: &str, latest_in_use: bool) -> usize {
+    usize::from(len > 1 && latest_in_use && query.trim().is_empty())
 }
 
 #[cfg(test)]
@@ -80,9 +91,25 @@ mod tests {
 
     #[test]
     fn starts_on_the_previous_window() {
-        assert_eq!(initial(3, ""), 1);
-        assert_eq!(initial(1, ""), 0);
-        assert_eq!(initial(0, ""), 0);
-        assert_eq!(initial(3, "x"), 0);
+        assert_eq!(initial(3, "", true), 1);
+        assert_eq!(initial(1, "", true), 0);
+        assert_eq!(initial(0, "", true), 0);
+        assert_eq!(initial(3, "x", true), 0);
+        assert_eq!(initial(3, "", false), 0);
+    }
+
+    #[test]
+    fn latest_window_is_in_use_on_the_active_workspace() {
+        let on = |workspace| Window {
+            workspace,
+            ..window("a", "", "", 0)
+        };
+        assert!(in_use(Some(&on(1)), Some(1)));
+        assert!(!in_use(Some(&on(1)), Some(2)));
+        // fht gives 0 to workspaces of another monitor.
+        assert!(!in_use(Some(&on(0)), Some(2)));
+        assert!(in_use(Some(&on(-98)), Some(2)));
+        assert!(in_use(Some(&on(1)), None));
+        assert!(in_use(None, Some(1)));
     }
 }

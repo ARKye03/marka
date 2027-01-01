@@ -42,7 +42,7 @@ use crate::model::{
     ENTRY_H, HEADER_H, LIST_PAD, MAX_FILES, ROW_H, Row, RunnerModel, Section, currency_query,
 };
 use crate::rates::{self, RateStore};
-use crate::services::{AppIndex, ClipClient, Services, launch_app};
+use crate::services::{AppIndex, ClipClient, OpenWindows, Services, launch_app};
 use crate::windows::{self, WindowEntry};
 use marka_ui::input::{Backspace, Changed, Delete, Left, Right, TextInput};
 
@@ -96,6 +96,7 @@ enum Mode {
 struct WindowsPage {
     origin: Origin,
     list: WindowList,
+    latest_in_use: bool,
     _fetch: Option<Task<()>>,
 }
 
@@ -353,6 +354,7 @@ impl Runner {
             return WindowsPage {
                 origin,
                 list: WindowList::Unavailable,
+                latest_in_use: true,
                 _fetch: None,
             };
         };
@@ -360,6 +362,7 @@ impl Runner {
         WindowsPage {
             origin,
             list: WindowList::Loading,
+            latest_in_use: true,
             _fetch: Some(cx.spawn_in(window, async move |this, cx| {
                 let found = found.await;
                 let _ = this.update_in(cx, |this, window, cx| this.set_windows(found, window, cx));
@@ -369,7 +372,7 @@ impl Runner {
 
     fn set_windows(
         &mut self,
-        found: io::Result<Vec<CompWindow>>,
+        found: io::Result<OpenWindows>,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
@@ -377,9 +380,11 @@ impl Runner {
             return;
         };
         page.list = match found {
-            Ok(found) => {
+            Ok((found, active_workspace)) => {
                 let matcher = Matcher::new(&cx.global::<AppIndex>().apps);
-                let entries = windows::order(found).into_iter().map(|window| {
+                let found = windows::order(found);
+                page.latest_in_use = windows::in_use(found.first(), active_workspace);
+                let entries = found.into_iter().map(|window| {
                     let app = matcher.lookup(&window.class, &window.initial_class);
                     Arc::new(WindowEntry { window, app })
                 });
@@ -396,6 +401,7 @@ impl Runner {
     fn filter_windows(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if let Mode::Windows(WindowsPage {
             list: WindowList::Ready(entries),
+            latest_in_use,
             ..
         }) = &self.mode
         {
@@ -409,7 +415,7 @@ impl Runner {
                 .cloned()
                 .map(Row::Window)
                 .collect();
-            let selected = windows::initial(rows.len(), query);
+            let selected = windows::initial(rows.len(), query, *latest_in_use);
             self.model.set_rows(query, Section::Windows, rows);
             self.model.select(selected);
         }
@@ -1532,7 +1538,9 @@ mod tests {
             cx.global_mut::<Services>().windows = Some(WindowAccess {
                 list: Rc::new(move |cx| {
                     let rx = rx.clone();
-                    cx.background_spawn(async move { rx.recv().await.unwrap() })
+                    cx.background_spawn(async move {
+                        rx.recv().await.unwrap().map(|windows| (windows, Some(1)))
+                    })
                 }),
                 sink: Rc::new(move |action, _| sink.borrow_mut().push(action)),
             })
@@ -1585,6 +1593,19 @@ mod tests {
     }
 
     #[gpui::test]
+    fn enter_focuses_the_latest_window_from_an_empty_workspace(cx: &mut TestAppContext) {
+        let (runner, mut cx, tx, sent) = windows_runner(cx);
+        let cx = &mut cx;
+        enter_windows(&runner, cx);
+        let mut open = open_windows();
+        open.iter_mut().for_each(|w| w.workspace = 2);
+        tx.try_send(Ok(open)).unwrap();
+        cx.run_until_parked();
+        cx.dispatch_action(Activate);
+        assert_eq!(*sent.borrow(), [Action::FocusWindow("current".to_string())]);
+    }
+
+    #[gpui::test]
     fn typing_filters_the_fetched_windows(cx: &mut TestAppContext) {
         let (runner, mut cx, tx, sent) = windows_runner(cx);
         let cx = &mut cx;
@@ -1617,7 +1638,7 @@ mod tests {
         cx.run_until_parked();
         assert!(matches!(rows(&runner, cx)[..], [Row::App(_)]));
         runner.update_in(cx, |r, window, cx| {
-            r.set_windows(Ok(open_windows()), window, cx)
+            r.set_windows(Ok((open_windows(), Some(1))), window, cx)
         });
         assert!(matches!(rows(&runner, cx)[..], [Row::App(_)]));
     }
