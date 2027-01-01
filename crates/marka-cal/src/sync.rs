@@ -893,6 +893,18 @@ mod tests {
     }
 
     #[test]
+    fn a_meeting_in_two_accounts_keeps_its_order() {
+        let w = World::new(&[ANA, BEN]);
+        for account in [ANA, BEN] {
+            w.server.fill(account, Ok(vec![event("shared")]));
+        }
+        sync(&w, true);
+        w.notices();
+        sync(&w, true);
+        assert_eq!(w.notices(), []);
+    }
+
+    #[test]
     fn the_users_choice_of_calendars_wins() {
         let w = World::new(&[ANA]);
         w.engine.set_shown(ANA, ANA, false).unwrap();

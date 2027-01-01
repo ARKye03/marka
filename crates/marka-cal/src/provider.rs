@@ -110,8 +110,8 @@ pub trait Provider: Send + Sync {
         to: DateTime<Utc>,
     ) -> Result<Vec<Event>, ProviderError>;
 
-    /// Best effort: the account is being removed whether or not this works.
-    fn revoke(&self, refresh: &Secret);
+    /// Also succeeds if the token was no longer valid.
+    fn revoke(&self, refresh: &Secret) -> Result<(), ProviderError>;
 }
 
 /// A kind of account the user can add.

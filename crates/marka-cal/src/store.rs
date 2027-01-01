@@ -157,7 +157,11 @@ impl Store {
                 overlaps.then_some((matches!(e.when, When::Timed { .. }), start, e))
             })
             .collect();
-        found.sort_by(|a, b| (a.0, a.1, &a.2.title).cmp(&(b.0, b.1, &b.2.title)));
+        // Up to the id, so that the order doesn't depend on which calendar was synced last.
+        found.sort_by(|(timed_a, start_a, a), (timed_b, start_b, b)| {
+            let key_a = (timed_a, start_a, &a.title, &a.account, &a.calendar, &a.id);
+            key_a.cmp(&(timed_b, start_b, &b.title, &b.account, &b.calendar, &b.id))
+        });
         found.into_iter().map(|(.., e)| e.clone()).collect()
     }
 }

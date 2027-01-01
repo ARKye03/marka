@@ -138,16 +138,17 @@ impl Provider for Google {
         Ok(list.events)
     }
 
-    fn revoke(&self, refresh: &Secret) {
+    fn revoke(&self, refresh: &Secret) -> Result<(), ProviderError> {
         self.tokens.forget(refresh);
         let request = Request {
             url: REVOKE_URL.into(),
             bearer: None,
             form: Some(oauth::form(&[("token", refresh.reveal())])),
         };
-        let result = self.http.send(request).map_err(ProviderError::from);
-        if let Err(e) = result.and_then(accept) {
-            log::warn!("revoking the Google sign-in: {e}");
+        match accept(self.http.send(request)?) {
+            // Google's answer for a token that is revoked or expired.
+            Err(ProviderError::Other(code)) if code == "invalid_token" => Ok(()),
+            reply => reply.map(drop),
         }
     }
 }
@@ -449,9 +450,16 @@ mod tests {
 
     #[test]
     fn revoke_tells_google() {
-        for answer in [reply(200, ""), Err(HttpError::Offline)] {
+        let gone = reply(400, r#"{"error":"invalid_token"}"#);
+        let offline = Err(HttpError::Offline);
+        for (answer, result) in [
+            (reply(200, ""), Ok(())),
+            (gone, Ok(())),
+            (offline, Err(ProviderError::Offline)),
+            (reply(503, ""), Err(ProviderError::Other("HTTP 503".into()))),
+        ] {
             let (google, http) = with([answer]);
-            google.revoke(&refresh());
+            assert_eq!(google.revoke(&refresh()), result);
             assert_eq!(http.urls()[0].as_str(), REVOKE_URL);
             assert_eq!(http.form(0), [("token".to_owned(), "r3fresh".to_owned())]);
         }

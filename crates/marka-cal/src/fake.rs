@@ -102,6 +102,7 @@ pub struct Server {
     pub asked: Mutex<Vec<String>>,
     pub listings: Mutex<HashMap<String, Listing>>,
     pub events: Mutex<HashMap<String, Result<Vec<Event>, ProviderError>>>,
+    pub revoke_failure: Mutex<Option<ProviderError>>,
     sign_ins: Mutex<Vec<Sender<Answer>>>,
     /// Tokens whose calendar list doesn't arrive until they are let go.
     held: Mutex<HashSet<String>>,
@@ -174,8 +175,12 @@ impl Provider for FakeProvider {
         events.get(calendar).cloned().unwrap_or(Ok(vec![]))
     }
 
-    fn revoke(&self, refresh: &Secret) {
+    fn revoke(&self, refresh: &Secret) -> Result<(), ProviderError> {
         self.0.note(format!("revoke {}", refresh.reveal()));
+        match self.0.revoke_failure.lock().unwrap().clone() {
+            Some(e) => Err(e),
+            None => Ok(()),
+        }
     }
 }
 

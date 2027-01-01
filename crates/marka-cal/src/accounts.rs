@@ -71,22 +71,34 @@ impl<S: Secrets + 'static> Engine<S> {
             Err(Trouble::Secrets(e)) => return Err(e.into()),
             Err(_) => None,
         };
-        if let Err(e) = self.secrets.remove_token(&provider, account).await {
-            if access.is_none() {
+        let deleted = self.secrets.remove_token(&provider, account).await;
+        let revoke = access.map(|(provider, token)| {
+            smol::unblock(move || {
+                let revoked = provider.revoke(&token);
+                if let Err(e) = &revoked {
+                    log::warn!("revoking a sign-in: {e}");
+                }
+                revoked.is_ok()
+            })
+        });
+        if let Err(e) = deleted {
+            let revoked = match revoke {
+                Some(revoke) => revoke.await,
+                None => false,
+            };
+            if !revoked {
                 return Err(e.into());
             }
             log::warn!("the revoked sign-in stays in the keyring: {e}");
+        } else if let Some(revoke) = revoke {
+            // The token is gone from here, so this is only a courtesy.
+            revoke.detach();
         }
-        {
-            let mut state = self.state();
-            state.store.remove_account(account);
-            state.sessions.remove(account);
-            state.save();
-            self.announce(&mut state);
-        }
-        if let Some((provider, token)) = access {
-            smol::unblock(move || provider.revoke(&token)).detach();
-        }
+        let mut state = self.state();
+        state.store.remove_account(account);
+        state.sessions.remove(account);
+        state.save();
+        self.announce(&mut state);
         Ok(())
     }
 
@@ -329,6 +341,25 @@ mod tests {
             w.engine.remove_account(ANA).await.unwrap();
             assert_eq!(ids(&w), [""; 0]);
             until(|| w.server.count(&format!("revoke r-{ANA}")) == 1).await;
+        });
+    }
+
+    #[test]
+    fn an_account_stays_if_its_token_is_neither_deleted_nor_revoked() {
+        block_on(async {
+            let w = World::new(&[ANA]);
+            w.engine.sync(true).await;
+            w.secrets.fail(SecretsError::Locked);
+            *w.server.revoke_failure.lock().unwrap() = Some(ProviderError::Offline);
+            let result = w.engine.remove_account(ANA).await;
+            assert_eq!(result, Err(Failure::Secrets(SecretsError::Locked)));
+            assert_eq!((ids(&w), w.titles()), (vec![ANA.into()], vec![ANA.into()]));
+            assert_eq!(w.saved().accounts.len(), 1);
+
+            w.secrets.fail(None);
+            w.engine.remove_account(ANA).await.unwrap();
+            assert_eq!(ids(&w), [""; 0], "deleting the token is enough");
+            assert_eq!(token(&w.secrets.inner, ANA), None);
         });
     }
 
