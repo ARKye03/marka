@@ -186,14 +186,24 @@ impl Retry {
 }
 
 impl Session {
-    fn finish(&mut self, trouble: Option<Trouble>, began: DateTime<Utc>, now: DateTime<Utc>) {
+    /// `listed`: the calendar list arrived.
+    fn finish(
+        &mut self,
+        trouble: Option<Trouble>,
+        listed: bool,
+        began: DateTime<Utc>,
+        now: DateTime<Utc>,
+    ) {
+        // Then only some calendars failed, which shouldn't slow the others down.
+        let partial = listed && matches!(trouble, Some(Trouble::Provider(ProviderError::Other(_))));
         self.failures = match trouble {
-            Some(_) => self.failures + 1,
-            None => 0,
+            Some(_) if !partial => self.failures + 1,
+            _ => 0,
         };
         let backoff = || (FIRST_RETRY * (1 << (self.failures - 1).min(10))).min(LAST_RETRY);
         self.retry = match &trouble {
             None => Retry::after(began, EVERY),
+            Some(_) if partial => Retry::after(began, EVERY),
             Some(t) if t.needs_login() => Retry::AfterLogin,
             Some(Trouble::Secrets(SecretsError::Locked)) => Retry::WhenAsked,
             Some(Trouble::Provider(ProviderError::Limited(wait))) => Retry::At {
@@ -595,7 +605,8 @@ impl<S: Secrets> Engine<S> {
         let Some(session) = sessions.get_mut(account).filter(|s| s.epoch == epoch) else {
             return;
         };
-        session.finish(fetched.trouble, began, self.clock.now());
+        let listed = fetched.calendars.is_some();
+        session.finish(fetched.trouble, listed, began, self.clock.now());
         let saved = store.accounts.iter_mut().find(|a| a.id == account);
         if let (Some(mut calendars), Some(saved)) = (fetched.calendars, saved) {
             keep_shown(&mut calendars, &saved.calendars);
@@ -812,6 +823,25 @@ mod tests {
         assert_eq!(w.titles(), ["a", "b", "new"]);
         let failed = Trouble::Provider(Other("backendError".into()));
         assert_eq!(trouble(&w, ANA), Some(failed));
+    }
+
+    #[test]
+    fn a_calendar_that_keeps_failing_does_not_slow_the_others_down() {
+        let w = World::new(&[ANA]);
+        let listing = ["bad", "good"].map(calendar).to_vec();
+        w.server
+            .list(&format!("r-{ANA}"), Ok((ANA.into(), listing)));
+        let failed = Other("notFound".into());
+        w.server.fill("bad", Err(failed.clone()));
+        sync(&w, true);
+        let waits: Vec<_> = (0..6).map(|_| wait(&w, "good")).collect();
+        assert_eq!(waits, [5; 6]);
+        assert_eq!(trouble(&w, ANA), Some(Trouble::Provider(failed.clone())));
+
+        w.server.list(&format!("r-{ANA}"), Err(failed));
+        sync(&w, true);
+        let waits: Vec<_> = (0..3).map(|_| wait(&w, ANA)).collect();
+        assert_eq!(waits, [1, 2, 4], "without the list it's the account");
     }
 
     #[test]
