@@ -84,6 +84,13 @@ hl.bind("SUPER + CTRL + Print", hl.dsp.exec_cmd("marka capture stop"))
 
 - `volume up|down` and `brightness up|down` take an optional percent (default 5).
 - `marka capture [screen|window|region|stop] [--record] [--delay N]`; bare `capture` opens the toolbar.
+- Clicking the screenshot thumbnail opens it in [Satty](https://github.com/gabm/Satty) if installed, otherwise in the image viewer. Enter copies and saves `…_annotated.png` beside the original; Esc discards. To float it:
+
+```lua
+hl.window_rule({ match = { class = "com.gabm.satty" }, float = true, center = true })
+```
+
+- Hovering the thumbnail shows **Copy text**, which reads the shot with Tesseract in every installed language (`tesseract`, `tesseract-data-*`).
 - Drag the screenshot thumbnail into any app that accepts files. File managers may move the PNG instead of copying it. Alacritty ignores drops on Wayland: paste with Ctrl+V there.
 - `just install` puts `marka`, `marka-clip`, `marka-wall`, `marka-net`, `marka-bt`, `marka-lock`, `marka-idle` and `marka-caffeine` in `$PREFIX/bin` (default `~/.local/bin`) and the `marka-clip`/`marka-wall`/`marka-idle`/`marka-caffeine` units in `~/.config/systemd/user/`.
 - First time: `systemctl --user enable --now marka-clip.service marka-wall.service marka-idle.service`.

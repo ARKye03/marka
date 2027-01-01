@@ -1,3 +1,4 @@
+pub mod annotate;
 pub mod desktop;
 pub mod encode;
 pub mod files;
@@ -5,5 +6,6 @@ pub mod frame;
 pub mod geom;
 pub mod options;
 pub mod record;
+pub mod tool;
 pub mod wayland;
 pub mod windows;

@@ -26,6 +26,7 @@ pub struct Capture {
     pub stopping: bool,
     pub recording_since: Option<Instant>,
     pub kill_timer: Option<Task<()>>,
+    pub(crate) copying_text: Option<Task<()>>,
 }
 
 impl Capture {
@@ -50,6 +51,7 @@ impl Capture {
             stopping: false,
             recording_since: None,
             kill_timer: None,
+            copying_text: None,
         }
     }
 }
