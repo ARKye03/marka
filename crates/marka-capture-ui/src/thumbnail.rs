@@ -4,8 +4,9 @@ use std::time::{Duration, Instant};
 
 use gpui::{
     App, AppContext as _, Bounds, Context, Empty, ExternalDragPayload, FileDragPaths,
-    FileDropEvent, IntoElement, MouseUpEvent, ObjectFit, Render, RenderImage, Subscription, Task,
-    Window, WindowBackgroundAppearance, WindowBounds, WindowKind, WindowOptions, canvas, div, img,
+    FileDropEvent, IntoElement, MouseButton, MouseDownEvent, MouseExitEvent, MouseUpEvent,
+    ObjectFit, Pixels, Point, Render, RenderImage, Subscription, Task, Window,
+    WindowBackgroundAppearance, WindowBounds, WindowKind, WindowOptions, canvas, div, img,
     layer_shell::{Anchor, KeyboardInteractivity, Layer, LayerShellOptions},
     point,
     prelude::*,
@@ -23,6 +24,8 @@ use crate::services::thumbnail_slot;
 pub const SHOW_FOR: Duration = Duration::from_secs(5);
 const WIDTH: f32 = 200.;
 const MAX_HEIGHT: f32 = 300.;
+/// GPUI turns a press into a drag after 2px, which an ordinary click can exceed.
+const CLICK_SLOP: f64 = 8.;
 
 /// GPUI renders `RenderImage` as BGRA, so the packed frame bytes go in unswapped.
 pub fn render_image(frame: &Frame) -> Option<RenderImage> {
@@ -74,7 +77,11 @@ pub fn show(cx: &mut App, image: Arc<RenderImage>, path: PathBuf) {
 pub fn hide(cx: &mut App) -> bool {
     let handle = thumbnail_slot(cx).handle();
     let dismissed = handle.is_some_and(|h| {
-        h.update(cx, |t, window, _| {
+        h.update(cx, |t, window, cx| {
+            // GPUI keeps the drag for the whole app, where it would block hover in other windows.
+            if t.held.is_some() {
+                cx.stop_active_drag(window);
+            }
             window.drop_image(t.image.clone()).ok();
             window.remove_window();
         })
@@ -83,13 +90,22 @@ pub fn hide(cx: &mut App) -> bool {
     window_slot::close(cx, thumbnail_slot) || dismissed
 }
 
+#[derive(Clone, Copy)]
+enum Hold {
+    Press,
+    Drag,
+}
+
 pub struct Thumbnail {
     image: Arc<RenderImage>,
     path: PathBuf,
     remaining: Duration,
     started: Option<Instant>,
     timer: Option<Task<()>>,
-    dragging: bool,
+    hovered: bool,
+    held: Option<Hold>,
+    /// Where the press began; cleared once its drag leaves the window.
+    pressed_at: Option<Point<Pixels>>,
     _theme: Subscription,
 }
 
@@ -101,7 +117,9 @@ impl Thumbnail {
             remaining: SHOW_FOR,
             started: None,
             timer: None,
-            dragging: false,
+            hovered: false,
+            held: None,
+            pressed_at: None,
             _theme: cx.observe_global::<Theme>(|_, cx| cx.notify()),
         };
         t.run(cx);
@@ -126,28 +144,54 @@ impl Thumbnail {
         }
     }
 
-    fn set_hovered(&mut self, hovered: bool, cx: &mut Context<Self>) {
-        if hovered {
-            self.pause();
-        } else if self.started.is_none() && !self.dragging {
+    fn resume(&mut self, cx: &mut Context<Self>) {
+        if !self.hovered && self.held.is_none() && self.started.is_none() {
             self.run(cx);
         }
     }
 
-    /// Closing the window mid-drag would take the drag's source away.
-    fn drag_started(&mut self) {
-        self.dragging = true;
+    fn set_hovered(&mut self, hovered: bool, cx: &mut Context<Self>) {
+        self.hovered = hovered;
+        if hovered {
+            self.pause();
+        } else {
+            self.resume(cx);
+        }
+    }
+
+    /// Closing the window mid-drag would take the drag's source away. The press counts too: GPUI
+    /// ends the hover on the first move, before the drag threshold.
+    fn hold(&mut self, hold: Hold) {
+        self.held = Some(hold);
         self.pause();
     }
 
-    fn drag_ended(&mut self, cx: &mut Context<Self>) {
-        if std::mem::take(&mut self.dragging) {
-            self.run(cx);
+    fn release(&mut self, cx: &mut Context<Self>) {
+        if self.held.take().is_some() {
+            self.resume(cx);
         }
     }
 
+    /// Whether a release at `up` ends a drag too short to be meant as one.
+    fn is_click(&self, up: Point<Pixels>) -> bool {
+        matches!(self.held, Some(Hold::Drag))
+            && self
+                .pressed_at
+                .is_some_and(|from| (up - from).magnitude() <= CLICK_SLOP)
+    }
+
+    fn open(&mut self, cx: &mut Context<Self>) {
+        if let Err(e) = xdg_open(&self.path) {
+            log::warn!("capture: xdg-open: {e}");
+        }
+        cx.defer(|cx| {
+            hide(cx);
+        });
+    }
+
     /// GPUI has no element hook for the end of a drag. A native drag ends with `Ended`; one the
-    /// compositor declined, or that never left the window, ends with the button's release.
+    /// compositor declined, or that never left the window, ends with the button's release,
+    /// or with the pointer leaving if the compositor takes it away first.
     fn drag_end_listener(cx: &mut Context<Self>) -> impl IntoElement + use<> {
         let this = cx.entity();
         canvas(
@@ -156,12 +200,33 @@ impl Thumbnail {
                 let ended = this.clone();
                 window.on_mouse_event(move |e: &FileDropEvent, phase, _, cx| {
                     if phase.capture() && matches!(e, FileDropEvent::Ended) {
-                        ended.update(cx, |t, cx| t.drag_ended(cx));
+                        ended.update(cx, |t, cx| t.release(cx));
                     }
                 });
-                window.on_mouse_event(move |_: &MouseUpEvent, phase, _, cx| {
+                let released = this.clone();
+                window.on_mouse_event(move |e: &MouseUpEvent, phase, _, cx| {
                     if phase.capture() {
-                        this.update(cx, |t, cx| t.drag_ended(cx));
+                        released.update(cx, |t, cx| {
+                            let click = e.button == MouseButton::Left && t.is_click(e.position);
+                            t.release(cx);
+                            if click {
+                                t.open(cx);
+                            }
+                        });
+                    }
+                });
+                window.on_mouse_event(move |_: &MouseExitEvent, phase, window, cx| {
+                    if !phase.capture() {
+                        return;
+                    }
+                    // A native drag also takes the pointer away, but leaves no active drag here.
+                    let lost = match this.read(cx).held {
+                        Some(Hold::Press) => true,
+                        Some(Hold::Drag) => cx.stop_active_drag(window),
+                        None => false,
+                    };
+                    if lost {
+                        this.update(cx, |t, cx| t.release(cx));
                     }
                 });
             },
@@ -175,6 +240,7 @@ impl Render for Thumbnail {
     fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let t = cx.theme().clone();
         let this = cx.entity();
+        let leaving = this.clone();
         div()
             .id("capture-thumbnail")
             .size_full()
@@ -185,19 +251,20 @@ impl Render for Thumbnail {
             .bg(t.palette.surface)
             .cursor_pointer()
             .on_hover(cx.listener(|this, hovered: &bool, _, cx| this.set_hovered(*hovered, cx)))
-            .on_click(cx.listener(|this, _, _, cx| {
-                if let Err(e) = xdg_open(&this.path) {
-                    log::warn!("capture: xdg-open: {e}");
-                }
-                cx.defer(|cx| {
-                    hide(cx);
-                });
-            }))
+            .on_mouse_down(
+                MouseButton::Left,
+                cx.listener(|this, e: &MouseDownEvent, _, _| {
+                    this.pressed_at = Some(e.position);
+                    this.hold(Hold::Press);
+                }),
+            )
+            .on_click(cx.listener(|this, _, _, cx| this.open(cx)))
             .on_drag(self.path.clone(), move |_, _, _, cx| {
-                this.update(cx, |t, _| t.drag_started());
+                this.update(cx, |t, _| t.hold(Hold::Drag));
                 cx.new(|_| Empty)
             })
-            .external_drag_payload(|path: &PathBuf, _, _| {
+            .external_drag_payload(move |path: &PathBuf, _, cx| {
+                leaving.update(cx, |t, _| t.pressed_at = None);
                 let files = FileDragPaths::new([(path.clone(), false)]);
                 Some(ExternalDragPayload::Files(files))
             })
@@ -212,7 +279,7 @@ impl Render for Thumbnail {
 
 #[cfg(test)]
 mod tests {
-    use gpui::{Modifiers, MouseButton, Pixels, Point, TestAppContext, VisualTestContext};
+    use gpui::{Modifiers, TestAppContext, VisualTestContext};
     use marka_capture::frame::Format;
 
     use super::*;
@@ -349,6 +416,58 @@ mod tests {
         assert!(open_after(cx, PAST_DEADLINE), "still hovered");
         vcx.simulate_mouse_move(at(-5., -5.), None, Modifiers::default());
         assert!(!open_after(cx, PAST_DEADLINE));
+    }
+
+    #[gpui::test]
+    fn pressing_pauses_the_deadline_before_the_drag_starts(cx: &mut TestAppContext) {
+        setup(cx);
+        show_one(cx);
+        let mut vcx = visual(cx);
+        press_and_move(&mut vcx, &[at(11., 10.)]);
+        assert!(open_after(cx, Duration::from_secs(30)));
+        vcx.simulate_mouse_up(at(-5., -5.), MouseButton::Left, Modifiers::default());
+        assert!(!open_after(cx, PAST_DEADLINE));
+    }
+
+    #[gpui::test]
+    fn a_click_that_slips_past_the_drag_threshold_is_still_a_click(cx: &mut TestAppContext) {
+        setup(cx);
+        show_one(cx);
+        let mut vcx = visual(cx);
+        let is_click = |cx: &mut TestAppContext, up| {
+            let handle = cx.update(|cx| thumbnail_slot(cx).handle().unwrap());
+            handle.read_with(cx, |t, _| t.is_click(up)).unwrap()
+        };
+        press_and_move(&mut vcx, &[at(14., 10.)]);
+        assert!(cx.update(|cx| cx.has_active_drag()));
+        assert!(is_click(cx, at(14., 10.)));
+        assert!(!is_click(cx, at(20., 20.)));
+        vcx.simulate_mouse_move(at(-5., 10.), MouseButton::Left, Modifiers::default());
+        assert!(!is_click(cx, at(10., 10.)), "left the window");
+    }
+
+    #[gpui::test]
+    fn losing_the_pointer_mid_drag_still_expires(cx: &mut TestAppContext) {
+        setup(cx);
+        for to in [at(11., 10.), at(20., 20.)] {
+            show_one(cx);
+            let mut vcx = visual(cx);
+            press_and_move(&mut vcx, &[to]);
+            vcx.simulate_event(MouseExitEvent::default());
+            assert!(!cx.update(|cx| cx.has_active_drag()));
+            assert!(!open_after(cx, PAST_DEADLINE));
+        }
+    }
+
+    #[gpui::test]
+    fn hiding_mid_drag_ends_the_drag(cx: &mut TestAppContext) {
+        setup(cx);
+        show_one(cx);
+        let mut vcx = visual(cx);
+        press_and_move(&mut vcx, &[at(20., 20.)]);
+        assert!(cx.update(|cx| cx.has_active_drag()));
+        cx.update(hide);
+        assert!(!cx.update(|cx| cx.has_active_drag()));
     }
 
     #[gpui::test]
