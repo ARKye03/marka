@@ -1,6 +1,7 @@
 pub mod backlight;
 pub mod battery;
 pub mod caffeine;
+pub mod calendar;
 pub mod clipboard;
 pub mod coalesce;
 pub mod logind;
@@ -21,6 +22,7 @@ pub use backlight::{Backlight, BacklightWatch};
 pub use battery::{Battery, BatteryInfo, ChargeState, PowerState, battery_line};
 pub use bounded::{BUS_TIMEOUT, bounded, next_burst};
 pub use caffeine::{Caffeine, CaffeineStatus};
+pub use calendar::{CalAccount, CalAgenda, CalEvent, CalInfo, CalState, Calendar};
 pub use clipboard::{ClipState, ClipUi, Clipboard, Toggle, apply_read, run_toggle, toggle_action};
 pub use coalesce::Coalescer;
 pub use logind::{Inhibitor, Logind};

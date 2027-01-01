@@ -17,6 +17,7 @@ marka-notifd = { path = "../marka-notifd" }
 marka-runner = { path = "../marka-runner" }
 marka-settings = { path = "../marka-settings" }
 marka-sound = { path = "../marka-sound" }
+marka-system = { path = "../marka-system" }
 
 [dev-dependencies]
 marka-i18n = { path = "../marka-i18n", features = ["test-util"] }

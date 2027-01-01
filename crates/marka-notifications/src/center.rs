@@ -66,10 +66,11 @@ impl CenterView {
         let focus = cx.focus_handle();
         window.focus(&focus, cx);
         let observe = cx.observe(&store, |_, _, cx| cx.notify());
+        let client = cx.global::<Services>().calendar.clone();
         Self {
             store,
             // A fresh calendar per open starts on the current month.
-            calendar: cx.new(|_| Calendar::new()),
+            calendar: cx.new(|cx| Calendar::connected(client, cx)),
             focus,
             _observe: observe,
         }

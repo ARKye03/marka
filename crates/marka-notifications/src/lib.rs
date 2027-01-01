@@ -6,6 +6,8 @@ mod popup_view;
 pub mod popups;
 pub mod store;
 
+use std::sync::Arc;
+
 use gpui::{App, Global};
 use marka_ui::window_slot::{self, WindowSlot};
 use marka_ui::{commands, panel};
@@ -18,6 +20,7 @@ pub use store::Store;
 struct Services {
     popup: WindowSlot<PopupView>,
     center: WindowSlot<CenterView>,
+    calendar: Option<Arc<marka_system::Calendar>>,
 }
 
 impl Global for Services {}
@@ -38,6 +41,19 @@ pub fn init(cx: &mut App) {
     cx.observe(&store, |_, cx| popup_view::sync_window(cx))
         .detach();
     follow_center(cx);
+    connect_calendar(cx);
+}
+
+fn connect_calendar(cx: &mut App) {
+    cx.spawn(
+        async move |cx| match marka_system::Calendar::connect().await {
+            Ok(client) => {
+                cx.update(|cx| cx.global_mut::<Services>().calendar = Some(Arc::new(client)));
+            }
+            Err(e) => log::warn!("session bus unavailable; no events in the calendar: {e}"),
+        },
+    )
+    .detach();
 }
 
 /// The compositor closes the center when its display goes away. Popups stay off while it is open.
