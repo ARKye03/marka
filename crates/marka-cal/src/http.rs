@@ -207,8 +207,10 @@ pub mod fake {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::logging::Quiet;
     use std::io::{Read, Write};
     use std::net::TcpListener;
+    use std::sync::{Arc, Mutex};
     use std::thread::{self, JoinHandle};
     use std::time::Instant;
 
@@ -332,5 +334,42 @@ mod tests {
         let result = Https::new().send(get(&url));
         assert_eq!(result.unwrap_err(), HttpError::Failed("request failed"));
         assert!(listener.accept().is_err());
+    }
+
+    /// The only test that may set the process's logger.
+    #[test]
+    fn trace_logs_hold_no_tokens_or_addresses() {
+        #[derive(Clone, Default)]
+        struct Captured(Arc<Mutex<Vec<u8>>>);
+        impl Write for Captured {
+            fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
+                self.0.lock().unwrap().write(bytes)
+            }
+            fn flush(&mut self) -> std::io::Result<()> {
+                Ok(())
+            }
+        }
+        let captured = Captured::default();
+        let logger = env_logger::Builder::new()
+            .parse_filters("trace,ureq::run=trace,ureq_proto::util=trace")
+            .target(env_logger::Target::Pipe(Box::new(captured.clone())))
+            .build();
+        log::set_boxed_logger(Box::new(Quiet(logger))).unwrap();
+        log::set_max_level(log::LevelFilter::Trace);
+
+        let (url, server) = server(http("200 OK", "", "b0dy"), Duration::from_millis(50));
+        let request = Request {
+            bearer: Some(Secret::new("b3arer-t0ken".into())),
+            form: Some(Secret::new("code=c0de".into())),
+            url: format!("{url}/ana@example.com"),
+        };
+        local(TIMEOUT).send(request).unwrap();
+        server.join().unwrap();
+        let text = String::from_utf8(captured.0.lock().unwrap().clone()).unwrap();
+        assert!(text.contains("DEBUG ureq"), "{text}");
+        // `ureq_proto` writes 16 characters to a line.
+        for part in ["b3ar", "c0de", "b0dy", "ana@"] {
+            assert!(!text.contains(part), "{part} in {text}");
+        }
     }
 }

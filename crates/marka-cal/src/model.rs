@@ -26,7 +26,7 @@ impl When {
 }
 
 /// Local midnight, or the first time after it that exists. Zones have skipped up to a whole day.
-fn day_start<Z: TimeZone>(date: NaiveDate, tz: &Z) -> DateTime<Utc> {
+pub fn day_start<Z: TimeZone>(date: NaiveDate, tz: &Z) -> DateTime<Utc> {
     let midnight = date.and_time(NaiveTime::MIN);
     (0..=24 * 60)
         .find_map(|m| first_instant(midnight + TimeDelta::minutes(m), tz))

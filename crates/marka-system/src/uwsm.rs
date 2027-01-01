@@ -171,11 +171,12 @@ pub fn set_default_id(config_home: &Path, id: &str) -> io::Result<()> {
     std::fs::write(dir.join("default-id"), format!("{id}\n"))
 }
 
-pub const SERVICES: [&str; 4] = [
+pub const SERVICES: [&str; 5] = [
     "marka.service",
     "marka-clip.service",
     "marka-wall.service",
     "marka-idle.service",
+    "marka-cal.service",
 ];
 
 const SYSTEMD: &str = "org.freedesktop.systemd1";

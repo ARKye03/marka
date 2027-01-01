@@ -5,9 +5,9 @@ bindir := prefix / "bin"
 bin := bindir / "marka"
 appdir := env("XDG_DATA_HOME", env("HOME") / ".local/share") / "applications"
 unitdir := env("XDG_CONFIG_HOME", env("HOME") / ".config") / "systemd/user"
-packages := "marka marka-clip marka-wall marka-net marka-bluez marka-lock marka-idle marka-caffeined"
-bins := "marka marka-clip marka-wall marka-net marka-bt marka-lock marka-idle marka-caffeine"
-daemons := "marka marka-clip marka-wall marka-idle marka-caffeine"
+packages := "marka marka-clip marka-wall marka-net marka-bluez marka-lock marka-idle marka-caffeined marka-cal"
+bins := "marka marka-clip marka-wall marka-net marka-bt marka-lock marka-idle marka-caffeine marka-cal"
+daemons := "marka marka-clip marka-wall marka-idle marka-caffeine marka-cal"
 # Forge for dev builds when installed; release builds stay on cargo
 dev_cargo := env("DEV_CARGO", `command -v rforge || echo cargo`)
 
@@ -38,7 +38,7 @@ install: build
     install -Dm644 contrib/marka-settings.desktop {{appdir}}/marka-settings.desktop
     systemctl --user daemon-reload
     @echo "installed {{bins}} to {{bindir}}"
-    @echo "first time: systemctl --user enable --now marka-clip.service marka-wall.service marka-idle.service"
+    @echo "first time: systemctl --user enable --now marka-clip.service marka-wall.service marka-idle.service marka-cal.service"
     @echo "under uwsm only, also: systemctl --user enable --now marka.service"
     @case ":$PATH:" in *":{{bindir}}:"*) ;; *) echo "note: {{bindir}} is not in PATH" ;; esac
 

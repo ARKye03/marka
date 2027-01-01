@@ -1,6 +1,6 @@
 use super::{accept, parse, safe_code};
 use crate::http::{Http, Request};
-use crate::provider::{Client, ProviderError, Secret};
+use crate::provider::{Client, LoginError, ProviderError, Secret};
 use base64::Engine;
 use base64::prelude::BASE64_URL_SAFE_NO_PAD;
 use chrono::{DateTime, TimeDelta, Utc};
@@ -12,7 +12,6 @@ use smol::future::or;
 use smol::io::{AsyncReadExt, AsyncWriteExt};
 use smol::net::{TcpListener, TcpStream};
 use smol::{LocalExecutor, Timer};
-use std::fmt;
 use std::io;
 use std::net::Ipv4Addr;
 use std::sync::{Mutex, PoisonError};
@@ -29,37 +28,6 @@ const CLIENT_TIMEOUT: Duration = Duration::from_secs(5);
 const MAX_HEAD: usize = 8 * 1024;
 /// An access token is renewed this long before it expires.
 const MARGIN: TimeDelta = TimeDelta::seconds(60);
-
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub enum LoginError {
-    Cancelled,
-    TimedOut,
-    /// The user said no.
-    Refused,
-    /// Google gave no lasting sign-in.
-    NoRefreshToken,
-    Provider(ProviderError),
-}
-
-impl fmt::Display for LoginError {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        match self {
-            Self::Cancelled => f.write_str("the sign-in was cancelled"),
-            Self::TimedOut => f.write_str("nobody signed in within 5 minutes"),
-            Self::Refused => f.write_str("access to the calendar was refused"),
-            Self::NoRefreshToken => f.write_str("Google didn't return a refresh token"),
-            Self::Provider(e) => e.fmt(f),
-        }
-    }
-}
-
-impl std::error::Error for LoginError {}
-
-impl From<ProviderError> for LoginError {
-    fn from(e: ProviderError) -> Self {
-        Self::Provider(e)
-    }
-}
 
 type Answer = Result<Secret, LoginError>;
 

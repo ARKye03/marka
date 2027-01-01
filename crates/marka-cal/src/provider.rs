@@ -2,6 +2,9 @@ use crate::model::{Calendar, Event};
 use chrono::{DateTime, Utc};
 use serde::Deserialize;
 use std::fmt;
+use std::io;
+use std::pin::Pin;
+use std::sync::Arc;
 use std::time::Duration;
 use zeroize::Zeroize;
 
@@ -62,7 +65,38 @@ impl fmt::Display for ProviderError {
 
 impl std::error::Error for ProviderError {}
 
-/// One kind of account. Every call blocks on the network.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum LoginError {
+    Cancelled,
+    TimedOut,
+    /// The user said no.
+    Refused,
+    /// The provider gave no lasting sign-in.
+    NoRefreshToken,
+    Provider(ProviderError),
+}
+
+impl fmt::Display for LoginError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::Cancelled => f.write_str("the sign-in was cancelled"),
+            Self::TimedOut => f.write_str("nobody signed in within 5 minutes"),
+            Self::Refused => f.write_str("access to the calendar was refused"),
+            Self::NoRefreshToken => f.write_str("no refresh token was returned"),
+            Self::Provider(e) => e.fmt(f),
+        }
+    }
+}
+
+impl std::error::Error for LoginError {}
+
+impl From<ProviderError> for LoginError {
+    fn from(e: ProviderError) -> Self {
+        Self::Provider(e)
+    }
+}
+
+/// Reads accounts of one kind. Every call blocks on the network.
 pub trait Provider: Send + Sync {
     /// The account's id and its calendars.
     fn calendars(&self, refresh: &Secret) -> Result<(String, Vec<Calendar>), ProviderError>;
@@ -78,4 +112,27 @@ pub trait Provider: Send + Sync {
 
     /// Best effort: the account is being removed whether or not this works.
     fn revoke(&self, refresh: &Secret);
+}
+
+/// A kind of account the user can add.
+pub trait Service: Send + Sync {
+    /// Its name in the cache, the keyring and on D-Bus.
+    fn id(&self) -> &'static str;
+
+    fn connect(&self, client: Client) -> Arc<dyn Provider>;
+
+    fn sign_in(&self, client: Client) -> io::Result<Box<dyn SignIn>>;
+}
+
+/// Completes when the user gives up on a sign-in.
+pub type Cancel = Pin<Box<dyn Future<Output = ()> + Send>>;
+
+/// A sign-in waiting for the user to answer in the browser.
+pub trait SignIn: Send {
+    /// The page to open.
+    fn url(&self) -> &str;
+
+    /// Blocks until the user answers and the token is there. `cancel` only ends the wait for
+    /// the user.
+    fn finish(self: Box<Self>, cancel: Cancel) -> Result<Secret, LoginError>;
 }

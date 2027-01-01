@@ -18,6 +18,8 @@ pub struct Key {
 struct Saved {
     accounts: Vec<Account>,
     shown: HashSet<Key>,
+    #[serde(default)]
+    loaded: Option<(DateTime<Utc>, DateTime<Utc>)>,
     events: Vec<Event>,
 }
 
@@ -25,6 +27,7 @@ struct Saved {
 struct Saving<'a> {
     accounts: &'a [Account],
     shown: &'a HashSet<Key>,
+    loaded: Option<(DateTime<Utc>, DateTime<Utc>)>,
     events: &'a [Event],
 }
 
@@ -34,6 +37,8 @@ pub struct Store {
     path: PathBuf,
     pub accounts: Vec<Account>,
     pub shown: HashSet<Key>,
+    /// The range of the last sync that got events.
+    pub loaded: Option<(DateTime<Utc>, DateTime<Utc>)>,
     events: Vec<Event>,
 }
 
@@ -61,6 +66,7 @@ impl Store {
             Ok(saved) => Self {
                 accounts: saved.accounts,
                 shown: saved.shown,
+                loaded: saved.loaded,
                 events: saved.events,
                 ..empty
             },
@@ -87,6 +93,7 @@ impl Store {
         let json = serde_json::to_vec(&Saving {
             accounts: &self.accounts,
             shown: &self.shown,
+            loaded: self.loaded,
             events: &self.events,
         })?;
         let tmp = sibling(&self.path, ".tmp");
@@ -348,6 +355,7 @@ mod tests {
             uid: "uid-call".into(),
             start: local(5, 9) + TimeDelta::milliseconds(5),
         });
+        s.loaded = Some((local(1, 0), local(30, 0)));
         s.save().unwrap();
 
         let back = Store::load(&path);
@@ -355,6 +363,7 @@ mod tests {
         assert_eq!(back.events, s.events);
         assert_eq!(back.events.len(), 2);
         assert_eq!(back.shown, s.shown);
+        assert_eq!(back.loaded, s.loaded);
         assert_eq!(fs::read_dir(path.parent().unwrap()).unwrap().count(), 1);
     }
 

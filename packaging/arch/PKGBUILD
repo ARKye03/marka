@@ -36,9 +36,9 @@ install=marka.install
 # rust-lld can't read GCC LTO objects from wayland-backend's C shim
 options=('!lto' '!debug')
 
-_crates=(marka marka-clip marka-wall marka-net marka-bluez marka-lock marka-idle marka-caffeined)
-_bins=(marka marka-clip marka-wall marka-net marka-bt marka-lock marka-idle marka-caffeine)
-_daemons=(marka marka-clip marka-wall marka-idle marka-caffeine)
+_crates=(marka marka-clip marka-wall marka-net marka-bluez marka-lock marka-idle marka-caffeined marka-cal)
+_bins=(marka marka-clip marka-wall marka-net marka-bt marka-lock marka-idle marka-caffeine marka-cal)
+_daemons=(marka marka-clip marka-wall marka-idle marka-caffeine marka-cal)
 _root="$startdir/../.."
 
 prepare() {

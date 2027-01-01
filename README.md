@@ -16,7 +16,7 @@ You need a Rust toolchain, [just](https://github.com/casey/just) and a Wayland s
 ```sh
 just install                 # binaries to ~/.local/bin, user units to ~/.config/systemd/user
 sudo just install-pam        # PAM service for marka-lock; the lock screen can't check passwords without it
-systemctl --user enable --now marka-clip.service marka-wall.service marka-idle.service
+systemctl --user enable --now marka-clip.service marka-wall.service marka-idle.service marka-cal.service
 ```
 
 Set `PREFIX` to install somewhere other than `~/.local`. Start the shell itself with `marka`, usually from your compositor's autostart. Under uwsm, run it as `marka.service` instead ([docs/uwsm.md](docs/uwsm.md)). Spanish is built in ([docs/i18n.md](docs/i18n.md)).
@@ -29,6 +29,7 @@ Set `PREFIX` to install somewhere other than `~/.local`. Start the shell itself 
 | `marka-clip` | Clipboard history daemon and CLI ([README](crates/marka-clip/README.md)) |
 | `marka-wall` | Wallpaper daemon |
 | `marka-idle` | Dims, locks and sleeps on idle |
+| `marka-cal` | Calendar daemon and CLI |
 | `marka-caffeine` | Keeps the session awake while caffeine is on. Not enabled by hand; `marka` controls it. |
 | `marka-lock` | Lock screen on `ext-session-lock` |
 | `marka-net` | Network CLI |

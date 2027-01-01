@@ -92,8 +92,8 @@ hl.window_rule({ match = { class = "com.gabm.satty" }, float = true, center = tr
 
 - Hovering the thumbnail shows **Copy text**, which reads the shot with Tesseract in every installed language (`tesseract`, `tesseract-data-*`).
 - Drag the screenshot thumbnail into any app that accepts files. File managers may move the PNG instead of copying it. Alacritty ignores drops on Wayland: paste with Ctrl+V there.
-- `just install` puts `marka`, `marka-clip`, `marka-wall`, `marka-net`, `marka-bt`, `marka-lock`, `marka-idle` and `marka-caffeine` in `$PREFIX/bin` (default `~/.local/bin`) and the `marka-clip`/`marka-wall`/`marka-idle`/`marka-caffeine` units in `~/.config/systemd/user/`.
-- First time: `systemctl --user enable --now marka-clip.service marka-wall.service marka-idle.service`.
+- `just install` puts `marka`, `marka-clip`, `marka-wall`, `marka-net`, `marka-bt`, `marka-lock`, `marka-idle`, `marka-caffeine` and `marka-cal` in `$PREFIX/bin` (default `~/.local/bin`) and the `marka-clip`/`marka-wall`/`marka-idle`/`marka-caffeine`/`marka-cal` units in `~/.config/systemd/user/`.
+- First time: `systemctl --user enable --now marka-clip.service marka-wall.service marka-idle.service marka-cal.service`.
 - `just reload` reinstalls, restarts running daemons and restarts the shell.
 
 ## Lock screen

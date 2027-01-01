@@ -337,6 +337,13 @@ pub struct MemorySecrets {
 }
 
 #[cfg(test)]
+impl MemorySecrets {
+    pub fn forget_client(&self, provider: &str) {
+        self.clients.lock().unwrap().remove(provider);
+    }
+}
+
+#[cfg(test)]
 impl Secrets for MemorySecrets {
     async fn client(&self, provider: &str) -> Result<Option<Client>> {
         Ok(self.clients.lock().unwrap().get(provider).cloned())

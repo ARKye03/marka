@@ -4494,11 +4494,15 @@ version = "0.1.0"
 dependencies = [
  "base64 0.23.1",
  "chrono",
+ "clap",
+ "env_logger",
  "getrandom 0.4.3",
  "log",
  "marka-i18n",
  "marka-settings",
+ "marka-system",
  "oo7",
+ "rustix 1.1.6",
  "serde",
  "serde_json",
  "sha2 0.10.9",
@@ -4506,6 +4510,7 @@ dependencies = [
  "tempfile",
  "ureq",
  "url",
+ "zbus 5.19.0",
  "zeroize",
 ]
 

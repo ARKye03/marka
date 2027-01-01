@@ -1,15 +1,18 @@
 mod api;
 mod oauth;
 
-pub use oauth::{Login, LoginError};
+pub use oauth::Login;
 
 use crate::http::{Http, Request, Response};
 use crate::model::{Calendar, Event};
-use crate::provider::{Client, Provider, ProviderError, Secret};
+use crate::provider::{
+    Cancel, Client, LoginError, Provider, ProviderError, Secret, Service, SignIn,
+};
 use chrono::{DateTime, Utc};
 use oauth::AccessTokens;
 use serde::de::DeserializeOwned;
 use serde_json::Value;
+use std::io;
 use std::sync::Arc;
 use std::time::Duration;
 use url::Url;
@@ -19,6 +22,41 @@ const REVOKE_URL: &str = "https://oauth2.googleapis.com/revoke";
 const MAX_PAGES: usize = 200;
 const MIN_WAIT: Duration = Duration::from_secs(60);
 const MAX_WAIT: Duration = Duration::from_secs(24 * 60 * 60);
+
+/// Google as a kind of account.
+pub struct GoogleAccounts(pub Arc<dyn Http>);
+
+impl Service for GoogleAccounts {
+    fn id(&self) -> &'static str {
+        "google"
+    }
+
+    fn connect(&self, client: Client) -> Arc<dyn Provider> {
+        Arc::new(Google::new(client, self.0.clone()))
+    }
+
+    fn sign_in(&self, client: Client) -> io::Result<Box<dyn SignIn>> {
+        Ok(Box::new(Waiting {
+            login: Login::start(client)?,
+            http: self.0.clone(),
+        }))
+    }
+}
+
+struct Waiting {
+    login: Login,
+    http: Arc<dyn Http>,
+}
+
+impl SignIn for Waiting {
+    fn url(&self) -> &str {
+        self.login.url()
+    }
+
+    fn finish(self: Box<Self>, cancel: Cancel) -> Result<Secret, LoginError> {
+        self.login.finish(&*self.http, cancel)
+    }
+}
 
 pub struct Google {
     client: Client,
