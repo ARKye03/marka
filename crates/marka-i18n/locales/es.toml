@@ -123,6 +123,12 @@ off_in_h = "Se apaga en {h} h"
 off_in_h_min = "Se apaga en {h} h {m} min"
 turn_off = "Desactivar"
 
+[privacy]
+mic = "Micrófono"
+camera = "Cámara"
+screen = "Pantalla"
+unknown_app = "Aplicación desconocida"
+
 [tray]
 loading = "Cargando..."
 menu_unavailable = "Menú no disponible"

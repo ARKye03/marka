@@ -1,8 +1,8 @@
 use std::rc::Rc;
 
 use gpui::{
-    App, AppContext as _, Bounds, Context, Entity, IntoElement, PlatformDisplay, Render, Size,
-    StyleRefinement, Task, Window, WindowBackgroundAppearance, WindowBounds, WindowHandle,
+    AnyView, App, AppContext as _, Bounds, Context, Entity, IntoElement, PlatformDisplay, Render,
+    Size, StyleRefinement, Task, Window, WindowBackgroundAppearance, WindowBounds, WindowHandle,
     WindowKind, WindowOptions, div,
     layer_shell::{Anchor, KeyboardInteractivity, Layer, LayerShellOptions},
     point,
@@ -79,6 +79,8 @@ impl Groups {
         let clock = cx.new(Clock::new);
         let network = cx.new(Indicator::new);
         let capture_chip = chip(cx);
+        cx.observe(&marka_privacy::state(cx), |_, _, cx| cx.notify())
+            .detach();
         Self {
             workspaces,
             app,
@@ -149,6 +151,7 @@ impl Render for Groups {
                             .child(self.network.clone()),
                     )
                     .child(marka_caffeine::button(cx))
+                    .children(privacy_button(cx))
                     .child(self.capture_chip.clone())
                     .child(marka_tray::button(cx))
                     .children(battery)
@@ -158,6 +161,11 @@ impl Render for Groups {
                     })),
             )
     }
+}
+
+/// `None` while nothing is in use: an empty child would still add a gap.
+fn privacy_button(cx: &App) -> Option<AnyView> {
+    marka_privacy::active(cx).then(|| marka_privacy::button(cx))
 }
 
 /// The display showing the bar. `None` until the bar is mapped.
@@ -204,4 +212,30 @@ pub fn open_bar(cx: &mut App) -> Task<gpui::Result<WindowHandle<Bar>>> {
         },
         |_, cx| cx.new(Bar::new),
     )
+}
+
+#[cfg(test)]
+mod tests {
+    use gpui::TestAppContext;
+    use marka_privacy::{Device, User, install_with};
+
+    use super::*;
+
+    #[gpui::test]
+    fn button_leaves_no_gap(cx: &mut TestAppContext) {
+        cx.update(|cx| {
+            install_with(cx, vec![]);
+            assert!(!marka_privacy::active(cx));
+            assert!(privacy_button(cx).is_none());
+            let user = User {
+                device: Device::Camera,
+                app_name: "Brave".into(),
+                icon: None,
+                pid: Some(1),
+            };
+            install_with(cx, vec![user]);
+            assert!(marka_privacy::active(cx));
+            assert!(privacy_button(cx).is_some());
+        });
+    }
 }

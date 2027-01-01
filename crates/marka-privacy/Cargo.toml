@@ -3,14 +3,25 @@ name = "marka-privacy"
 version = "0.1.0"
 edition.workspace = true
 
+[features]
+test-util = []
+
 [dependencies]
+gpui.workspace = true
 log.workspace = true
+marka-capture-ui = { path = "../marka-capture-ui" }
+marka-i18n = { path = "../marka-i18n" }
+marka-ui = { path = "../marka-ui" }
+marka-volume = { path = "../marka-volume" }
 pipewire = "0.10"
 rustix = { version = "1", features = ["event", "fs"] }
 smol.workspace = true
 
 [dev-dependencies]
 env_logger.workspace = true
+gpui = { workspace = true, features = ["test-support"] }
+marka-i18n = { path = "../marka-i18n", features = ["test-util"] }
+marka-settings = { path = "../marka-settings" }
 tempfile.workspace = true
 
 [lints]

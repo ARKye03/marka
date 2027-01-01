@@ -123,6 +123,12 @@ off_in_h = "Off in {h} h"
 off_in_h_min = "Off in {h} h {m} min"
 turn_off = "Turn off"
 
+[privacy]
+mic = "Microphone"
+camera = "Camera"
+screen = "Screen"
+unknown_app = "Unknown app"
+
 [tray]
 loading = "Loading..."
 menu_unavailable = "Menu unavailable"

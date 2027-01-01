@@ -46,6 +46,8 @@ marka restart                # also: quit
 
 Settings live in `~/.config/marka/settings.toml` and are easiest to edit from the settings window (`marka -t settings`). Its Keybinds page writes `~/.config/hypr/marka.lua` on Hyprland and overwrites any hand edits to that file. On fht-compositor, binds stay in `~/.config/fht/compositor.toml`.
 
+The bar shows an icon while an app uses the microphone, the camera or the screen; click it to see which app. It can miss apps of another user and apps that capture the screen without the portal.
+
 ## Development
 
 ```sh

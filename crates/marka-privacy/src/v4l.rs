@@ -490,8 +490,8 @@ mod tests {
     #[test]
     fn nothing_is_scanned_while_no_camera_is_used() {
         let mut sim = Sim::new(&[]);
-        assert_eq!(sim.pids(3_600_000), []);
-        assert_eq!(sim.scans, []);
+        assert!(sim.pids(3_600_000).is_empty());
+        assert!(sim.scans.is_empty());
     }
 
     #[test]
@@ -499,8 +499,8 @@ mod tests {
         let mut sim = Sim::new(&[]);
         sim.open(1000, 1);
         sim.close(3999, 1);
-        assert_eq!(sim.pids(3999), []);
-        assert_eq!(sim.pids(60_000), []);
+        assert!(sim.pids(3999).is_empty());
+        assert!(sim.pids(60_000).is_empty());
         assert_eq!(sim.scans, [4000]);
     }
 
@@ -508,12 +508,12 @@ mod tests {
     fn an_open_held_for_three_seconds_is_reported_until_it_closes() {
         let mut sim = Sim::new(&[]);
         sim.open(1000, 1);
-        assert_eq!(sim.pids(3999), []);
+        assert!(sim.pids(3999).is_empty());
         assert_eq!(sim.pids(4000), [1]);
         assert_eq!(sim.pids(60_000), [1]);
         sim.close(60_000, 1);
-        assert_eq!(sim.pids(60_000), []);
-        assert_eq!(sim.pids(120_000), []);
+        assert!(sim.pids(60_000).is_empty());
+        assert!(sim.pids(120_000).is_empty());
         assert_eq!(sim.scans, [4000, 60_000]);
     }
 
@@ -533,7 +533,7 @@ mod tests {
         sim.open(0, 1);
         sim.open(2500, 2);
         sim.close(2600, 1);
-        assert_eq!(sim.pids(5499), []);
+        assert!(sim.pids(5499).is_empty());
         assert_eq!(sim.pids(5500), [2]);
 
         let mut sim = Sim::new(&[]);
@@ -558,9 +558,9 @@ mod tests {
     #[test]
     fn a_camera_in_use_at_startup_is_checked_once_more() {
         let mut sim = Sim::new(&[1, 2]);
-        assert_eq!(sim.pids(0), []);
+        assert!(sim.pids(0).is_empty());
         sim.close(1000, 2);
-        assert_eq!(sim.pids(2999), []);
+        assert!(sim.pids(2999).is_empty());
         assert_eq!(sim.pids(60_000), [1]);
         assert_eq!(sim.scans, [1000, 3000]);
     }

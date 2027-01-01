@@ -75,6 +75,7 @@ fn run_shell() -> ExitCode {
             marka_tray::init(cx);
             marka_caffeine::init(cx);
             marka_capture_ui::init(cx);
+            marka_privacy::init(cx);
             marka_media::init(cx);
             marka_colourpicker::init(cx);
             // Removing the last display closes every window; the bar and dock return with the next.

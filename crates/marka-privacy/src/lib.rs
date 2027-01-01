@@ -1,10 +1,116 @@
-//! Which apps use the camera or share the screen, as PipeWire and `/proc` report it.
+//! Which apps use the microphone, the camera or the screen, and the bar button that shows them.
+//! The camera and the screen come from PipeWire and `/proc`, the microphone from `marka-volume`.
 
+mod button;
 mod graph;
+mod state;
 mod v4l;
 mod worker;
 
+use gpui::{AnyView, App, AppContext as _, Entity, Global};
+use marka_ui::panel as exclusive;
+use marka_ui::window_slot::{self, WindowSlot};
 use smol::channel::{Receiver, Sender, unbounded};
+
+use crate::button::{Menu, PrivacyButton};
+pub use crate::state::{Kind, Privacy, Row, rows};
+
+/// Where the bar button sits, so the popover opens under it.
+#[derive(Clone, Copy, Default)]
+pub(crate) struct Anchor {
+    pub button_right: f32,
+    pub viewport_w: f32,
+}
+
+pub(crate) struct Services {
+    state: Entity<Privacy>,
+    button: Entity<PrivacyButton>,
+    pub popover: WindowSlot<Menu>,
+    pub anchor: Anchor,
+}
+
+impl Global for Services {}
+
+/// Call after `marka_volume::init` and `marka_capture_ui::init`.
+pub fn init(cx: &mut App) {
+    install(cx);
+    button::bind_keys(cx);
+    exclusive::register_panel(cx, "privacy", close_popover);
+    read_mics(cx);
+    marka_volume::observe_recordings(cx, read_mics).detach();
+    cx.observe(&marka_capture_ui::state(cx), |_, cx| read_mics(cx))
+        .detach();
+    let users = watch();
+    cx.spawn(async move |cx| {
+        while let Ok(users) = users.recv().await {
+            cx.update(|cx| state(cx).update(cx, |s, cx| s.set_users(users, cx)));
+        }
+    })
+    .detach();
+}
+
+fn install(cx: &mut App) {
+    let state = cx.new(|_| Privacy::default());
+    cx.observe(&state, |_, cx| {
+        if !active(cx) {
+            close_popover(cx);
+        }
+    })
+    .detach();
+    let button = cx.new(|cx| PrivacyButton::new(state.clone(), cx));
+    cx.set_global(Services {
+        state,
+        button,
+        popover: WindowSlot::default(),
+        anchor: Anchor::default(),
+    });
+}
+
+fn read_mics(cx: &mut App) {
+    let mics = marka_volume::recordings(cx);
+    let recorder = marka_capture_ui::recorder_pid(cx);
+    state(cx).update(cx, |s, cx| s.set_mics(mics, recorder, cx));
+}
+
+/// Notifies when what [`button`] shows changes.
+pub fn state(cx: &App) -> Entity<Privacy> {
+    cx.global::<Services>().state.clone()
+}
+
+/// Whether anything is in use. The button is meant to be drawn only then.
+pub fn active(cx: &App) -> bool {
+    !state(cx).read(cx).rows().is_empty()
+}
+
+pub fn button(cx: &App) -> AnyView {
+    cx.global::<Services>().button.clone().into()
+}
+
+fn slot(cx: &mut App) -> &mut WindowSlot<Menu> {
+    &mut cx.global_mut::<Services>().popover
+}
+
+pub(crate) fn toggle_popover(cx: &mut App) {
+    if window_slot::close(cx, slot) || !active(cx) {
+        return;
+    }
+    exclusive::opening(cx, "privacy");
+    let opening = button::open_popover(cx);
+    window_slot::open(cx, slot, opening, |e, _| {
+        log::error!("open privacy popover: {e}")
+    });
+}
+
+fn close_popover(cx: &mut App) {
+    window_slot::close(cx, slot);
+}
+
+/// Shows `users` without PipeWire or the other services.
+#[cfg(feature = "test-util")]
+pub fn install_with(cx: &mut App, users: Vec<User>) {
+    install(cx);
+    state(cx).update(cx, |s, cx| s.set_users(users, cx));
+}
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub enum Device {
