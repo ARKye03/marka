@@ -5,6 +5,8 @@ use marka_apps::{AppEntry, LaunchCounts, Ranker};
 use marka_math::{evaluate, format_result, looks_like_math};
 use marka_search::SearchResult;
 
+use crate::mode::ModeId;
+
 pub const ENTRY_H: f32 = 50.;
 pub const ROW_H: f32 = 44.;
 pub const HEADER_H: f32 = 24.;
@@ -18,6 +20,7 @@ pub enum Row {
     Math { value: String },
     App(Arc<AppEntry>),
     File(SearchResult),
+    Mode(ModeId),
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -25,6 +28,7 @@ pub enum Section {
     Math,
     Apps,
     Files,
+    Modes,
 }
 
 #[derive(Debug, Clone, Default)]
@@ -34,6 +38,8 @@ pub struct RunnerModel {
     apps: Vec<Arc<AppEntry>>,
     files: Vec<SearchResult>,
     rows: Vec<Row>,
+    /// Set while `rows` came from `set_rows` rather than from the search results.
+    only: Option<Section>,
     selected: usize,
 }
 
@@ -51,6 +57,7 @@ impl RunnerModel {
     ) {
         // Stored trimmed, so `set_files` callers pass back `query()` verbatim.
         self.query = q.trim().to_string();
+        self.only = None;
         self.math = if looks_like_math(&self.query) {
             evaluate(&self.query).ok().map(format_result)
         } else {
@@ -64,8 +71,19 @@ impl RunnerModel {
         self.rebuild();
     }
 
+    /// Shows exactly `rows` under one header until the next `set_query`.
+    pub fn set_rows(&mut self, query: &str, section: Section, rows: Vec<Row>) {
+        self.query = query.trim().to_string();
+        self.math = None;
+        self.apps.clear();
+        self.files.clear();
+        self.only = Some(section);
+        self.rows = rows;
+        self.selected = 0;
+    }
+
     pub fn set_files(&mut self, for_query: &str, mut files: Vec<SearchResult>) {
-        if for_query != self.query {
+        if for_query != self.query || self.only.is_some() {
             return;
         }
         files.truncate(MAX_FILES);
@@ -86,6 +104,12 @@ impl RunnerModel {
     }
 
     pub fn sections(&self) -> Vec<(Section, Range<usize>)> {
+        if let Some(section) = self.only {
+            return match self.rows.len() {
+                0 => Vec::new(),
+                len => vec![(section, 0..len)],
+            };
+        }
         let mut out = Vec::new();
         let mut start = 0;
         for (section, len) in [
@@ -259,6 +283,30 @@ mod tests {
         );
         let m = model_for("", &apps());
         assert_eq!(m.sections(), [(Section::Apps, 0..3)]);
+    }
+
+    #[test]
+    fn set_rows_replaces_everything_until_the_next_query() {
+        let mut m = model_for("fi", &apps());
+        m.set_files("fi", files(2));
+        m.select_next();
+        let row = Row::Mode(ModeId::Clipboard);
+        m.set_rows(" : ", Section::Modes, vec![row.clone()]);
+        assert_eq!(m.query(), ":");
+        assert_eq!(m.rows(), std::slice::from_ref(&row));
+        assert_eq!(m.sections(), [(Section::Modes, 0..1)]);
+        assert_eq!(m.selected(), Some(&row));
+        m.set_files("fi", files(1));
+        m.set_files(":", files(1));
+        assert_eq!(m.rows(), [row]);
+
+        m.set_rows(":z", Section::Modes, Vec::new());
+        assert!(m.sections().is_empty());
+        assert_eq!(m.panel_height(), ENTRY_H);
+
+        m.set_query("", &apps(), &mut Ranker::new(), &LaunchCounts::default());
+        assert_eq!(m.sections(), [(Section::Apps, 0..3)]);
+        assert_eq!(m.rows().len(), 3);
     }
 
     #[test]

@@ -28,13 +28,13 @@ use marka_ui::{
 };
 use smol::stream::StreamExt;
 
-use crate::clip::mode::{ClipOrigin, EscAction, on_escape, strip_prefix};
 use crate::clip::model::{CLIP_WIDTH, Filter, clip_height};
 use crate::clip::page::{
     BUS_TIMEOUT, ClipPage, PANE_W, PageState, Source, fetch, pane_height, start_and_wait,
 };
 use crate::clip::preview::{self, Body};
 use crate::clip::view as clip_view;
+use crate::mode::{EscAction, ModeId, Origin, on_escape, split_prefix};
 use crate::model::{ENTRY_H, HEADER_H, LIST_PAD, MAX_FILES, ROW_H, Row, RunnerModel, Section};
 use crate::services::{AppIndex, ClipClient, Services, launch_app};
 use marka_ui::input::{Backspace, Changed, Delete, Left, Right, TextInput};
@@ -74,7 +74,7 @@ pub(crate) fn bind_keys(cx: &mut App) {
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Start {
     Search,
-    Clipboard,
+    Mode(ModeId),
 }
 
 enum Mode {
@@ -85,7 +85,7 @@ enum Mode {
 fn initial_dims(start: Start, cx: &App) -> (f32, f32) {
     match start {
         Start::Search => (WIDTH, ENTRY_H),
-        Start::Clipboard => (
+        Start::Mode(ModeId::Clipboard) => (
             CLIP_WIDTH,
             clip_height() + 2. * cx.theme().shape.border_width,
         ),
@@ -191,7 +191,7 @@ impl Runner {
         };
         match start {
             Start::Search => this.requery(window, cx),
-            Start::Clipboard => this.enter_clipboard(ClipOrigin::Keybind, window, cx),
+            Start::Mode(mode) => this.enter_mode(mode, Origin::Keybind, window, cx),
         }
         this
     }
@@ -210,9 +210,9 @@ impl Runner {
             return;
         }
         let content = self.input.read(cx).content().to_owned();
-        match strip_prefix(&content) {
-            Some(rest) => {
-                self.enter_clipboard(ClipOrigin::Prefix, window, cx);
+        match split_prefix(&content) {
+            Some((mode, rest)) => {
+                self.enter_mode(mode, Origin::Prefix, window, cx);
                 self.input.update(cx, |input, cx| {
                     input.reset(window, cx);
                     if !rest.is_empty() {
@@ -224,8 +224,24 @@ impl Runner {
         }
     }
 
+    /// `None` while search is showing.
+    pub(crate) fn mode_id(&self) -> Option<ModeId> {
+        match self.mode {
+            Mode::Search => None,
+            Mode::Clipboard(_) => Some(ModeId::Clipboard),
+        }
+    }
+
     pub(crate) fn is_clipboard(&self) -> bool {
-        matches!(self.mode, Mode::Clipboard(_))
+        self.mode_id() == Some(ModeId::Clipboard)
+    }
+
+    /// The origin of the mode showing; `None` while search is showing.
+    fn origin(&self) -> Option<Origin> {
+        match &self.mode {
+            Mode::Search => None,
+            Mode::Clipboard(page) => Some(page.origin),
+        }
     }
 
     fn clip(&self) -> Option<&ClipPage> {
@@ -242,23 +258,29 @@ impl Runner {
         }
     }
 
-    pub(crate) fn enter_clipboard(
+    pub(crate) fn enter_mode(
         &mut self,
-        origin: ClipOrigin,
+        mode: ModeId,
+        origin: Origin,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
         self.file_search = None;
-        self.input.update(cx, |input, cx| {
-            input.set_placeholder(tr(Msg::RunnerClipPlaceholder), cx)
-        });
-        let mut page = ClipPage::new(origin);
-        page.changes = Some(self.watch_clip(window, cx));
-        self.mode = Mode::Clipboard(Box::new(page));
+        self.release_clip(window);
+        let placeholder = match mode {
+            ModeId::Clipboard => {
+                let mut page = ClipPage::new(origin);
+                page.changes = Some(self.watch_clip(window, cx));
+                self.mode = Mode::Clipboard(Box::new(page));
+                tr(Msg::RunnerClipPlaceholder)
+            }
+        };
+        self.input
+            .update(cx, |input, cx| input.set_placeholder(placeholder, cx));
         self.after_change(window, cx);
     }
 
-    fn leave_clipboard(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    fn leave_mode(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.release_clip(window);
         self.mode = Mode::Search;
         self.input.update(cx, |input, cx| {
@@ -601,14 +623,25 @@ impl Runner {
 
     fn requery(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let text = self.input.read(cx).content().to_owned();
+        // Replacing the task drops (cancels) any pending search.
+        self.file_search = None;
+        let query = text.trim();
+        if query.starts_with(':') {
+            let modes = ModeId::ALL
+                .iter()
+                .filter(|mode| mode.prefix().starts_with(query))
+                .map(|&mode| Row::Mode(mode))
+                .collect();
+            self.model.set_rows(query, Section::Modes, modes);
+            self.after_change(window, cx);
+            return;
+        }
         let services = cx.global::<Services>();
         let index = cx.global::<AppIndex>();
         self.model
             .set_query(&text, &index.apps, &mut self.ranker, &services.counts);
         let provider = services.provider.clone();
 
-        // Replacing the task drops (cancels) any pending search.
-        self.file_search = None;
         if self.model.wants_file_search()
             && let Some(provider) = provider
         {
@@ -726,15 +759,15 @@ impl Runner {
     }
 
     fn close(&mut self, _: &Close, window: &mut Window, cx: &mut Context<Self>) {
-        match self.clip().map(|p| on_escape(p.origin)) {
-            Some(EscAction::BackToSearch) => self.leave_clipboard(window, cx),
+        match self.origin().map(on_escape) {
+            Some(EscAction::BackToSearch) => self.leave_mode(window, cx),
             _ => self.close_runner(window, cx),
         }
     }
 
     fn backspace_on_empty(&mut self, _: &Backspace, window: &mut Window, cx: &mut Context<Self>) {
         if self.input.read(cx).content().is_empty() {
-            self.leave_clipboard(window, cx);
+            self.leave_mode(window, cx);
             cx.stop_propagation();
         }
     }
@@ -758,6 +791,11 @@ impl Runner {
             return;
         };
         match row {
+            Row::Mode(mode) => {
+                self.enter_mode(mode, Origin::Prefix, window, cx);
+                self.input.update(cx, |input, cx| input.reset(window, cx));
+                return;
+            }
             Row::App(app) => launch_app(cx, app),
             Row::File(file) => {
                 if let Some(provider) = cx.global::<Services>().provider.clone() {
@@ -821,6 +859,11 @@ impl Runner {
                 ),
                 file.name.clone().into(),
                 Some(file.description.clone().into()).filter(|s: &SharedString| !s.is_empty()),
+            ),
+            Row::Mode(mode) => (
+                row_icon(RowIcon::Fallback, mode.icon(), text),
+                mode.prefix().into(),
+                Some(mode.description().into()),
             ),
         };
         div()
@@ -931,7 +974,9 @@ impl Render for Runner {
                     .items_center()
                     .px(px(t.shape.gap * 1.5))
                     .text_lg()
-                    .when(clip, |d| d.child(clip_view::chip(&t)))
+                    .when(clip, |d| {
+                        d.child(clip_view::chip(&t, tr(Msg::QuickmenuClipboard)))
+                    })
                     .child(self.input.clone()),
             )
             .children(page)
@@ -962,6 +1007,7 @@ fn section_header(section: Section, t: &Theme) -> AnyElement {
         Section::Math => tr(Msg::RunnerSectionMath),
         Section::Apps => tr(Msg::RunnerSectionApps),
         Section::Files => tr(Msg::RunnerSectionFiles),
+        Section::Modes => tr(Msg::RunnerSectionModes),
     };
     div()
         .h(px(HEADER_H))
@@ -1053,6 +1099,7 @@ mod tests {
     use super::*;
 
     use gpui::{TestAppContext, VisualTestContext};
+    use marka_apps::AppEntry;
 
     fn runner(cx: &mut TestAppContext, start: Start) -> (Entity<Runner>, VisualTestContext) {
         cx.update(|cx| {
@@ -1081,7 +1128,7 @@ mod tests {
             services.clip = ClipClient::Failed;
             cx.set_global(services);
             cx.set_global(AppIndex::default());
-            let opening = open_runner(Instant::now(), Start::Clipboard, cx);
+            let opening = open_runner(Instant::now(), Start::Mode(ModeId::Clipboard), cx);
             // `open_runner` resets `Failed`, and the window would then connect to the real bus.
             cx.global_mut::<Services>().clip = ClipClient::Failed;
             theme.shape.border_width += 4.;
@@ -1093,11 +1140,11 @@ mod tests {
         let height = cx
             .update_window(handle.into(), |_, window, _| window.bounds().size.height)
             .unwrap();
-        let expected = cx.update(|cx| initial_dims(Start::Clipboard, cx).1);
+        let expected = cx.update(|cx| initial_dims(Start::Mode(ModeId::Clipboard), cx).1);
         assert_eq!(height, px(expected));
     }
 
-    fn origin(runner: &Entity<Runner>, cx: &mut VisualTestContext) -> Option<ClipOrigin> {
+    fn origin(runner: &Entity<Runner>, cx: &mut VisualTestContext) -> Option<Origin> {
         runner.read_with(cx, |r, _| r.clip().map(|p| p.origin))
     }
 
@@ -1110,7 +1157,7 @@ mod tests {
         let (runner, mut cx) = runner(cx, Start::Search);
         let cx = &mut cx;
         cx.simulate_input(":c foo");
-        assert_eq!(origin(&runner, cx), Some(ClipOrigin::Prefix));
+        assert_eq!(origin(&runner, cx), Some(Origin::Prefix));
         assert_eq!(content(&runner, cx), "foo");
     }
 
@@ -1130,26 +1177,90 @@ mod tests {
         let (runner, mut cx) = runner(cx, Start::Search);
         let cx = &mut cx;
         runner.update_in(cx, |r, window, cx| {
-            r.enter_clipboard(ClipOrigin::Keybind, window, cx)
+            r.enter_mode(ModeId::Clipboard, Origin::Keybind, window, cx)
         });
         cx.simulate_input("a");
         cx.dispatch_action(Backspace);
-        assert_eq!(origin(&runner, cx), Some(ClipOrigin::Keybind));
+        assert_eq!(origin(&runner, cx), Some(Origin::Keybind));
         assert_eq!(content(&runner, cx), "");
         cx.dispatch_action(Backspace);
         assert_eq!(origin(&runner, cx), None);
     }
 
+    fn set_apps(cx: &mut VisualTestContext) {
+        let app = AppEntry {
+            id: "calc".into(),
+            name: "Calc".into(),
+            generic_name: None,
+            comment: None,
+            keywords: Vec::new(),
+            exec: vec!["calc".into()],
+            icon_name: None,
+            icon: None,
+            terminal: false,
+            path: None,
+            startup_wm_class: None,
+            actions: Vec::new(),
+            action: None,
+        };
+        cx.update(|_, cx| {
+            cx.set_global(AppIndex {
+                apps: vec![Arc::new(app)],
+            })
+        });
+    }
+
+    fn rows(runner: &Entity<Runner>, cx: &mut VisualTestContext) -> Vec<Row> {
+        runner.read_with(cx, |r, _| r.model.rows().to_vec())
+    }
+
+    #[gpui::test]
+    fn colon_lists_the_modes(cx: &mut TestAppContext) {
+        let (runner, mut cx) = runner(cx, Start::Search);
+        let cx = &mut cx;
+        set_apps(cx);
+        cx.simulate_input(":");
+        let modes: Vec<_> = ModeId::ALL.iter().copied().map(Row::Mode).collect();
+        assert_eq!(rows(&runner, cx), modes);
+        assert_eq!(runner.read_with(cx, |r, _| r.mode_id()), None);
+    }
+
+    #[gpui::test]
+    fn colon_list_filters(cx: &mut TestAppContext) {
+        let (runner, mut cx) = runner(cx, Start::Search);
+        let cx = &mut cx;
+        set_apps(cx);
+        cx.simulate_input(":z");
+        assert_eq!(rows(&runner, cx), []);
+        cx.dispatch_action(Backspace);
+        assert_eq!(rows(&runner, cx).len(), ModeId::ALL.len());
+        cx.dispatch_action(Backspace);
+        assert!(matches!(rows(&runner, cx)[..], [Row::App(_)]));
+    }
+
+    #[gpui::test]
+    fn choosing_a_mode_enters_it(cx: &mut TestAppContext) {
+        let (runner, mut cx) = runner(cx, Start::Search);
+        let cx = &mut cx;
+        cx.simulate_input(":");
+        cx.dispatch_action(Activate);
+        assert_eq!(origin(&runner, cx), Some(Origin::Prefix));
+        assert_eq!(content(&runner, cx), "");
+        cx.dispatch_action(Close);
+        assert_eq!(origin(&runner, cx), None);
+        assert_eq!(cx.update(|_, cx| cx.windows().len()), 1);
+    }
+
     #[gpui::test]
     fn no_bus_shows_unavailable(cx: &mut TestAppContext) {
-        let (runner, mut cx) = runner(cx, Start::Clipboard);
+        let (runner, mut cx) = runner(cx, Start::Mode(ModeId::Clipboard));
         let cx = &mut cx;
         let state = runner.read_with(cx, |r, _| r.clip().map(|p| p.state));
         assert_eq!(state, Some(PageState::Unavailable));
         cx.dispatch_action(Activate);
         cx.dispatch_action(TogglePin);
         cx.dispatch_action(Delete);
-        assert_eq!(origin(&runner, cx), Some(ClipOrigin::Keybind));
+        assert_eq!(origin(&runner, cx), Some(Origin::Keybind));
         assert_eq!(cx.update(|_, cx| cx.windows().len()), 1);
     }
 
@@ -1237,7 +1348,7 @@ mod tests {
         kind: EntryKind,
         ids: &[i64],
     ) -> (Entity<Runner>, VisualTestContext, Arc<AtomicUsize>) {
-        let (runner, mut cx) = runner(cx, Start::Clipboard);
+        let (runner, mut cx) = runner(cx, Start::Mode(ModeId::Clipboard));
         let calls = Arc::new(AtomicUsize::new(0));
         let counter = calls.clone();
         let image = kind == EntryKind::Image;
@@ -1326,7 +1437,7 @@ mod tests {
         settle(cx);
         assert_eq!(shown(&runner, cx).map(|s| s.0), Some(3));
         let before = DROPPED_IMAGES.with(|n| n.get());
-        runner.update_in(cx, |r, window, cx| r.leave_clipboard(window, cx));
+        runner.update_in(cx, |r, window, cx| r.leave_mode(window, cx));
         assert_eq!(DROPPED_IMAGES.with(|n| n.get()) - before, 3);
         assert_eq!(origin(&runner, cx), None);
     }

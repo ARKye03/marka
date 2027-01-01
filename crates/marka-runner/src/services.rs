@@ -13,7 +13,7 @@ use marka_ui::commands;
 use marka_ui::settings_store::{self, SettingsStore};
 use marka_ui::window_slot::{self, WindowSlot};
 
-use crate::clip::mode::{ClipOrigin, ClipToggle, clip_toggle};
+use crate::mode::{ModeId, Origin, ToggleAction, toggle_action};
 use crate::view::{Runner, Start, open_runner};
 
 const PROVIDER_INI: &str = "org.gnome.Nautilus.search-provider.ini";
@@ -160,22 +160,29 @@ pub fn toggle(cx: &mut App) {
 }
 
 pub fn toggle_clipboard(cx: &mut App) {
+    toggle_mode(cx, ModeId::Clipboard);
+}
+
+pub(crate) fn toggle_mode(cx: &mut App, mode: ModeId) {
     let received = Instant::now();
     let handle = slot(cx).handle();
-    let clipboard = if slot(cx).is_pending() {
-        Some(cx.global::<Services>().pending_start == Some(Start::Clipboard))
+    let showing = if slot(cx).is_pending() {
+        Some(match cx.global::<Services>().pending_start {
+            Some(Start::Mode(pending)) => Some(pending),
+            Some(Start::Search) | None => None,
+        })
     } else {
-        handle.and_then(|h| h.update(cx, |runner, _, _| runner.is_clipboard()).ok())
+        handle.and_then(|h| h.update(cx, |runner, _, _| runner.mode_id()).ok())
     };
-    match clip_toggle(clipboard) {
-        ClipToggle::Open => open(received, Start::Clipboard, cx),
-        ClipToggle::Switch => {
-            cx.global_mut::<Services>().pending_start = Some(Start::Clipboard);
-            window_slot::when_open(cx, slot, |runner, window, cx| {
-                runner.enter_clipboard(ClipOrigin::Keybind, window, cx)
+    match toggle_action(showing, mode) {
+        ToggleAction::Open => open(received, Start::Mode(mode), cx),
+        ToggleAction::Switch => {
+            cx.global_mut::<Services>().pending_start = Some(Start::Mode(mode));
+            window_slot::when_open(cx, slot, move |runner, window, cx| {
+                runner.enter_mode(mode, Origin::Keybind, window, cx)
             });
         }
-        ClipToggle::Close => {
+        ToggleAction::Close => {
             if let Some(handle) = handle {
                 let _ = handle.update(cx, |runner, window, cx| {
                     runner.close_from_toggle(window, cx)

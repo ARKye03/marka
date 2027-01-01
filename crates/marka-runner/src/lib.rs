@@ -1,4 +1,5 @@
 mod clip;
+mod mode;
 pub mod model;
 mod services;
 mod view;
