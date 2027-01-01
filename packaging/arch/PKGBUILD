@@ -11,11 +11,11 @@ license=('MIT')
 depends=(
 	'glibc' 'gcc-libs' 'systemd-libs' 'dbus' 'pam' 'util-linux'
 	'wayland' 'libxkbcommon' 'libxcb' 'vulkan-icd-loader' 'fontconfig' 'freetype2'
-	'alsa-lib' 'libpulse'
+	'alsa-lib' 'libpulse' 'libpipewire'
 	'hyprland'
 )
 # rustup: rust-toolchain.toml pins the compiler version
-# clang: bindgen (pam-sys) needs libclang
+# clang: bindgen (pam-sys, libspa-sys) needs libclang
 makedepends=('git' 'rustup' 'clang')
 # marka-lock text tests need a system font
 checkdepends=('ttf-dejavu')
