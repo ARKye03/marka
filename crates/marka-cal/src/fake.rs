@@ -289,6 +289,7 @@ impl World {
                 id: (*id).into(),
                 provider: "google".into(),
                 calendars: vec![calendar(id)],
+                signed_in: None,
             });
             let listing = Ok(((*id).into(), vec![calendar(id)]));
             server.list(&format!("r-{id}"), listing);

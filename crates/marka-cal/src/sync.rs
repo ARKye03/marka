@@ -3,8 +3,9 @@
 use crate::accounts::{Failure, Pending};
 use crate::model::{Calendar, Event, When, day_start};
 use crate::provider::{Provider, ProviderError, Secret, Service};
+use crate::remind::{self, Due};
 use crate::secrets::{Secrets, SecretsError};
-use crate::store::Store;
+use crate::store::{Key, Store};
 use chrono::{DateTime, Days, Local, Months, TimeDelta, TimeZone, Utc};
 use smol::Timer;
 use smol::channel::{Receiver, Sender, bounded, unbounded};
@@ -21,6 +22,8 @@ const FIRST_RETRY: TimeDelta = TimeDelta::minutes(1);
 const LAST_RETRY: TimeDelta = TimeDelta::hours(1);
 /// Timers stop while the machine sleeps, so longer waits look at the clock in between.
 const LONGEST_NAP: Duration = Duration::from_secs(60);
+/// Until reminders are looked at again, for the same reason and to retry failed ones.
+const REMIND_EVERY: TimeDelta = TimeDelta::minutes(1);
 
 pub trait Clock: Send + Sync {
     fn now(&self) -> DateTime<Utc>;
@@ -115,6 +118,8 @@ pub struct Engine<S> {
     pub(crate) notices: Sender<Notice>,
     /// Holds one request at most, however many were made.
     requests: (Sender<()>, Receiver<()>),
+    /// The same, for looking at the reminders.
+    reminders: (Sender<()>, Receiver<()>),
     state: Mutex<State>,
 }
 
@@ -311,6 +316,12 @@ impl State {
             .collect()
     }
 
+    /// Events of shown calendars that can have reminders due now or later.
+    fn coming(&self, now: DateTime<Utc>) -> Vec<Event> {
+        let (from, to) = (now - remind::SHORTEST, DateTime::<Utc>::MAX_UTC);
+        self.store.events_between(from, to, &Local)
+    }
+
     fn visible(&self) -> Visible {
         Visible {
             accounts: self.accounts(),
@@ -365,6 +376,7 @@ impl<S: Secrets> Engine<S> {
             clock,
             notices,
             requests: bounded(1),
+            reminders: bounded(1),
             state: Mutex::new(state),
         };
         (engine, heard)
@@ -403,13 +415,55 @@ impl<S: Secrets> Engine<S> {
         let _ = self.requests.0.try_send(());
     }
 
+    /// Looks at the reminders again, for instance after waking.
+    pub fn recheck_reminders(&self) {
+        let _ = self.reminders.0.try_send(());
+    }
+
+    pub(crate) fn now(&self) -> DateTime<Utc> {
+        self.clock.now()
+    }
+
+    /// Reminders of shown calendars that should be on screen by now.
+    pub fn due_reminders(&self) -> Vec<Due> {
+        let now = self.now();
+        let state = self.state();
+        remind::due(&state.coming(now), &state.store.shown, now, &Local)
+    }
+
+    /// Saves it at once, so that a restart doesn't show them again.
+    pub fn mark_shown(&self, keys: Vec<Key>) {
+        let now = self.now();
+        let mut state = self.state();
+        state.store.shown.extend(keys);
+        state.store.forget_ended(now, &Local);
+        state.save();
+    }
+
+    /// Until a reminder may be due.
+    pub async fn until_reminder(&self) {
+        let now = self.now();
+        let next = {
+            let state = self.state();
+            remind::next(&state.coming(now), &state.store.shown, now, &Local)
+        };
+        let latest = now + REMIND_EVERY;
+        let timer = self.clock.sleep_until(next.unwrap_or(latest).min(latest));
+        let changed = async {
+            let _ = self.reminders.1.recv().await;
+        };
+        or(changed, timer).await;
+    }
+
     pub(crate) fn tell(&self, notice: Notice) {
         // Closed only while the daemon stops.
         let _ = self.notices.try_send(notice);
     }
 
-    /// Tells listeners if anything they can see is different.
+    /// Called after every change. Tells listeners if anything they can see is different.
     pub(crate) fn announce(&self, state: &mut State) {
+        // They can't see reminders.
+        self.recheck_reminders();
         let visible = state.visible();
         if visible != state.announced {
             state.announced = visible;
@@ -606,7 +660,8 @@ impl<S: Secrets> Engine<S> {
             return;
         };
         let listed = fetched.calendars.is_some();
-        session.finish(fetched.trouble, listed, began, self.clock.now());
+        let now = self.clock.now();
+        session.finish(fetched.trouble, listed, began, now);
         let saved = store.accounts.iter_mut().find(|a| a.id == account);
         if let (Some(mut calendars), Some(saved)) = (fetched.calendars, saved) {
             keep_shown(&mut calendars, &saved.calendars);
@@ -617,6 +672,8 @@ impl<S: Secrets> Engine<S> {
             for (calendar, events) in fetched.events {
                 store.set_events(account, &calendar, events);
             }
+            store.hush(account, now, &Local);
+            store.forget_ended(now, &Local);
             state.save();
         }
         self.announce(&mut state);

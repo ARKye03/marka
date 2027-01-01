@@ -1,4 +1,5 @@
 use crate::model::{Account, Calendar, Event, When};
+use crate::remind;
 use chrono::{DateTime, TimeZone, Utc};
 use serde::{Deserialize, Serialize};
 use std::collections::HashSet;
@@ -7,11 +8,14 @@ use std::io::{self, Write};
 use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
 use std::path::{Path, PathBuf};
 
-/// One occurrence of an event, the same in every account that has it.
+/// A reminder of one occurrence of an event, the same in every account that has it.
 #[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub struct Key {
     pub uid: String,
     pub start: DateTime<Utc>,
+    /// Before the start. Files without it count as reminded at the start.
+    #[serde(default)]
+    pub minutes: u32,
 }
 
 #[derive(Deserialize)]
@@ -140,6 +144,19 @@ impl Store {
         self.shown.retain(|key| !uids.contains(key.uid.as_str()));
     }
 
+    /// Marks the reminders from before the account's sign-in as shown.
+    pub fn hush<Z: TimeZone>(&mut self, account: &str, now: DateTime<Utc>, tz: &Z) {
+        let found = self.accounts.iter().find(|a| a.id == account);
+        if let Some(since) = found.and_then(|a| a.signed_in) {
+            let events = self.events.iter().filter(|e| e.account == account);
+            self.shown.extend(remind::passed(events, since, now, tz));
+        }
+    }
+
+    pub fn forget_ended<Z: TimeZone>(&mut self, now: DateTime<Utc>, tz: &Z) {
+        remind::forget_ended(&mut self.shown, &self.events, now, tz);
+    }
+
     /// Events of shown calendars that overlap `from..to`, all-day ones first, then by start.
     pub fn events_between<Z: TimeZone>(
         &self,
@@ -238,6 +255,7 @@ mod tests {
             id: id.into(),
             provider: "google".into(),
             calendars: vec![calendar("work", true), calendar("hidden", false)],
+            signed_in: None,
         }
     }
 
@@ -358,6 +376,7 @@ mod tests {
         s.shown.insert(Key {
             uid: "uid-call".into(),
             start: local(5, 9) + TimeDelta::milliseconds(5),
+            minutes: 10,
         });
         s.loaded = Some((local(1, 0), local(30, 0)));
         s.save().unwrap();
@@ -369,6 +388,26 @@ mod tests {
         assert_eq!(back.shown, s.shown);
         assert_eq!(back.loaded, s.loaded);
         assert_eq!(fs::read_dir(path.parent().unwrap()).unwrap().count(), 1);
+    }
+
+    #[test]
+    fn a_file_from_before_reminders_still_loads() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("calendar.json");
+        let old = r#"{
+            "accounts": [{"id": "ana@example.org", "provider": "google", "calendars": []}],
+            "shown": [{"uid": "uid-call", "start": "2026-01-05T12:00:00Z"}],
+            "events": []
+        }"#;
+        fs::write(&path, old).unwrap();
+        let s = Store::load(&path);
+        assert_eq!(s.accounts.len(), 1);
+        let key = Key {
+            uid: "uid-call".into(),
+            start: local(5, 9),
+            minutes: 0,
+        };
+        assert_eq!(s.shown, [key].into());
     }
 
     #[test]
@@ -416,6 +455,7 @@ mod tests {
         let key = |uid: &str, start| Key {
             uid: uid.into(),
             start,
+            minutes: 10,
         };
         let kept = key("uid-both", local(5, 11));
         s.shown = [key("uid-own", local(5, 9)), kept.clone()].into();

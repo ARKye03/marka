@@ -2,6 +2,7 @@ use crate::dbus;
 use crate::google::GoogleAccounts;
 use crate::http::Https;
 use crate::logging;
+use crate::notify;
 use crate::provider::{Client, Secret};
 use crate::secrets::{Keyring, Result as SecretsResult, Secrets, SecretsError};
 use crate::store::Store;
@@ -82,7 +83,14 @@ async fn daemon() -> Result<Infallible, String> {
         zbus::Error::NameTaken => format!("{} is taken: is another daemon running?", dbus::NAME),
         e => format!("cannot serve {}: {e}", dbus::NAME),
     })?;
-    or(server.run(), or(engine.run(), sync_after_waking(&engine))).await;
+    let conn = server.connection().clone();
+    let reminders = async {
+        if let Err(e) = notify::run(&conn, &engine, language, notify::open).await {
+            log::error!("cannot show reminders: {e}");
+        }
+    };
+    let syncs = or(engine.run(), sync_after_waking(&engine));
+    or(server.run(), or(reminders, syncs)).await;
     Err("lost the session bus".into())
 }
 
@@ -94,6 +102,8 @@ async fn sync_after_waking<S: Secrets>(engine: &Engine<S>) {
                 let mut sleeps = pin!(sleeps);
                 while let Some(starts) = sleeps.next().await {
                     if !starts {
+                        // First from the cache: the network may take its time.
+                        engine.recheck_reminders();
                         engine.request();
                     }
                 }

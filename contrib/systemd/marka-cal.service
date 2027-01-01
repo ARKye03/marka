@@ -8,6 +8,8 @@ StartLimitIntervalSec=0
 ExecStart=%h/.local/bin/marka-cal daemon
 Restart=on-failure
 RestartSec=2
+# A browser started by a Join button must survive a daemon restart.
+KillMode=process
 
 [Install]
 WantedBy=graphical-session.target

@@ -265,6 +265,10 @@ pub async fn serve<S: Secrets + 'static>(
 }
 
 impl Server {
+    pub fn connection(&self) -> &Connection {
+        &self.conn
+    }
+
     /// Sends the signals. Returns when the bus connection is lost.
     pub async fn run(self) {
         smol::future::or(self.conn.closed(), async {

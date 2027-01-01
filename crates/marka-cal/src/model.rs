@@ -75,6 +75,9 @@ pub struct Account {
     pub id: String,
     pub provider: String,
     pub calendars: Vec<Calendar>,
+    /// The last sign-in. Reminders from before it stay quiet.
+    #[serde(default)]
+    pub signed_in: Option<DateTime<Utc>>,
 }
 
 #[cfg(test)]

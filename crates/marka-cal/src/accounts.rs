@@ -221,6 +221,7 @@ impl<S: Secrets + 'static> Engine<S> {
             provider: connected,
         } = found;
         self.secrets.set_token(provider, &account, &token).await?;
+        let signed_in = Some(self.now());
         let mut state = self.state();
         state.providers.insert(provider.to_owned(), connected);
         state.renew(&account, Some(token));
@@ -229,11 +230,13 @@ impl<S: Secrets + 'static> Engine<S> {
             Some(known) => {
                 keep_shown(&mut calendars, &known.calendars);
                 known.calendars = calendars;
+                known.signed_in = signed_in;
             }
             None => accounts.push(Account {
                 id: account.clone(),
                 provider: provider.to_owned(),
                 calendars,
+                signed_in,
             }),
         }
         state.save();
