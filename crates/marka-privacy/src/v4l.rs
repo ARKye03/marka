@@ -1,0 +1,534 @@
+//! Apps that open a camera themselves instead of asking PipeWire for it.
+
+use std::collections::HashSet;
+use std::fs;
+use std::io;
+use std::mem::MaybeUninit;
+use std::os::fd::OwnedFd;
+use std::path::{Path, PathBuf};
+use std::time::{Duration, Instant};
+
+use rustix::event::{PollFd, PollFlags, Timespec, poll};
+use rustix::fs::inotify::{self, CreateFlags, ReadFlags, WatchFlags};
+use rustix::io::Errno;
+use smol::channel::Sender;
+
+use crate::{Device, Update, User};
+
+/// Many apps open every camera for an instant just to list them.
+const HOLD: Duration = Duration::from_secs(3);
+
+/// The processes that have one of `devices` open. Those of other users can't be read.
+pub(crate) fn holders(proc: &Path, devices: &[PathBuf]) -> Vec<User> {
+    let Ok(processes) = fs::read_dir(proc) else {
+        return vec![];
+    };
+    processes
+        .flatten()
+        .filter_map(|process| {
+            let pid = process.file_name().to_str()?.parse().ok()?;
+            let holds = fs::read_dir(process.path().join("fd"))
+                .ok()?
+                .flatten()
+                .any(|fd| fs::read_link(fd.path()).is_ok_and(|target| devices.contains(&target)));
+            if !holds {
+                return None;
+            }
+            let comm = fs::read(process.path().join("comm")).ok()?;
+            let name = String::from_utf8_lossy(&comm).trim_end().to_string();
+            // These open the camera for an app, which PipeWire then reports.
+            if matches!(name.as_str(), "pipewire" | "wireplumber") {
+                return None;
+            }
+            Some(User {
+                device: Device::Camera,
+                icon: Some(name.clone()),
+                app_name: name,
+                pid: Some(pid),
+            })
+        })
+        .collect()
+}
+
+struct Holder {
+    user: User,
+    since: Instant,
+    confirmed: bool,
+}
+
+/// Decides when to scan and which holders have had a camera for long enough.
+struct Tracker {
+    hold: Duration,
+    holders: Vec<Holder>,
+    last_open: Option<Instant>,
+    scan_at: Option<Instant>,
+}
+
+impl Tracker {
+    fn new(hold: Duration, now: Instant, found: Vec<User>) -> Self {
+        let mut tracker = Tracker {
+            hold,
+            holders: vec![],
+            last_open: None,
+            scan_at: None,
+        };
+        if !found.is_empty() {
+            // There is no telling when these were opened.
+            tracker.opened(now);
+            tracker.scanned(now, found);
+        }
+        tracker
+    }
+
+    fn opened(&mut self, now: Instant) {
+        self.last_open = Some(now);
+        self.scan_at.get_or_insert(now + self.hold);
+    }
+
+    fn closed(&mut self, now: Instant) {
+        if !self.holders.is_empty() {
+            self.scan_at = Some(now);
+        }
+    }
+
+    /// Whether a scan is due. The caller must then report its result to `scanned`.
+    fn take_due(&mut self, now: Instant) -> bool {
+        self.scan_at.take_if(|at| *at <= now).is_some()
+    }
+
+    /// `now` is when the scan began. Opens that happened during it must be reported first.
+    fn scanned(&mut self, now: Instant, found: Vec<User>) {
+        // An event does not tell which process it came from, so with a recent open around, only
+        // those that an earlier scan saw are known to have waited.
+        let settled_at = self.last_open.map(|at| at + self.hold);
+        let settled = settled_at.is_none_or(|at| at <= now);
+        let before = std::mem::take(&mut self.holders);
+        self.holders = found
+            .into_iter()
+            .map(|user| {
+                let known = before.iter().find(|h| h.user.pid == user.pid);
+                let since = known.map_or(now, |h| h.since);
+                Holder {
+                    confirmed: settled
+                        || known.is_some_and(|h| h.confirmed)
+                        || since + self.hold <= now,
+                    user,
+                    since,
+                }
+            })
+            .collect();
+        if !settled {
+            self.scan_at = self.scan_at.or(settled_at);
+        }
+    }
+
+    fn users(&self) -> Vec<User> {
+        self.holders
+            .iter()
+            .filter(|h| h.confirmed)
+            .map(|h| h.user.clone())
+            .collect()
+    }
+}
+
+struct Cameras {
+    dev: PathBuf,
+    inotify: OwnedFd,
+    dev_watch: i32,
+    watches: HashSet<i32>,
+}
+
+fn is_camera(name: &str) -> bool {
+    name.strip_prefix("video")
+        .is_some_and(|n| !n.is_empty() && n.bytes().all(|b| b.is_ascii_digit()))
+}
+
+impl Cameras {
+    fn watch(dev: &Path) -> io::Result<Self> {
+        let inotify = inotify::init(CreateFlags::CLOEXEC | CreateFlags::NONBLOCK)?;
+        // A new device can't be watched until udev lets the user read it, which is an `ATTRIB`.
+        let flags = WatchFlags::CREATE | WatchFlags::DELETE | WatchFlags::ATTRIB;
+        let dev_watch = inotify::add_watch(&inotify, dev, flags)?;
+        let mut cameras = Cameras {
+            dev: dev.to_path_buf(),
+            inotify,
+            dev_watch,
+            watches: HashSet::new(),
+        };
+        cameras.add_new();
+        Ok(cameras)
+    }
+
+    fn list(&self) -> Vec<PathBuf> {
+        let Ok(entries) = fs::read_dir(&self.dev) else {
+            return vec![];
+        };
+        entries
+            .flatten()
+            .filter(|e| e.file_name().to_str().is_some_and(is_camera))
+            .map(|e| e.path())
+            .collect()
+    }
+
+    /// Returns whether there was any camera not watched before.
+    fn add_new(&mut self) -> bool {
+        let mut added = false;
+        for path in self.list() {
+            let flags = WatchFlags::OPEN | WatchFlags::CLOSE;
+            match inotify::add_watch(&self.inotify, &path, flags) {
+                Ok(watch) => added |= self.watches.insert(watch),
+                Err(e @ (Errno::ACCESS | Errno::NOENT)) => {
+                    log::debug!("privacy: cannot watch {} yet: {e}", path.display());
+                }
+                Err(e) => log::warn!("privacy: cannot watch {}: {e}", path.display()),
+            }
+        }
+        added
+    }
+
+    fn read_events(&mut self, tracker: &mut Tracker) -> io::Result<()> {
+        let (mut plugged, mut opened, mut closed) = (false, false, false);
+        let mut buf = [MaybeUninit::uninit(); 4096];
+        let mut reader = inotify::Reader::new(&self.inotify, &mut buf);
+        loop {
+            let event = match reader.next() {
+                Ok(event) => event,
+                Err(Errno::AGAIN) => break,
+                Err(Errno::INTR) => continue,
+                Err(e) => return Err(e.into()),
+            };
+            let flags = event.events();
+            if flags.contains(ReadFlags::QUEUE_OVERFLOW) {
+                (plugged, opened, closed) = (true, true, true);
+            } else if event.wd() == self.dev_watch {
+                let name = event.file_name().and_then(|n| n.to_str().ok());
+                if name.is_some_and(is_camera) {
+                    let unplugged = flags.contains(ReadFlags::DELETE);
+                    closed |= unplugged;
+                    plugged |= !unplugged;
+                }
+            } else if flags.contains(ReadFlags::IGNORED) {
+                self.watches.remove(&event.wd());
+            } else {
+                opened |= flags.contains(ReadFlags::OPEN);
+                closed |= flags.intersects(ReadFlags::CLOSE_WRITE | ReadFlags::CLOSE_NOWRITE);
+            }
+        }
+        let now = Instant::now();
+        // An app may have opened a new camera before the watch was there.
+        if (plugged && self.add_new()) || opened {
+            tracker.opened(now);
+        }
+        if closed {
+            tracker.closed(now);
+        }
+        Ok(())
+    }
+
+    fn wait(&self, until: Option<Instant>) -> io::Result<()> {
+        let timeout = until
+            .map(|at| Timespec::try_from(at.saturating_duration_since(Instant::now())))
+            .transpose()
+            .map_err(io::Error::other)?;
+        let mut fds = [PollFd::new(&self.inotify, PollFlags::IN)];
+        match poll(&mut fds, timeout.as_ref()) {
+            Ok(_) | Err(Errno::INTR) => Ok(()),
+            Err(e) => Err(e.into()),
+        }
+    }
+}
+
+pub(crate) fn run(tx: Sender<Update>) {
+    if let Err(e) = follow(Path::new("/dev"), Path::new("/proc"), HOLD, &tx) {
+        log::error!("privacy: cannot watch the cameras: {e}");
+        let _ = tx.try_send(Update::Direct(vec![]));
+    }
+}
+
+fn follow(dev: &Path, proc: &Path, hold: Duration, tx: &Sender<Update>) -> io::Result<()> {
+    let (mut cameras, now) = (Cameras::watch(dev)?, Instant::now());
+    let mut tracker = Tracker::new(hold, now, holders(proc, &cameras.list()));
+    let mut last = None;
+    loop {
+        cameras.read_events(&mut tracker)?;
+        let now = Instant::now();
+        if tracker.take_due(now) {
+            let found = holders(proc, &cameras.list());
+            cameras.read_events(&mut tracker)?;
+            tracker.scanned(now, found);
+        }
+        let users = tracker.users();
+        if last.as_ref() != Some(&users) {
+            log::debug!("privacy: cameras opened directly by: {users:?}");
+            if tx.try_send(Update::Direct(users.clone())).is_err() {
+                return Ok(());
+            }
+            last = Some(users);
+        }
+        cameras.wait(tracker.scan_at)?;
+        if tx.is_closed() {
+            return Ok(());
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::fs::File;
+    use std::os::unix::fs::symlink;
+
+    use smol::channel::{Receiver, unbounded};
+    use tempfile::TempDir;
+
+    fn process(proc: &Path, pid: u32, comm: &str, fds: &[(u32, &Path)]) {
+        let dir = proc.join(pid.to_string());
+        fs::create_dir_all(dir.join("fd")).unwrap();
+        fs::write(dir.join("comm"), format!("{comm}\n")).unwrap();
+        for (fd, target) in fds {
+            symlink(target, dir.join("fd").join(fd.to_string())).unwrap();
+        }
+    }
+
+    fn user(pid: u32, name: &str) -> User {
+        User {
+            device: Device::Camera,
+            app_name: name.into(),
+            icon: Some(name.into()),
+            pid: Some(pid),
+        }
+    }
+
+    const VIDEO0: &str = "/dev/video0";
+
+    fn scan(proc: &TempDir) -> Vec<User> {
+        let mut users = holders(proc.path(), &[VIDEO0.into(), "/dev/video1".into()]);
+        users.sort_by_key(|u| u.pid);
+        users
+    }
+
+    #[test]
+    fn holders_have_a_camera_open() {
+        let proc = TempDir::new().unwrap();
+        let null = Path::new("/dev/null");
+        process(proc.path(), 10, "zoom", &[(0, null), (7, VIDEO0.as_ref())]);
+        process(
+            proc.path(),
+            11,
+            "ffmpeg",
+            &[(3, VIDEO0.as_ref()), (4, "/dev/video1".as_ref())],
+        );
+        process(proc.path(), 12, "vim", &[(0, null)]);
+        process(proc.path(), 13, "player", &[(3, "/dev/video10".as_ref())]);
+        assert_eq!(scan(&proc), [user(10, "zoom"), user(11, "ffmpeg")]);
+    }
+
+    #[test]
+    fn pipewire_is_never_a_holder() {
+        let proc = TempDir::new().unwrap();
+        process(proc.path(), 10, "pipewire", &[(7, VIDEO0.as_ref())]);
+        process(proc.path(), 11, "wireplumber", &[(7, VIDEO0.as_ref())]);
+        assert_eq!(scan(&proc), []);
+    }
+
+    #[test]
+    fn processes_that_cannot_be_read_are_skipped() {
+        let proc = TempDir::new().unwrap();
+        fs::create_dir(proc.path().join("10")).unwrap();
+        fs::create_dir(proc.path().join("11")).unwrap();
+        fs::write(proc.path().join("11/fd"), "").unwrap();
+        process(proc.path(), 12, "gone", &[(7, VIDEO0.as_ref())]);
+        fs::remove_file(proc.path().join("12/comm")).unwrap();
+        process(proc.path(), 13, "zoom", &[(7, VIDEO0.as_ref())]);
+        fs::write(proc.path().join("uptime"), "1").unwrap();
+        assert_eq!(scan(&proc), [user(13, "zoom")]);
+    }
+
+    /// A tracker on a clock that the test moves, with the apps that hold a camera right now.
+    struct Sim {
+        start: Instant,
+        tracker: Tracker,
+        open: Vec<User>,
+        scans: Vec<u64>,
+    }
+
+    impl Sim {
+        fn new(open: &[u32]) -> Self {
+            let start = Instant::now();
+            let open: Vec<User> = open.iter().map(|p| user(*p, "app")).collect();
+            Sim {
+                start,
+                tracker: Tracker::new(HOLD, start, open.clone()),
+                open,
+                scans: vec![],
+            }
+        }
+
+        fn at(&self, ms: u64) -> Instant {
+            self.start + Duration::from_millis(ms)
+        }
+
+        fn open(&mut self, ms: u64, pid: u32) {
+            self.run_to(ms);
+            self.open.push(user(pid, "app"));
+            self.tracker.opened(self.at(ms));
+        }
+
+        fn close(&mut self, ms: u64, pid: u32) {
+            self.run_to(ms);
+            self.open.retain(|u| u.pid != Some(pid));
+            self.tracker.closed(self.at(ms));
+            self.run_to(ms);
+        }
+
+        fn run_to(&mut self, ms: u64) {
+            while let Some(due) = self.tracker.scan_at.filter(|t| *t <= self.at(ms)) {
+                assert!(self.tracker.take_due(due));
+                self.scans.push((due - self.start).as_millis() as u64);
+                self.tracker.scanned(due, self.open.clone());
+            }
+        }
+
+        fn pids(&mut self, ms: u64) -> Vec<u32> {
+            self.run_to(ms);
+            self.tracker.users().iter().filter_map(|u| u.pid).collect()
+        }
+    }
+
+    #[test]
+    fn nothing_is_scanned_while_no_camera_is_used() {
+        let mut sim = Sim::new(&[]);
+        assert_eq!(sim.pids(3_600_000), []);
+        assert_eq!(sim.scans, []);
+    }
+
+    #[test]
+    fn a_short_open_is_never_reported() {
+        let mut sim = Sim::new(&[]);
+        sim.open(1000, 1);
+        sim.close(3999, 1);
+        assert_eq!(sim.pids(3999), []);
+        assert_eq!(sim.pids(60_000), []);
+        assert_eq!(sim.scans, [4000]);
+    }
+
+    #[test]
+    fn an_open_held_for_three_seconds_is_reported_until_it_closes() {
+        let mut sim = Sim::new(&[]);
+        sim.open(1000, 1);
+        assert_eq!(sim.pids(3999), []);
+        assert_eq!(sim.pids(4000), [1]);
+        assert_eq!(sim.pids(60_000), [1]);
+        sim.close(60_000, 1);
+        assert_eq!(sim.pids(60_000), []);
+        assert_eq!(sim.pids(120_000), []);
+        assert_eq!(sim.scans, [4000, 60_000]);
+    }
+
+    #[test]
+    fn a_close_by_one_app_keeps_the_other() {
+        let mut sim = Sim::new(&[]);
+        sim.open(0, 1);
+        sim.open(0, 2);
+        assert_eq!(sim.pids(3000), [1, 2]);
+        sim.close(5000, 1);
+        assert_eq!(sim.pids(5000), [2]);
+    }
+
+    #[test]
+    fn an_app_seen_by_the_scan_for_another_still_waits_its_time() {
+        let mut sim = Sim::new(&[]);
+        sim.open(0, 1);
+        sim.open(2500, 2);
+        sim.close(2600, 1);
+        assert_eq!(sim.pids(5499), []);
+        assert_eq!(sim.pids(5500), [2]);
+
+        let mut sim = Sim::new(&[]);
+        sim.open(0, 1);
+        sim.open(2500, 2);
+        sim.close(5400, 2);
+        assert!(!sim.pids(5400).contains(&2));
+        assert_eq!(sim.pids(60_000), [1]);
+    }
+
+    #[test]
+    fn repeated_short_opens_do_not_hide_an_app_that_holds_on() {
+        let mut sim = Sim::new(&[]);
+        sim.open(0, 1);
+        for i in 0..10 {
+            sim.open(2000 * i + 500, 2);
+            sim.close(2000 * i + 600, 2);
+        }
+        assert_eq!(sim.pids(18_600), [1]);
+    }
+
+    #[test]
+    fn a_camera_in_use_at_startup_is_checked_once_more() {
+        let mut sim = Sim::new(&[1, 2]);
+        assert_eq!(sim.pids(0), []);
+        sim.close(1000, 2);
+        assert_eq!(sim.pids(2999), []);
+        assert_eq!(sim.pids(60_000), [1]);
+        assert_eq!(sim.scans, [1000, 3000]);
+    }
+
+    #[test]
+    fn an_open_during_a_scan_counts_as_new() {
+        let start = Instant::now();
+        let mut tracker = Tracker::new(HOLD, start, vec![]);
+        tracker.opened(start);
+        let due = start + HOLD;
+        assert!(tracker.take_due(due));
+        tracker.opened(due);
+        tracker.scanned(due, vec![user(1, "app")]);
+        assert_eq!(tracker.users(), []);
+        assert_eq!(tracker.scan_at, Some(due + HOLD));
+    }
+
+    fn next(rx: &Receiver<Update>) -> Vec<User> {
+        let timeout = async {
+            smol::Timer::after(Duration::from_secs(20)).await;
+            panic!("no update");
+        };
+        match smol::block_on(smol::future::or(rx.recv(), timeout)) {
+            Ok(Update::Direct(users)) => users,
+            _ => panic!("unexpected update"),
+        }
+    }
+
+    #[test]
+    fn follows_cameras_present_at_start_and_plugged_in_later() {
+        let (dev, proc) = (TempDir::new().unwrap(), TempDir::new().unwrap());
+        let camera = |n: u32| dev.path().join(format!("video{n}"));
+        File::create(camera(0)).unwrap();
+        let (tx, rx) = unbounded();
+        let (dev_path, proc_path) = (dev.path().to_path_buf(), proc.path().to_path_buf());
+        let hold = Duration::from_millis(50);
+        let thread = std::thread::spawn(move || follow(&dev_path, &proc_path, hold, &tx));
+        assert_eq!(next(&rx), []);
+
+        for n in [0, 1] {
+            let path = camera(n);
+            if n == 1 {
+                File::create(&path).unwrap();
+            }
+            process(proc.path(), 10, "zoom", &[(7, &path)]);
+            let held = File::open(&path).unwrap();
+            assert_eq!(next(&rx), [user(10, "zoom")], "video{n}");
+            fs::remove_dir_all(proc.path().join("10")).unwrap();
+            drop(held);
+            assert_eq!(next(&rx), [], "video{n}");
+        }
+
+        process(proc.path(), 10, "zoom", &[(7, &camera(1))]);
+        let _held = File::open(camera(1)).unwrap();
+        assert_eq!(next(&rx), [user(10, "zoom")]);
+        fs::remove_file(camera(1)).unwrap();
+        assert_eq!(next(&rx), [], "unplugged while in use");
+
+        drop(rx);
+        drop(File::open(camera(0)).unwrap());
+        thread.join().unwrap().unwrap();
+    }
+}

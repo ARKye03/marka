@@ -13,8 +13,8 @@ use pipewire::spa::utils::dict::DictRef;
 use pipewire::types::ObjectType;
 use smol::channel::Sender;
 
-use crate::User;
 use crate::graph::{Graph, Props, may_consume_video};
+use crate::{Update, User};
 
 const RETRY: Duration = Duration::from_secs(2);
 
@@ -30,7 +30,7 @@ enum Bound {
 struct State {
     graph: RefCell<Graph>,
     last: RefCell<Option<Vec<User>>>,
-    tx: Sender<Vec<User>>,
+    tx: Sender<Update>,
     main_loop: MainLoopRc,
 }
 
@@ -44,7 +44,7 @@ impl State {
             return;
         }
         log::debug!("privacy: in use: {users:?}");
-        if self.tx.try_send(users.clone()).is_err() {
+        if self.tx.try_send(Update::PipeWire(users.clone())).is_err() {
             self.main_loop.quit();
         }
         *last = Some(users);
@@ -161,7 +161,7 @@ fn follow(context: &ContextRc, state: &Rc<State>) -> Result<bool, pipewire::Erro
     Ok(answered.get())
 }
 
-pub(crate) fn run(tx: Sender<Vec<User>>) {
+pub(crate) fn run(tx: Sender<Update>) {
     pipewire::init();
     let started = MainLoopRc::new(None).and_then(|l| Ok((ContextRc::new(&l, None)?, l)));
     let (context, main_loop) = match started {

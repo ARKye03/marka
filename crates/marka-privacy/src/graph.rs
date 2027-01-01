@@ -1,6 +1,6 @@
 use std::collections::{HashMap, HashSet};
 
-use crate::{Device, User};
+use crate::{Device, User, sort};
 
 pub(crate) type Props = HashMap<String, String>;
 
@@ -85,9 +85,7 @@ impl Graph {
     /// Sorted by device and then name, with each app once per device.
     pub(crate) fn users(&self) -> Vec<User> {
         let mut users: Vec<User> = self.links.values().filter_map(|l| self.user(l)).collect();
-        users.sort_by(|a, b| {
-            (a.device, &a.app_name, a.pid, &a.icon).cmp(&(b.device, &b.app_name, b.pid, &b.icon))
-        });
+        sort(&mut users);
         let mut seen = HashSet::new();
         users.retain(|u| {
             seen.insert(match u.pid {
