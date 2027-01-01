@@ -3,6 +3,7 @@ mod cli;
 use std::ffi::OsString;
 use std::os::unix::process::CommandExt;
 use std::process::ExitCode;
+use std::time::Instant;
 
 use clap::Parser;
 use cli::Cli;
@@ -105,14 +106,14 @@ fn run_shell() -> ExitCode {
             let (tx, rx) = smol::channel::unbounded();
             cx.background_spawn(async move {
                 serve(listener, move |req, responder| {
-                    let _ = tx.send_blocking((req, responder));
+                    let _ = tx.send_blocking((req, responder, Instant::now()));
                 })
                 .await
             })
             .detach();
             cx.spawn(async move |cx| {
-                while let Ok((req, responder)) = rx.recv().await {
-                    cx.update(|cx| handle(req, responder, cx));
+                while let Ok((req, responder, received)) = rx.recv().await {
+                    cx.update(|cx| handle(req, responder, received, cx));
                 }
             })
             .detach();
@@ -120,12 +121,13 @@ fn run_shell() -> ExitCode {
     ExitCode::SUCCESS
 }
 
-fn handle(req: Request, responder: Responder, cx: &mut App) {
+fn handle(req: Request, responder: Responder, received: Instant, cx: &mut App) {
     match req {
         Request::Toggle(window) => {
             log::debug!(target: "marka_runner::perf", "toggle {window} received");
             responder.send(commands::toggle_window(cx, &window));
         }
+        Request::Tap(window) => responder.send(commands::tap_window(cx, &window, received)),
         Request::Quit | Request::Restart if commands::shutting_down(cx) => {
             responder.send(Reply::Err("already shutting down".into()));
         }

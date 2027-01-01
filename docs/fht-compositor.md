@@ -10,6 +10,8 @@ Add under `[keybinds]`:
 Super-Space = { action = "run-command", arg = "marka -t runner" }
 Super-x = { action = "run-command", arg = "marka -t powermenu" }
 Super-v = { action = "run-command", arg = "marka toggle clipboard" }
+Super-period = { action = "run-command", arg = "marka -t emoji" }
+XF86Fn = { action = "run-command", arg = "marka tap emoji" }
 Super-p = { action = "run-command", arg = "marka -t colourpicker" }
 Super-l = { action = "run-command", arg = "marka-lock" }
 Print = { action = "run-command", arg = "marka capture" }
@@ -24,6 +26,8 @@ XF86MonBrightnessUp = { action = "run-command", arg = "marka brightness up", all
 XF86MonBrightnessDown = { action = "run-command", arg = "marka brightness down", allow-while-locked = true, repeat = true }
 ```
 
+- `XF86Fn`: pressing Fn twice within 400 ms opens the emoji picker; one press does nothing. Two Fn+F-key presses within 400 ms, letting go of Fn in between, also open it.
+- `Super-period` opens the emoji picker on keyboards that don't report Fn.
 - Overview: bind `marka -t overview` to a key of your choice (no swipe gesture, see gaps).
 - Same commands and daemons as [hyprland.md](hyprland.md) (`just install`, systemd units, lock, idle).
 

@@ -1,0 +1,19 @@
+{
+  "result": "success",
+  "provider": "https://www.exchangerate-api.com",
+  "documentation": "https://www.exchangerate-api.com/docs/free",
+  "terms_of_use": "https://www.exchangerate-api.com/terms",
+  "time_last_update_unix": 1798761751,
+  "time_last_update_utc": "Fri, 01 Jan 2027 00:02:31 +0000",
+  "time_next_update_unix": 1798849821,
+  "time_next_update_utc": "Sat, 02 Jan 2027 00:30:21 +0000",
+  "time_eol_unix": 0,
+  "base_code": "USD",
+  "rates": {
+    "USD": 1,
+    "EUR": 0.8,
+    "UYU": 40,
+    "ARS": 1628.805,
+    "BRL": 5.71724
+  }
+}

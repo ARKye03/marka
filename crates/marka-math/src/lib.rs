@@ -1,5 +1,9 @@
 use std::fmt;
 
+mod convert;
+
+pub use convert::{Converted, Query, convert, format_converted, parse_query};
+
 const MAX_DEPTH: usize = 256;
 
 #[derive(Debug, Clone, PartialEq)]
