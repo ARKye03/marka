@@ -4851,6 +4851,7 @@ dependencies = [
  "marka-settings",
  "marka-system",
  "marka-ui",
+ "smol",
  "tempfile",
  "url",
  "zbus 5.19.0",

@@ -1,6 +1,7 @@
 pub(crate) mod appearance;
 pub(crate) mod bar;
 pub(crate) mod binds;
+pub(crate) mod calendar;
 pub(crate) mod clipboard;
 pub(crate) mod display;
 pub(crate) mod dock;
@@ -18,6 +19,7 @@ use marka_ui::theme::{Theme, ThemeDef};
 use marka_ui::widgets::icon_button_state;
 
 use self::binds::BindsPage;
+use self::calendar::CalendarPage;
 use self::clipboard::ClipPage;
 use self::idle::IdlePage;
 use self::lock::LockPage;
@@ -33,6 +35,7 @@ pub(crate) fn render(
     night: &Entity<Slider>,
     wall: &Entity<WallPage>,
     clip: &Entity<ClipPage>,
+    calendar: &Entity<CalendarPage>,
     binds: &Entity<BindsPage>,
     lock: &Entity<LockPage>,
     idle: &Entity<IdlePage>,
@@ -52,6 +55,7 @@ pub(crate) fn render(
         Section::Notifications => notifications::render(t, cx).into_any_element(),
         Section::Wallpaper => wall.clone().into_any_element(),
         Section::Clipboard => clip.clone().into_any_element(),
+        Section::Calendar => calendar.clone().into_any_element(),
         Section::Binds => binds.clone().into_any_element(),
         Section::Session => session.clone().into_any_element(),
     }

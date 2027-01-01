@@ -272,6 +272,7 @@ picker = "Selector de color"
 sound = "Sonido"
 binds = "Atajos de teclado"
 session = "Sesión"
+calendar = "Calendario"
 
 [prefs.appearance]
 mode = "Modo"
@@ -355,6 +356,25 @@ clear = "Borrar"
 clear_history = "Borrar historial"
 record = "Guardar historial del portapapeles"
 history = "Historial"
+
+[prefs.calendar]
+not_running = "marka-cal no está en ejecución. Inícialo con: systemctl --user enable --now marka-cal.service"
+not_responding = "marka-cal no responde"
+checking = "Esperando al depósito de claves…"
+client_hint = "Google pide un cliente de OAuth propio. docs/calendar.md explica cómo crearlo."
+client_id = "ID de cliente"
+client_secret = "Secreto del cliente"
+save_client = "Guardar cliente"
+replace_client = "Cambiar cliente"
+no_accounts = "Aún no hay cuentas"
+add_account = "Agregar cuenta"
+starting = "Iniciando el acceso…"
+waiting = "Termina de iniciar sesión en tu navegador"
+connected = "Conectada"
+sign_in_again = "Iniciar sesión de nuevo"
+retry = "Reintentar"
+confirm_remove = "¿Quitar {account} y sus eventos de Marka?"
+remove = "Quitar"
 
 [prefs.wallpaper]
 not_running = "marka-wall no está en ejecución"

@@ -16,8 +16,8 @@ use marka_ui::widgets::{icon, icon_button};
 use crate::State;
 use crate::nav::{Section, grouped};
 use crate::pages::{
-    self, binds::BindsPage, clipboard::ClipPage, idle::IdlePage, lock::LockPage,
-    session::SessionPage, wallpaper::WallPage,
+    self, binds::BindsPage, calendar::CalendarPage, clipboard::ClipPage, idle::IdlePage,
+    lock::LockPage, session::SessionPage, wallpaper::WallPage,
 };
 
 actions!(settings, [Close]);
@@ -64,6 +64,7 @@ pub(crate) struct SettingsView {
     night: Entity<Slider>,
     wall: Entity<WallPage>,
     clip: Entity<ClipPage>,
+    calendar: Entity<CalendarPage>,
     binds: Entity<BindsPage>,
     lock: Entity<LockPage>,
     idle: Entity<IdlePage>,
@@ -101,6 +102,7 @@ impl SettingsView {
             night,
             wall: cx.new(|_| WallPage::default()),
             clip: cx.new(|_| ClipPage::default()),
+            calendar: cx.new(CalendarPage::new),
             binds: cx.new(|_| BindsPage::default()),
             lock: cx.new(LockPage::new),
             idle: cx.new(IdlePage::new),
@@ -171,6 +173,7 @@ impl SettingsView {
         match section {
             Section::Wallpaper => self.wall.update(cx, |page, cx| page.start(cx)),
             Section::Clipboard => self.clip.update(cx, |page, cx| page.start(cx)),
+            Section::Calendar => self.calendar.update(cx, |page, cx| page.start(cx)),
             Section::Binds => self.binds.update(cx, |page, cx| page.start(cx)),
             Section::Session => self.session.update(cx, |page, cx| page.start(cx)),
             _ => {}
@@ -185,6 +188,7 @@ impl SettingsView {
             &self.night,
             &self.wall,
             &self.clip,
+            &self.calendar,
             &self.binds,
             &self.lock,
             &self.idle,

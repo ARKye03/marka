@@ -272,6 +272,7 @@ picker = "Colour picker"
 sound = "Sound"
 binds = "Keybinds"
 session = "Session"
+calendar = "Calendar"
 
 [prefs.appearance]
 mode = "Mode"
@@ -355,6 +356,25 @@ clear = "Clear"
 clear_history = "Clear history"
 record = "Record clipboard history"
 history = "History"
+
+[prefs.calendar]
+not_running = "marka-cal isn't running. Start it with: systemctl --user enable --now marka-cal.service"
+not_responding = "marka-cal isn't responding"
+checking = "Waiting for the keyring…"
+client_hint = "Google asks for an OAuth client of your own. docs/calendar.md shows how to create one."
+client_id = "Client ID"
+client_secret = "Client secret"
+save_client = "Save client"
+replace_client = "Change client"
+no_accounts = "No accounts yet"
+add_account = "Add account"
+starting = "Starting the sign-in…"
+waiting = "Finish signing in in your browser"
+connected = "Connected"
+sign_in_again = "Sign in again"
+retry = "Try again"
+confirm_remove = "Remove {account} and its events from Marka?"
+remove = "Remove"
 
 [prefs.wallpaper]
 not_running = "marka-wall isn't running"

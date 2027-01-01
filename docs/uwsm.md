@@ -11,7 +11,7 @@ Marka detects a uwsm session and follows its conventions. Outside uwsm nothing c
 ## Services
 
 - Enable from Settings → Session, or `systemctl --user enable --now marka.service`.
-- `marka-clip`, `marka-wall`, `marka-idle`, `marka-cal` and `marka-caffeine` are units too; `marka.service` joins them. Don't enable `marka-caffeine`: it is started on demand.
+- `marka-clip`, `marka-wall`, `marka-idle`, `marka-cal` and `marka-caffeine` are units too; `marka.service` joins them. Don't enable `marka-caffeine`: it is started on demand. To set up `marka-cal`, see [calendar.md](calendar.md).
 - Remove `~/.config/autostart/marka.desktop` and any compositor `exec` of `marka` when using the service.
 - A second `marka` exits with 75 (already running); the unit does not restart on it.
 

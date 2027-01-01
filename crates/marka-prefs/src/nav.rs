@@ -32,10 +32,11 @@ pub(crate) enum Section {
     Binds,
     Session,
     Clipboard,
+    Calendar,
 }
 
 impl Section {
-    pub(crate) const ALL: [Section; 13] = [
+    pub(crate) const ALL: [Section; 14] = [
         Section::Appearance,
         Section::Wallpaper,
         Section::Bar,
@@ -49,6 +50,7 @@ impl Section {
         Section::Binds,
         Section::Session,
         Section::Clipboard,
+        Section::Calendar,
     ];
 
     pub(crate) fn label(self) -> &'static str {
@@ -66,6 +68,7 @@ impl Section {
             Section::Binds => Msg::PrefsNavBinds,
             Section::Session => Msg::PrefsNavSession,
             Section::Clipboard => Msg::QuickmenuClipboard,
+            Section::Calendar => Msg::PrefsNavCalendar,
         })
     }
 
@@ -84,6 +87,7 @@ impl Section {
             Section::Binds => "icons/keyboard.svg",
             Section::Session => "icons/power.svg",
             Section::Clipboard => "icons/clipboard.svg",
+            Section::Calendar => "icons/calendar.svg",
         }
     }
 
@@ -100,7 +104,7 @@ impl Section {
             | Section::Notifications
             | Section::Binds
             | Section::Session => Group::System,
-            Section::Clipboard => Group::Services,
+            Section::Clipboard | Section::Calendar => Group::Services,
         }
     }
 }
@@ -141,7 +145,7 @@ mod tests {
                         Session
                     ]
                 ),
-                (Group::Services, vec![Clipboard]),
+                (Group::Services, vec![Clipboard, Calendar]),
             ]
         );
         assert_eq!(Group::Personalize.label(), "PERSONALIZE");
@@ -154,6 +158,7 @@ mod tests {
         marka_i18n::with_lang(marka_i18n::Lang::Es, || {
             assert_eq!(Section::Session.label(), "Sesión");
             assert_eq!(Section::Notifications.label(), "Notificaciones");
+            assert_eq!(Section::Calendar.label(), "Calendario");
             assert_eq!(Group::Personalize.label(), "PERSONALIZAR");
         });
         assert_eq!(Section::Session.label(), "Session");

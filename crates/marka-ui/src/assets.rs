@@ -96,6 +96,10 @@ const ICONS: &[(&str, &[u8])] = &[
         include_bytes!("../assets/icons/clipboard.svg"),
     ),
     (
+        "icons/calendar.svg",
+        include_bytes!("../assets/icons/calendar.svg"),
+    ),
+    (
         "icons/night.svg",
         include_bytes!("../assets/icons/night.svg"),
     ),
@@ -304,6 +308,7 @@ mod tests {
             "icons/wifi.svg",
             "icons/bluetooth.svg",
             "icons/clipboard.svg",
+            "icons/calendar.svg",
             "icons/night.svg",
             "icons/sun.svg",
             "icons/moon.svg",
