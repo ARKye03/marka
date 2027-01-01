@@ -91,7 +91,7 @@ impl Keyring {
     }
 
     async fn connect_within(conn: &Connection, wait: Duration) -> Result<Self> {
-        start(conn, wait).await?;
+        Service::watch(conn).await?.start(wait).await?;
         Ok(Self {
             conn: conn.clone(),
             wait,
@@ -102,20 +102,27 @@ impl Keyring {
     /// Runs `job` with the keyring unlocked.
     async fn run<T>(&self, job: impl AsyncFnOnce(&oo7::Keyring) -> oo7::Result<T>) -> Result<T> {
         let mut open = self.open.lock().await;
-        let owner = start(&self.conn, self.wait).await?;
-        let (owner, keyring) = match open.take() {
-            Some(known) if known.0 == owner => known,
-            _ => {
-                let keyring = oo7::Keyring::host_with_connection(self.conn.clone()).await?;
-                (owner, keyring)
-            }
+        let mut service = Service::watch(&self.conn).await?;
+        let owner = service.start(self.wait).await?;
+        let known = open.take().filter(|(known, _)| *known == owner);
+        let work = async {
+            let keyring = match known {
+                Some((_, keyring)) => keyring,
+                None => oo7::Keyring::host_with_connection(self.conn.clone()).await?,
+            };
+            // Always asked, since a locked keyring may look empty and a cached `Locked` may be old.
+            let result = match keyring.unlock().await {
+                Ok(()) => job(&keyring).await,
+                Err(e) => Err(e),
+            };
+            Ok((keyring, result.map_err(SecretsError::from)))
         };
-        // Always asked, since a locked keyring may look empty and a cached `Locked` may be old.
-        let result = match keyring.unlock().await {
-            Ok(()) => job(&keyring).await,
-            Err(e) => Err(e),
+        // oo7 would wait forever for the prompt of a keyring that is gone.
+        let gone = async {
+            service.gone(&owner).await;
+            Err(SecretsError::Unavailable)
         };
-        let result = result.map_err(SecretsError::from);
+        let (keyring, result) = or(work, gone).await?;
         // After other errors the next call starts afresh: the keyring may have been deleted.
         if matches!(result, Ok(_) | Err(SecretsError::Locked)) {
             *open = Some((owner, keyring));
@@ -146,42 +153,68 @@ impl Keyring {
     }
 }
 
-/// The unique name of the running keyring, started first if there is none.
-async fn start(conn: &Connection, wait: Duration) -> Result<OwnedUniqueName> {
-    let bus = fdo::DBusProxy::new(conn).await?;
-    let owner = async || bus.get_name_owner(NAME.try_into()?).await;
-    if let Ok(owner) = owner().await {
-        return Ok(owner);
+/// Who owns `NAME` on the bus.
+struct Service {
+    bus: fdo::DBusProxy<'static>,
+    changes: fdo::NameOwnerChangedStream,
+}
+
+impl Service {
+    /// Changes of owner from here on aren't missed.
+    async fn watch(conn: &Connection) -> Result<Self> {
+        let bus = fdo::DBusProxy::new(conn).await?;
+        let changes = bus
+            .receive_name_owner_changed_with_args(&[(0, NAME)])
+            .await?;
+        Ok(Self { bus, changes })
     }
-    let mut changes = bus
-        .receive_name_owner_changed_with_args(&[(0, NAME)])
-        .await?;
-    let mut started = false;
-    for name in [NAME, KDE_NAME] {
-        let name = name.try_into()?;
-        started = bus.start_service_by_name(name, 0).await.is_ok();
-        if started {
-            break;
+
+    async fn owner(&self) -> Option<OwnedUniqueName> {
+        self.bus.get_name_owner(NAME.try_into().ok()?).await.ok()
+    }
+
+    /// The unique name of the running keyring, started first if there is none.
+    async fn start(&mut self, wait: Duration) -> Result<OwnedUniqueName> {
+        if let Some(owner) = self.owner().await {
+            return Ok(owner);
+        }
+        let mut started = false;
+        for name in [NAME, KDE_NAME] {
+            let name = name.try_into()?;
+            started = self.bus.start_service_by_name(name, 0).await.is_ok();
+            if started {
+                break;
+            }
+        }
+        if !started {
+            return Err(SecretsError::Unavailable);
+        }
+        let appears = async {
+            loop {
+                if let Some(owner) = self.owner().await {
+                    return Ok(owner);
+                }
+                if self.changes.next().await.is_none() {
+                    return Err(SecretsError::Unavailable);
+                }
+            }
+        };
+        let timed_out = async {
+            Timer::after(wait).await;
+            Err(SecretsError::Unavailable)
+        };
+        or(appears, timed_out).await
+    }
+
+    /// Returns once `owner` no longer serves the keyring.
+    async fn gone(&mut self, owner: &OwnedUniqueName) {
+        while self.changes.next().await.is_some() {
+            // Asked again, since the change may be from before `owner` was read.
+            if self.owner().await.as_ref() != Some(owner) {
+                return;
+            }
         }
     }
-    if !started {
-        return Err(SecretsError::Unavailable);
-    }
-    let appears = async {
-        loop {
-            if let Ok(owner) = owner().await {
-                return Ok(owner);
-            }
-            if changes.next().await.is_none() {
-                return Err(SecretsError::Unavailable);
-            }
-        }
-    };
-    let timed_out = async {
-        Timer::after(wait).await;
-        Err(SecretsError::Unavailable)
-    };
-    or(appears, timed_out).await
 }
 
 fn damaged() -> SecretsError {
@@ -361,6 +394,8 @@ mod tests {
         created: usize,
         locked: bool,
         dismiss: bool,
+        /// Leaves the prompt open.
+        ignore: bool,
         prompts: usize,
     }
 
@@ -529,6 +564,9 @@ mod tests {
             let dismiss = {
                 let mut state = self.0.state();
                 state.prompts += 1;
+                if state.ignore {
+                    return Ok(());
+                }
                 state.locked = state.dismiss;
                 state.dismiss
             };
@@ -717,6 +755,40 @@ mod tests {
             let token = keyring.token("google", "me").await;
             assert_eq!(token, Err(SecretsError::Unavailable));
 
+            let restarted = Wallet {
+                state: wallet.state.clone(),
+                session: path("/session/2"),
+            };
+            let server = bus.connect().await;
+            restarted.serve(&server).await;
+            let token = keyring.token("google", "me").await;
+            assert_eq!(token, Ok(Some(secret("t"))));
+        });
+    }
+
+    #[test]
+    fn survives_a_keyring_crash_while_prompting() {
+        with_wallet(async |bus, server, wallet, keyring| {
+            keyring
+                .set_token("google", "me", &secret("t"))
+                .await
+                .unwrap();
+            {
+                let mut state = wallet.state();
+                (state.locked, state.ignore) = (true, true);
+            }
+            let crash = async {
+                while wallet.state().prompts == 0 {
+                    Timer::after(Duration::from_millis(10)).await;
+                }
+                server.clone().close().await.unwrap();
+                Timer::after(Duration::from_secs(5)).await;
+                panic!("still waiting for the prompt");
+            };
+            let token = or(keyring.token("google", "me"), crash).await;
+            assert_eq!(token, Err(SecretsError::Unavailable));
+
+            wallet.state().ignore = false;
             let restarted = Wallet {
                 state: wallet.state.clone(),
                 session: path("/session/2"),
