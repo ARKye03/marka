@@ -10,6 +10,7 @@ getrandom = { version = "0.4", features = ["std"] }
 log.workspace = true
 marka-i18n = { path = "../marka-i18n" }
 marka-settings = { path = "../marka-settings" }
+oo7 = { version = "0.7", default-features = false, features = ["async-std", "native_crypto"] }
 serde.workspace = true
 serde_json.workspace = true
 sha2 = "0.10"

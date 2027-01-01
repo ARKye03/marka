@@ -4498,6 +4498,7 @@ dependencies = [
  "log",
  "marka-i18n",
  "marka-settings",
+ "oo7",
  "serde",
  "serde_json",
  "sha2 0.10.9",
