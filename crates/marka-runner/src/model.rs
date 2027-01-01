@@ -3,7 +3,10 @@ use std::sync::Arc;
 
 use marka_apps::{AppEntry, LaunchCounts, Ranker};
 use marka_emoji::Emoji;
-use marka_math::{evaluate, format_result, looks_like_math};
+use marka_i18n::{Msg, tr};
+use marka_math::{
+    convert, evaluate, format_converted, format_result, looks_like_math, parse_query,
+};
 use marka_search::SearchResult;
 
 use crate::mode::ModeId;
@@ -19,7 +22,13 @@ pub const MIN_FILE_QUERY: usize = 2;
 
 #[derive(Debug, Clone, PartialEq)]
 pub enum Row {
-    Math { value: String },
+    Math {
+        /// Copied on Enter.
+        value: String,
+        label: String,
+        /// Second line.
+        note: Option<String>,
+    },
     App(Arc<AppEntry>),
     File(SearchResult),
     Mode(ModeId),
@@ -40,7 +49,7 @@ pub enum Section {
 #[derive(Debug, Clone, Default)]
 pub struct RunnerModel {
     query: String,
-    math: Option<String>,
+    math: Option<Row>,
     apps: Vec<Arc<AppEntry>>,
     files: Vec<SearchResult>,
     rows: Vec<Row>,
@@ -64,11 +73,7 @@ impl RunnerModel {
         // Stored trimmed, so `set_files` callers pass back `query()` verbatim.
         self.query = q.trim().to_string();
         self.only = None;
-        self.math = if looks_like_math(&self.query) {
-            evaluate(&self.query).ok().map(format_result)
-        } else {
-            None
-        };
+        self.math = math_row(&self.query);
         self.apps = ranker.rank(apps, &self.query, counts);
         if !self.wants_file_search() {
             self.files.clear();
@@ -166,7 +171,7 @@ impl RunnerModel {
         self.rows.extend(
             self.math
                 .iter()
-                .map(|v| Row::Math { value: v.clone() })
+                .cloned()
                 .chain(self.apps.iter().cloned().map(Row::App))
                 .chain(self.files.iter().cloned().map(Row::File)),
         );
@@ -174,9 +179,42 @@ impl RunnerModel {
     }
 }
 
+fn math_row(query: &str) -> Option<Row> {
+    if let Some(converted) = parse_query(query).and_then(|q| convert(&q)) {
+        let value = format_converted(converted.value);
+        return Some(Row::Math {
+            label: format!("{value} {}", unit_label(converted.unit)),
+            value,
+            note: None,
+        });
+    }
+    if !looks_like_math(query) {
+        return None;
+    }
+    let value = format_result(evaluate(query).ok()?);
+    Some(Row::Math {
+        label: value.clone(),
+        value,
+        note: None,
+    })
+}
+
+/// Most unit symbols are the same in every language.
+fn unit_label(unit: &'static str) -> &'static str {
+    match unit {
+        "wk" => tr(Msg::RunnerUnitWeek),
+        "yr" => tr(Msg::RunnerUnitYear),
+        "cup" => tr(Msg::RunnerUnitCup),
+        "tsp" => tr(Msg::RunnerUnitTeaspoon),
+        "tbsp" => tr(Msg::RunnerUnitTablespoon),
+        unit => unit,
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+    use marka_i18n::{Lang, with_lang};
     use marka_search::ResultIcon;
 
     fn app(id: &str, name: &str) -> Arc<AppEntry> {
@@ -218,6 +256,14 @@ mod tests {
         (0..n).map(file).collect()
     }
 
+    fn math(value: &str, label: &str) -> Row {
+        Row::Math {
+            value: value.into(),
+            label: label.into(),
+            note: None,
+        }
+    }
+
     fn model_for(q: &str, apps: &[Arc<AppEntry>]) -> RunnerModel {
         let mut m = RunnerModel::new();
         m.set_query(q, apps, &mut Ranker::new(), &LaunchCounts::default());
@@ -248,10 +294,38 @@ mod tests {
     #[test]
     fn math_row_first_and_selected() {
         let m = model_for("2+3", &apps());
-        assert_eq!(m.rows()[0], Row::Math { value: "5".into() });
+        assert_eq!(m.rows()[0], math("5", "5"));
         assert_eq!(m.selected_index(), 0);
-        assert_eq!(m.selected(), Some(&Row::Math { value: "5".into() }));
+        assert_eq!(m.selected(), Some(&math("5", "5")));
         assert_eq!(m.sections()[0], (Section::Math, 0..1));
+    }
+
+    #[test]
+    fn conversion_row_first_and_selected() {
+        let mut m = model_for("10 km to mi", &apps());
+        m.set_files("10 km to mi", files(2));
+        assert_eq!(m.rows()[0], math("6.21371", "6.21371 mi"));
+        assert_eq!(m.selected_index(), 0);
+        assert_eq!(m.sections()[0], (Section::Math, 0..1));
+        let m = model_for("100 km/h to mph", &[]);
+        assert_eq!(m.rows(), [math("62.1371", "62.1371 mph")]);
+    }
+
+    #[test]
+    fn conversion_units_follow_the_language() {
+        let row = |lang| with_lang(lang, || model_for("14 days to weeks", &[]).rows().to_vec());
+        assert_eq!(row(Lang::En), [math("2", "2 wk")]);
+        assert_eq!(row(Lang::Es), [math("2", "2 sem")]);
+    }
+
+    #[test]
+    fn near_conversions_stay_app_searches() {
+        let apps = [app("docker", "Python in Docker")];
+        let m = model_for("python in docker", &apps);
+        assert_eq!(m.rows(), [Row::App(apps[0].clone())]);
+        for q in ["10 to 20", "10 km to kg", "10 km to", "km to mi"] {
+            assert_eq!(count(&model_for(q, &apps), is_math), 0, "{q}");
+        }
     }
 
     #[test]

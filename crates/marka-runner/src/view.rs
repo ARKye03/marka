@@ -953,7 +953,7 @@ impl Runner {
                     .detach();
                 }
             }
-            Row::Math { value } => {
+            Row::Math { value, .. } => {
                 cx.write_clipboard(ClipboardKind::Standard, ClipboardItem::new_string(value))
             }
             Row::Emoji(emoji) => cx.write_clipboard(
@@ -980,10 +980,10 @@ impl Runner {
             (p.foreground, p.muted_foreground)
         };
         let (icon, name, secondary): (AnyElement, SharedString, Option<SharedString>) = match row {
-            Row::Math { value } => (
+            Row::Math { label, note, .. } => (
                 div().size(px(ICON_SIZE)).flex_none().into_any_element(),
-                format!("= {value}").into(),
-                None,
+                format!("= {label}").into(),
+                note.clone().map(Into::into),
             ),
             Row::App(app) => (
                 row_icon(
@@ -1640,6 +1640,19 @@ mod tests {
             .read(|cx| cx.read_clipboard(ClipboardKind::Standard))
             .and_then(|item| item.text());
         assert_eq!(copied.as_deref(), Some("🔥"));
+        assert!(cx.windows().is_empty());
+    }
+
+    #[gpui::test]
+    fn enter_copies_a_conversion_without_its_unit(cx: &mut TestAppContext) {
+        let (_runner, mut cx) = runner(cx, Start::Search);
+        let cx = &mut cx;
+        cx.simulate_input("10 km to mi");
+        cx.dispatch_action(Activate);
+        let copied = cx
+            .read(|cx| cx.read_clipboard(ClipboardKind::Standard))
+            .and_then(|item| item.text());
+        assert_eq!(copied.as_deref(), Some("6.21371"));
         assert!(cx.windows().is_empty());
     }
 
