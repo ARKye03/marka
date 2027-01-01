@@ -143,9 +143,13 @@ impl Render for Thumbnail {
             .cursor_pointer()
             .on_hover(cx.listener(|this, hovered: &bool, _, cx| this.set_hovered(*hovered, cx)))
             .on_click(cx.listener(|this, _, _, cx| {
-                if let Err(e) = annotate::open(&this.path) {
-                    log::warn!("capture: xdg-open: {e}");
-                }
+                let path = this.path.clone();
+                cx.background_spawn(async move {
+                    if let Err(e) = annotate::open(&path).await {
+                        log::warn!("capture: xdg-open: {e}");
+                    }
+                })
+                .detach();
                 cx.defer(|cx| {
                     hide(cx);
                 });
