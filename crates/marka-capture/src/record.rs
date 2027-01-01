@@ -1,4 +1,4 @@
-use std::ffi::{OsStr, OsString};
+use std::ffi::OsString;
 use std::future::Future;
 use std::io;
 use std::os::unix::process::ExitStatusExt;
@@ -8,13 +8,13 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
-use rustix::fs::{Access, access};
 use rustix::process::{Pid, Signal, kill_process};
 use smol::future::or;
 use smol::io::AsyncReadExt;
 use smol::process::Command;
 
 use crate::options::{Audio, Options};
+use crate::tool::executable;
 
 pub const STOP_GRACE: Duration = Duration::from_secs(5);
 const DRAIN_GRACE: Duration = Duration::from_millis(500);
@@ -55,27 +55,6 @@ pub fn args(o: &Options, t: &Target, path: &Path) -> Vec<OsString> {
         Audio::None => {}
     }
     a
-}
-
-fn executable(p: &Path) -> bool {
-    p.is_file() && access(p, Access::EXEC_OK).is_ok()
-}
-
-pub fn find_binary(exe_dir: Option<&Path>, path_var: Option<&OsStr>) -> Option<PathBuf> {
-    exe_dir
-        .into_iter()
-        .map(Path::to_path_buf)
-        .chain(path_var.into_iter().flat_map(std::env::split_paths))
-        .map(|d| d.join("wl-screenrec"))
-        .find(|p| executable(p))
-}
-
-pub fn locate() -> Option<PathBuf> {
-    let exe = std::env::current_exe().ok();
-    find_binary(
-        exe.as_deref().and_then(Path::parent),
-        std::env::var_os("PATH").as_deref(),
-    )
 }
 
 #[derive(Default)]
@@ -278,7 +257,7 @@ pub(crate) async fn stop_with(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::os::unix::fs::PermissionsExt;
+    use crate::tool::{self, tests::fake_bin};
     use std::time::Instant;
 
     const FAST: Duration = Duration::from_millis(200);
@@ -353,46 +332,6 @@ mod tests {
             ["-f", "/tmp/o.mp4", "-o", "DP-1", "--audio"]
         );
         assert!(!strs(args(&opts(true, Audio::None), &out, p)).contains(&"--audio".into()));
-    }
-
-    fn fake_bin(dir: &Path, mode: u32) {
-        let p = dir.join("wl-screenrec");
-        std::fs::write(&p, "").unwrap();
-        std::fs::set_permissions(&p, std::fs::Permissions::from_mode(mode)).unwrap();
-    }
-
-    #[test]
-    fn find_binary_prefers_exe_dir() {
-        let (a, b) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
-        fake_bin(a.path(), 0o755);
-        fake_bin(b.path(), 0o755);
-        assert_eq!(
-            find_binary(Some(a.path()), Some(b.path().as_os_str())),
-            Some(a.path().join("wl-screenrec"))
-        );
-    }
-
-    #[test]
-    fn find_binary_falls_back_to_path() {
-        let (a, b) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
-        fake_bin(b.path(), 0o755);
-        let path = std::env::join_paths([a.path(), b.path()]).unwrap();
-        assert_eq!(
-            find_binary(Some(a.path()), Some(&path)),
-            Some(b.path().join("wl-screenrec"))
-        );
-    }
-
-    #[test]
-    fn find_binary_none() {
-        let a = tempfile::tempdir().unwrap();
-        assert_eq!(
-            find_binary(Some(a.path()), Some(a.path().as_os_str())),
-            None
-        );
-        assert_eq!(find_binary(None, None), None);
-        fake_bin(a.path(), 0o644);
-        assert_eq!(find_binary(Some(a.path()), None), None);
     }
 
     #[test]
@@ -501,9 +440,9 @@ mod tests {
     #[test]
     fn recorder_this_user_cannot_execute_is_err() {
         let dir = tempfile::tempdir().unwrap();
-        fake_bin(dir.path(), 0o611);
+        fake_bin(dir.path(), "wl-screenrec", 0o611);
         let bin = dir.path().join("wl-screenrec");
-        assert_eq!(find_binary(Some(dir.path()), None), None);
+        assert_eq!(tool::find("wl-screenrec", Some(dir.path()), None), None);
         assert!(Recording::start(&bin, Vec::new(), dir.path().join("out.mp4")).is_err());
     }
 

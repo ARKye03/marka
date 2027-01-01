@@ -18,7 +18,8 @@ use std::time::{Duration, Instant};
 
 use gpui::{App, AppContext as _, Task};
 use marka_capture::options::{self, Mode};
-use marka_capture::record::{self, STOP_GRACE, Target};
+use marka_capture::record::{STOP_GRACE, Target};
+use marka_capture::tool;
 use marka_system::Clipboard;
 use marka_ui::commands::{Request, Topic, on_shutdown, register, register_window};
 
@@ -28,8 +29,12 @@ use crate::phase::Phase;
 use crate::services::State;
 
 pub fn init(cx: &mut App) {
-    let capture =
-        cx.new(|_| Capture::new(options::load(&options::default_path()), record::locate()));
+    let capture = cx.new(|_| {
+        Capture::new(
+            options::load(&options::default_path()),
+            tool::locate("wl-screenrec"),
+        )
+    });
     overlay::bind_keys(cx);
     cx.set_global(State(capture.clone()));
     register(cx, Topic::Capture, Box::new(handle));
@@ -214,6 +219,7 @@ fn interrupt_recording(cx: &mut App) -> Task<()> {
 #[cfg(test)]
 mod tests {
     use gpui::TestAppContext;
+    use marka_capture::record;
 
     use super::*;
 

@@ -53,6 +53,17 @@ blur.disable = true
 
 Namespaces are listed at the end of [hyprland.md](hyprland.md).
 
+## Window rules
+
+Clicking the screenshot thumbnail opens it in Satty if installed (see [hyprland.md](hyprland.md#binds-and-daemons)). To float it:
+
+```toml
+[[rules]]
+match-app-id = ["^com\\.gabm\\.satty$"]
+floating = true
+centered = true
+```
+
 ## Known gaps
 
 - No keyboard layout or Caps Lock OSD (`marka osd capslock` returns an error).

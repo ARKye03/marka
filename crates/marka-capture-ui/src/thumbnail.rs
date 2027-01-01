@@ -12,7 +12,7 @@ use gpui::{
     px, size,
 };
 use image::{ImageBuffer, Rgba};
-use marka_capture::desktop::xdg_open;
+use marka_capture::annotate;
 use marka_capture::frame::Frame;
 use marka_ui::pointer::clear_stale_pointer;
 use marka_ui::theme::{ActiveTheme, Theme};
@@ -143,7 +143,7 @@ impl Render for Thumbnail {
             .cursor_pointer()
             .on_hover(cx.listener(|this, hovered: &bool, _, cx| this.set_hovered(*hovered, cx)))
             .on_click(cx.listener(|this, _, _, cx| {
-                if let Err(e) = xdg_open(&this.path) {
+                if let Err(e) = annotate::open(&this.path) {
                     log::warn!("capture: xdg-open: {e}");
                 }
                 cx.defer(|cx| {

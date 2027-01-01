@@ -23,6 +23,8 @@ optdepends=(
 	'libjxl: JPEG XL wallpapers (cjxl)'
 	'xdg-utils: open files and links'
 	'wl-screenrec: screen recording'
+	'satty: annotate screenshots'
+	'wl-clipboard: copy annotated screenshots'
 )
 provides=('marka')
 conflicts=('marka-git')
