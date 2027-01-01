@@ -87,13 +87,7 @@ impl Rates {
     }
 
     pub fn save(&self, path: &Path) -> io::Result<()> {
-        if let Some(dir) = path.parent() {
-            std::fs::create_dir_all(dir)?;
-        }
-        let mut tmp = OsString::from(path);
-        tmp.push(".tmp");
-        std::fs::write(&tmp, serde_json::to_vec(self)?)?;
-        std::fs::rename(&tmp, path)
+        write(path, &serde_json::to_vec(self)?)
     }
 
     /// Parses a download and caches it. A bad one leaves the cached file alone.
@@ -116,6 +110,26 @@ impl Rates {
         let value = amount / rate(from)? * rate(to)?;
         value.is_finite().then_some(value)
     }
+}
+
+fn write(path: &Path, bytes: &[u8]) -> io::Result<()> {
+    if let Some(dir) = path.parent() {
+        std::fs::create_dir_all(dir)?;
+    }
+    let mut tmp = OsString::from(path);
+    tmp.push(".tmp");
+    std::fs::write(&tmp, bytes)?;
+    std::fs::rename(&tmp, path)
+}
+
+/// The time saved by `save_last_try`, in unix seconds. `None` when missing or unreadable.
+pub fn load_last_try(path: &Path) -> Option<u64> {
+    std::fs::read_to_string(path).ok()?.trim().parse().ok()
+}
+
+/// Saved so a restart still waits before asking the service again.
+pub fn save_last_try(path: &Path, at: u64) -> io::Result<()> {
+    write(path, at.to_string().as_bytes())
 }
 
 pub fn is_currency(code: &str) -> bool {
@@ -240,6 +254,17 @@ mod tests {
         assert_eq!(path.parent().unwrap().read_dir().unwrap().count(), 1);
         std::fs::write(&path, "{").unwrap();
         assert_eq!(Rates::load(&path), None);
+    }
+
+    #[test]
+    fn last_try_survives_and_bad_files_count_as_none() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("marka/rates.try");
+        assert_eq!(load_last_try(&path), None);
+        save_last_try(&path, NEXT).unwrap();
+        assert_eq!(load_last_try(&path), Some(NEXT));
+        std::fs::write(&path, "soon").unwrap();
+        assert_eq!(load_last_try(&path), None);
     }
 
     #[test]

@@ -1680,11 +1680,25 @@ mod tests {
         dir: tempfile::TempDir,
         calls: Rc<std::cell::Cell<usize>>,
         reply: smol::channel::Sender<Result<String, String>>,
+        replies: smol::channel::Receiver<Result<String, String>>,
     }
 
     impl FakeRates {
         fn cache(&self) -> PathBuf {
             self.dir.path().join("rates.json")
+        }
+
+        /// What a marka started now would use.
+        fn store(&self) -> RateStore {
+            let (calls, replies) = (self.calls.clone(), self.replies.clone());
+            RateStore::new(
+                self.cache(),
+                Rc::new(move |cx| {
+                    calls.set(calls.get() + 1);
+                    let replies = replies.clone();
+                    cx.background_spawn(async move { replies.recv().await.unwrap() })
+                }),
+            )
         }
 
         fn answer(&self, reply: Result<&str, &str>, cx: &mut VisualTestContext) {
@@ -1699,25 +1713,17 @@ mod tests {
         cx: &mut TestAppContext,
         cached: Option<&str>,
     ) -> (Entity<Runner>, VisualTestContext, FakeRates) {
-        let (reply, rx) = smol::channel::unbounded();
+        let (reply, replies) = smol::channel::unbounded();
         let fake = FakeRates {
             dir: tempfile::tempdir().unwrap(),
             calls: Rc::default(),
             reply,
+            replies,
         };
         if let Some(json) = cached {
             std::fs::write(fake.cache(), json).unwrap();
         }
-        let calls = fake.calls.clone();
-        let store = RateStore::new(
-            fake.cache(),
-            Rc::new(move |cx| {
-                calls.set(calls.get() + 1);
-                let rx = rx.clone();
-                cx.background_spawn(async move { rx.recv().await.unwrap() })
-            }),
-        );
-        cx.update(|cx| cx.set_global(store));
+        cx.update(|cx| cx.set_global(fake.store()));
         let (runner, cx) = runner(cx, Start::Search);
         (runner, cx, fake)
     }
@@ -1796,6 +1802,31 @@ mod tests {
         assert_eq!(fake.calls.get(), 1);
         cx.dispatch_action(Activate);
         assert_eq!(cx.windows().len(), 1);
+    }
+
+    #[gpui::test]
+    fn restart_after_a_failed_download_does_not_retry(cx: &mut TestAppContext) {
+        let (runner, mut cx, fake) = rates_runner(cx, None);
+        let cx = &mut cx;
+        type_query("50 usd to uyu", cx);
+        fake.answer(Err("429"), cx);
+        cx.update(|_, cx| cx.set_global(fake.store()));
+        type_query("60 usd to uyu", cx);
+        assert_eq!(
+            rows(&runner, cx),
+            [Row::NoRates(tr(Msg::RunnerRatesUnavailable))]
+        );
+        assert_eq!(fake.calls.get(), 1);
+    }
+
+    #[gpui::test]
+    fn unwritable_try_time_does_not_block_the_download(cx: &mut TestAppContext) {
+        let (runner, mut cx, fake) = rates_runner(cx, None);
+        let cx = &mut cx;
+        std::fs::create_dir(fake.dir.path().join("rates.try")).unwrap();
+        type_query("50 usd to uyu", cx);
+        fake.answer(Ok(SAMPLE), cx);
+        assert_eq!(math_label(&runner, cx), "2000 UYU");
     }
 
     #[gpui::test]

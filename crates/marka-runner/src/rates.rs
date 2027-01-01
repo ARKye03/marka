@@ -4,7 +4,7 @@ use std::sync::Arc;
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use gpui::{App, AppContext, Global, Task};
-use marka_rates::{Rates, should_fetch};
+use marka_rates::{Rates, load_last_try, save_last_try, should_fetch};
 
 use crate::model::RatesState;
 
@@ -15,7 +15,7 @@ pub(crate) struct RateStore {
     path: PathBuf,
     fetch: Fetch,
     rates: Option<Arc<Rates>>,
-    /// Whether the cache at `path` was read.
+    /// Whether the cache at `path` and the last try were read.
     loaded: bool,
     last_try: Option<u64>,
     busy: bool,
@@ -68,27 +68,38 @@ pub(crate) fn request(cx: &mut App) {
         return;
     }
     let (path, fetch, loaded) = (store.path.clone(), store.fetch.clone(), store.loaded);
+    let try_path = path.with_extension("try");
     cx.global_mut::<RateStore>().busy = true;
     cx.spawn(async move |cx| {
         if !loaded {
-            let path = path.clone();
-            let cached = cx.background_spawn(async move { Rates::load(&path) }).await;
+            let (path, try_path) = (path.clone(), try_path.clone());
+            let (cached, last_try) = cx
+                .background_spawn(async move { (Rates::load(&path), load_last_try(&try_path)) })
+                .await;
             cx.update(|cx| {
                 let store = cx.global_mut::<RateStore>();
                 store.rates = cached.map(Arc::new);
+                store.last_try = last_try;
                 store.loaded = true;
             });
         }
-        let download = cx.update(|cx| {
+        let trying = cx.update(|cx| {
             if !cx.global::<RateStore>().wants_fetch() {
                 return None;
             }
-            cx.global_mut::<RateStore>().last_try = Some(unix_now());
-            Some(fetch(cx))
+            let now = unix_now();
+            cx.global_mut::<RateStore>().last_try = Some(now);
+            Some(now)
         });
-        let fresh = match download {
-            Some(download) => {
-                let json = download.await;
+        let fresh = match trying {
+            Some(now) => {
+                cx.background_spawn(async move {
+                    if let Err(e) = save_last_try(&try_path, now) {
+                        log::warn!("save {}: {e}", try_path.display());
+                    }
+                })
+                .await;
+                let json = cx.update(|cx| fetch(cx)).await;
                 cx.background_spawn(async move {
                     json.and_then(|json| Rates::store(&json, &path))
                         .inspect_err(|e| log::warn!("exchange rates: {e}"))
