@@ -17,6 +17,7 @@ use crate::clip::mode::{ClipOrigin, ClipToggle, clip_toggle};
 use crate::view::{Runner, Start, open_runner};
 
 const PROVIDER_INI: &str = "org.gnome.Nautilus.search-provider.ini";
+const SYSMONITOR: &str = "marka-sysmonitor.desktop";
 
 #[derive(Clone, Default)]
 pub(crate) enum ClipClient {
@@ -52,6 +53,7 @@ pub fn init(cx: &mut App) {
     crate::view::bind_keys(cx);
     commands::register_window(cx, "runner", toggle);
     commands::register_window(cx, "clipboard", toggle_clipboard);
+    commands::register_opener(cx, "sysmonitor", open_sysmonitor);
 
     let dirs = app_dirs();
     let (tx, rx) = smol::channel::unbounded::<()>();
@@ -112,6 +114,22 @@ pub fn init(cx: &mut App) {
         cx.update(|cx| cx.global_mut::<Services>().launcher = Some(Arc::new(launcher)));
     })
     .detach();
+}
+
+fn entry_stem(id: &str) -> &str {
+    id.strip_suffix(".desktop").unwrap_or(id)
+}
+
+fn find_app(apps: &[Arc<AppEntry>], id: &str) -> Option<Arc<AppEntry>> {
+    let id = entry_stem(id);
+    apps.iter().find(|a| entry_stem(&a.id) == id).cloned()
+}
+
+fn open_sysmonitor(cx: &mut App) {
+    match find_app(&cx.global::<AppIndex>().apps, SYSMONITOR) {
+        Some(app) => launch_app(cx, app),
+        None => log::warn!("{SYSMONITOR} not found; is the system monitor installed?"),
+    }
 }
 
 pub fn launch_app(cx: &mut App, app: Arc<AppEntry>) {
@@ -222,8 +240,32 @@ fn data_roots() -> Vec<PathBuf> {
 #[cfg(test)]
 mod tests {
     use gpui::TestAppContext;
+    use marka_apps::parse_entry;
 
     use super::*;
+
+    fn app(id: &str) -> Arc<AppEntry> {
+        let src = "[Desktop Entry]\nType=Application\nName=Foo\nExec=foo\n";
+        Arc::new(parse_entry(id, src, "Hyprland").unwrap())
+    }
+
+    #[test]
+    fn find_app_ignores_the_desktop_suffix_on_either_side() {
+        for installed in ["marka-sysmonitor", "marka-sysmonitor.desktop"] {
+            let apps = [app("foo"), app(installed)];
+            for id in ["marka-sysmonitor", "marka-sysmonitor.desktop"] {
+                let found = find_app(&apps, id).map(|a| a.id.clone());
+                assert_eq!(found.as_deref(), Some(installed), "looking for {id}");
+            }
+        }
+    }
+
+    #[test]
+    fn find_app_is_none_when_not_installed() {
+        let apps = [app("foo"), app("marka-sysmonitor-extra")];
+        assert!(find_app(&apps, "marka-sysmonitor").is_none());
+        assert!(find_app(&[], "marka-sysmonitor").is_none());
+    }
 
     fn setup(cx: &mut App) {
         marka_ui::theme::apply(cx, marka_ui::theme::builtin(), Default::default());

@@ -6,6 +6,10 @@ pub struct Assets;
 
 const ICONS: &[(&str, &[u8])] = &[
     (
+        "icons/activity.svg",
+        include_bytes!("../assets/icons/activity.svg"),
+    ),
+    (
         "icons/terminal.svg",
         include_bytes!("../assets/icons/terminal.svg"),
     ),
@@ -367,6 +371,7 @@ mod tests {
             "icons/pause.svg",
             "icons/previous.svg",
             "icons/next.svg",
+            "icons/activity.svg",
         ];
         for p in WORKSPACE_ICONS.iter().chain(stubs.iter()) {
             assert!(matches!(Assets.load(p), Ok(Some(_))), "missing {p}");
