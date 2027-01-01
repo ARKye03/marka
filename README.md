@@ -31,6 +31,7 @@ Set `PREFIX` to install somewhere other than `~/.local`. Start the shell itself 
 | `marka-idle` | Dims, locks and sleeps on idle |
 | `marka-caffeine` | Keeps the session awake while caffeine is on. Not enabled by hand; `marka` controls it. |
 | `marka-lock` | Lock screen on `ext-session-lock` |
+| `marka-sysmonitor` | Window with CPU, memory and network graphs of the last minute |
 | `marka-net` | Network CLI |
 | `marka-bt` | Bluetooth CLI ([README](crates/marka-bluez/README.md)) |
 

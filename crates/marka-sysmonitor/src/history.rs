@@ -3,7 +3,7 @@ use std::collections::VecDeque;
 use crate::Sample;
 
 /// 60 one-second steps need a point at both ends.
-const POINTS: usize = 61;
+pub const POINTS: usize = 61;
 
 #[derive(Debug, Clone, Default)]
 pub struct History {

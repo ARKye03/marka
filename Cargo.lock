@@ -4875,6 +4875,16 @@ dependencies = [
 name = "marka-sysmonitor"
 version = "0.1.0"
 dependencies = [
+ "env_logger",
+ "gpui",
+ "gpui_platform",
+ "log",
+ "marka-compositor",
+ "marka-i18n",
+ "marka-settings",
+ "marka-ui",
+ "notify-debouncer-mini",
+ "smol",
  "tempfile",
 ]
 

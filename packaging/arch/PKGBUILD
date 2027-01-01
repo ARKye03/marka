@@ -36,8 +36,8 @@ install=marka.install
 # rust-lld can't read GCC LTO objects from wayland-backend's C shim
 options=('!lto' '!debug')
 
-_crates=(marka marka-clip marka-wall marka-net marka-bluez marka-lock marka-idle marka-caffeined)
-_bins=(marka marka-clip marka-wall marka-net marka-bt marka-lock marka-idle marka-caffeine)
+_crates=(marka marka-clip marka-wall marka-net marka-bluez marka-lock marka-idle marka-caffeined marka-sysmonitor)
+_bins=(marka marka-clip marka-wall marka-net marka-bt marka-lock marka-idle marka-caffeine marka-sysmonitor)
 _daemons=(marka marka-clip marka-wall marka-idle marka-caffeine)
 _root="$startdir/../.."
 
@@ -68,6 +68,7 @@ package() {
 			install -Dm644 /dev/stdin "$pkgdir/usr/lib/systemd/user/$d.service"
 	done
 	install -Dm644 contrib/marka-settings.desktop "$pkgdir/usr/share/applications/marka-settings.desktop"
+	install -Dm644 contrib/marka-sysmonitor.desktop "$pkgdir/usr/share/applications/marka-sysmonitor.desktop"
 	install -Dm644 contrib/pam/marka-lock "$pkgdir/etc/pam.d/marka-lock"
 	install -Dm644 LICENSE "$pkgdir/usr/share/licenses/$pkgname/LICENSE"
 }
