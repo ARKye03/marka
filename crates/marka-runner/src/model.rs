@@ -6,6 +6,7 @@ use marka_math::{evaluate, format_result, looks_like_math};
 use marka_search::SearchResult;
 
 use crate::mode::ModeId;
+use crate::windows::WindowEntry;
 
 pub const ENTRY_H: f32 = 50.;
 pub const ROW_H: f32 = 44.;
@@ -21,6 +22,7 @@ pub enum Row {
     App(Arc<AppEntry>),
     File(SearchResult),
     Mode(ModeId),
+    Window(Arc<WindowEntry>),
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -29,6 +31,7 @@ pub enum Section {
     Apps,
     Files,
     Modes,
+    Windows,
 }
 
 #[derive(Debug, Clone, Default)]
@@ -131,6 +134,10 @@ impl RunnerModel {
 
     pub fn selected_index(&self) -> usize {
         self.selected
+    }
+
+    pub fn select(&mut self, ix: usize) {
+        self.selected = ix.min(self.rows.len().saturating_sub(1));
     }
 
     pub fn select_next(&mut self) {
@@ -390,6 +397,18 @@ mod tests {
         assert_eq!(m.selected_index(), 2);
         m.select_prev();
         assert_eq!(m.selected_index(), 1);
+    }
+
+    #[test]
+    fn select_clamps_to_the_rows() {
+        let mut m = model_for("", &apps());
+        m.select(1);
+        assert_eq!(m.selected_index(), 1);
+        m.select(9);
+        assert_eq!(m.selected_index(), 2);
+        let mut empty = model_for("zzzzzz", &apps());
+        empty.select(1);
+        assert_eq!(empty.selected_index(), 0);
     }
 
     #[test]

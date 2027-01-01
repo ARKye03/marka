@@ -3,5 +3,6 @@ mod mode;
 pub mod model;
 mod services;
 mod view;
+mod windows;
 
-pub use services::{AppIndex, init, launch_app, toggle, toggle_clipboard};
+pub use services::{AppIndex, init, launch_app, toggle, toggle_clipboard, toggle_windows};

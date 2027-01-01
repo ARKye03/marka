@@ -1,11 +1,14 @@
+use std::io;
 use std::path::PathBuf;
+use std::rc::Rc;
 use std::sync::Arc;
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
-use gpui::{App, AppContext, AsyncApp, Global};
+use gpui::{App, AppContext, AsyncApp, Global, Task};
 use marka_apps::{
     AppEntry, AppsWatcher, LaunchCounts, Launcher, ScanOptions, UwsmLaunch, app_dirs, scan, watch,
 };
+use marka_compositor::{Action, Compositor, Kind, Window};
 use marka_search::{SearchProvider, find_provider};
 use marka_settings::UnitKind;
 use marka_system::Clipboard;
@@ -26,6 +29,53 @@ pub(crate) enum ClipClient {
     Failed,
 }
 
+/// Time for the compositor to unmap the closed runner: Hyprland refuses to focus a window
+/// while a layer holds the keyboard.
+const UNMAP_DELAY: Duration = Duration::from_millis(50);
+
+type ListWindows = Rc<dyn Fn(&App) -> Task<io::Result<Vec<Window>>>>;
+type Sink = Rc<dyn Fn(Action, &App)>;
+
+/// What the windows mode needs from the compositor.
+#[derive(Clone)]
+pub(crate) struct WindowAccess {
+    pub list: ListWindows,
+    pub sink: Sink,
+}
+
+impl WindowAccess {
+    fn detect(cx: &App) -> Option<Self> {
+        let Some(comp) = Compositor::detect() else {
+            log::error!("runner: no compositor detected");
+            return None;
+        };
+        if comp.kind() == Kind::Fht {
+            // fht does not report the focus order; `windows()` only knows it while a watch runs.
+            let comp = comp.clone();
+            cx.background_spawn(async move { comp.watch(|_| {}).await })
+                .detach();
+        }
+        let lister = comp.clone();
+        Some(Self {
+            list: Rc::new(move |cx| {
+                let comp = lister.clone();
+                cx.background_spawn(async move { comp.windows().await })
+            }),
+            sink: Rc::new(move |action, cx| {
+                let comp = comp.clone();
+                let unmapped = cx.background_executor().timer(UNMAP_DELAY);
+                cx.background_spawn(async move {
+                    unmapped.await;
+                    if let Err(e) = comp.dispatch(&action).await {
+                        log::error!("dispatch {action:?}: {e}");
+                    }
+                })
+                .detach();
+            }),
+        })
+    }
+}
+
 #[derive(Default)]
 pub(crate) struct Services {
     pub counts: LaunchCounts,
@@ -35,6 +85,8 @@ pub(crate) struct Services {
     /// Mode the window will be in once a pending open completes.
     pending_start: Option<Start>,
     pub clip: ClipClient,
+    /// `None` without a compositor.
+    pub windows: Option<WindowAccess>,
     _watcher: Option<AppsWatcher>,
 }
 
@@ -52,6 +104,7 @@ pub fn init(cx: &mut App) {
     crate::view::bind_keys(cx);
     commands::register_window(cx, "runner", toggle);
     commands::register_window(cx, "clipboard", toggle_clipboard);
+    commands::register_window(cx, "windows", toggle_windows);
 
     let dirs = app_dirs();
     let (tx, rx) = smol::channel::unbounded::<()>();
@@ -64,7 +117,9 @@ pub fn init(cx: &mut App) {
             None
         }
     };
+    let windows = WindowAccess::detect(cx);
     cx.set_global(Services {
+        windows,
         _watcher: watcher,
         ..Default::default()
     });
@@ -163,6 +218,10 @@ pub fn toggle_clipboard(cx: &mut App) {
     toggle_mode(cx, ModeId::Clipboard);
 }
 
+pub fn toggle_windows(cx: &mut App) {
+    toggle_mode(cx, ModeId::Windows);
+}
+
 pub(crate) fn toggle_mode(cx: &mut App, mode: ModeId) {
     let received = Instant::now();
     let handle = slot(cx).handle();
@@ -253,6 +312,26 @@ mod tests {
             let handle = slot(cx).handle().unwrap();
             assert!(handle.read(cx).unwrap().is_clipboard());
         });
+    }
+
+    #[gpui::test]
+    fn windows_toggle_switches_mode_then_closes(cx: &mut TestAppContext) {
+        cx.update(|cx| {
+            setup(cx);
+            toggle_clipboard(cx);
+            // Keeps the clipboard page off the real session bus.
+            cx.global_mut::<Services>().clip = ClipClient::Failed;
+        });
+        cx.run_until_parked();
+        cx.update(toggle_windows);
+        cx.run_until_parked();
+        cx.update(|cx| {
+            let handle = slot(cx).handle().unwrap();
+            assert_eq!(handle.read(cx).unwrap().mode_id(), Some(ModeId::Windows));
+            toggle_windows(cx);
+        });
+        cx.run_until_parked();
+        assert!(cx.update(|cx| cx.windows()).is_empty());
     }
 
     #[gpui::test]

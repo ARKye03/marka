@@ -6,6 +6,7 @@ edition.workspace = true
 [dependencies]
 marka-math = { path = "../marka-math" }
 marka-apps = { path = "../marka-apps" }
+marka-compositor = { path = "../marka-compositor" }
 marka-search = { path = "../marka-search" }
 marka-settings = { path = "../marka-settings" }
 marka-system = { path = "../marka-system" }

@@ -4817,6 +4817,7 @@ dependencies = [
  "image",
  "log",
  "marka-apps",
+ "marka-compositor",
  "marka-i18n",
  "marka-math",
  "marka-search",

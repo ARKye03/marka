@@ -38,6 +38,7 @@ Set `PREFIX` to install somewhere other than `~/.local`. Start the shell itself 
 
 ```sh
 marka -t runner              # toggle a window; same as `marka toggle runner`
+marka -t windows             # runner listing open windows; or type `:win` in the runner
 marka volume up 5            # also: down, mute; mic mute; brightness up|down
 marka capture region         # screen, window, region; --record, --delay N; `stop` ends a recording
 marka reload                 # reread settings and theme

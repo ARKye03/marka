@@ -3,26 +3,30 @@ use marka_i18n::{Msg, tr};
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ModeId {
     Clipboard,
+    Windows,
 }
 
 impl ModeId {
-    pub(crate) const ALL: &[ModeId] = &[ModeId::Clipboard];
+    pub(crate) const ALL: &[ModeId] = &[ModeId::Clipboard, ModeId::Windows];
 
     pub(crate) fn prefix(self) -> &'static str {
         match self {
             ModeId::Clipboard => ":c",
+            ModeId::Windows => ":win",
         }
     }
 
     pub(crate) fn description(self) -> &'static str {
         match self {
             ModeId::Clipboard => tr(Msg::RunnerModeClipboard),
+            ModeId::Windows => tr(Msg::RunnerModeWindows),
         }
     }
 
     pub(crate) fn icon(self) -> &'static str {
         match self {
             ModeId::Clipboard => "icons/clipboard.svg",
+            ModeId::Windows => "icons/capture-window.svg",
         }
     }
 }
@@ -87,6 +91,8 @@ mod tests {
         for s in ["", ":", ":cx", " :c ", ":C "] {
             assert_eq!(split_prefix(s), None, "{s:?}");
         }
+        assert_eq!(split_prefix(":win fire"), Some((ModeId::Windows, "fire")));
+        assert_eq!(split_prefix(":wi"), None);
     }
 
     #[test]

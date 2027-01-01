@@ -1,3 +1,4 @@
+use std::io;
 use std::ops::Range;
 use std::path::PathBuf;
 use std::sync::Arc;
@@ -14,8 +15,9 @@ use gpui::{
     px, size, svg,
 };
 use image::{Frame, RgbaImage};
-use marka_apps::{Ranker, icons};
-use marka_i18n::{Msg, tr};
+use marka_apps::{Matcher, Ranker, icons};
+use marka_compositor::{Action, Window as CompWindow};
+use marka_i18n::{Msg, tr, trf};
 use marka_search::{ResultIcon, SearchResult};
 use marka_system::{
     ClipState, Clipboard, bounded,
@@ -37,6 +39,7 @@ use crate::clip::view as clip_view;
 use crate::mode::{EscAction, ModeId, Origin, on_escape, split_prefix};
 use crate::model::{ENTRY_H, HEADER_H, LIST_PAD, MAX_FILES, ROW_H, Row, RunnerModel, Section};
 use crate::services::{AppIndex, ClipClient, Services, launch_app};
+use crate::windows::{self, WindowEntry};
 use marka_ui::input::{Backspace, Changed, Delete, Left, Right, TextInput};
 
 actions!(
@@ -80,11 +83,25 @@ pub(crate) enum Start {
 enum Mode {
     Search,
     Clipboard(Box<ClipPage>),
+    Windows(WindowsPage),
+}
+
+struct WindowsPage {
+    origin: Origin,
+    list: WindowList,
+    _fetch: Option<Task<()>>,
+}
+
+enum WindowList {
+    Loading,
+    /// Every open window, most recent first; the model's rows are the ones that match.
+    Ready(Vec<Arc<WindowEntry>>),
+    Unavailable,
 }
 
 fn initial_dims(start: Start, cx: &App) -> (f32, f32) {
     match start {
-        Start::Search => (WIDTH, ENTRY_H),
+        Start::Search | Start::Mode(ModeId::Windows) => (WIDTH, ENTRY_H),
         Start::Mode(ModeId::Clipboard) => (
             CLIP_WIDTH,
             clip_height() + 2. * cx.theme().shape.border_width,
@@ -197,8 +214,8 @@ impl Runner {
     }
 
     fn on_input_changed(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if self.is_clipboard() {
-            let content = self.input.read(cx).content().to_owned();
+        let content = self.input.read(cx).content().to_owned();
+        if let Some(mode) = self.mode_id() {
             if let Some(rest) = content.strip_prefix(' ') {
                 self.input.update(cx, |input, cx| {
                     input.reset(window, cx);
@@ -206,10 +223,12 @@ impl Runner {
                 });
                 return;
             }
-            self.refresh_clip(window, cx);
+            match mode {
+                ModeId::Clipboard => self.refresh_clip(window, cx),
+                ModeId::Windows => self.filter_windows(window, cx),
+            }
             return;
         }
-        let content = self.input.read(cx).content().to_owned();
         match split_prefix(&content) {
             Some((mode, rest)) => {
                 self.enter_mode(mode, Origin::Prefix, window, cx);
@@ -229,6 +248,7 @@ impl Runner {
         match self.mode {
             Mode::Search => None,
             Mode::Clipboard(_) => Some(ModeId::Clipboard),
+            Mode::Windows(_) => Some(ModeId::Windows),
         }
     }
 
@@ -241,20 +261,21 @@ impl Runner {
         match &self.mode {
             Mode::Search => None,
             Mode::Clipboard(page) => Some(page.origin),
+            Mode::Windows(page) => Some(page.origin),
         }
     }
 
     fn clip(&self) -> Option<&ClipPage> {
         match &self.mode {
             Mode::Clipboard(page) => Some(page),
-            Mode::Search => None,
+            Mode::Search | Mode::Windows(_) => None,
         }
     }
 
     fn clip_mut(&mut self) -> Option<&mut ClipPage> {
         match &mut self.mode {
             Mode::Clipboard(page) => Some(page),
-            Mode::Search => None,
+            Mode::Search | Mode::Windows(_) => None,
         }
     }
 
@@ -274,6 +295,11 @@ impl Runner {
                 self.mode = Mode::Clipboard(Box::new(page));
                 tr(Msg::RunnerClipPlaceholder)
             }
+            ModeId::Windows => {
+                self.mode = Mode::Windows(self.fetch_windows(origin, window, cx));
+                self.model.set_rows("", Section::Windows, Vec::new());
+                tr(Msg::RunnerWindowsPlaceholder)
+            }
         };
         self.input
             .update(cx, |input, cx| input.set_placeholder(placeholder, cx));
@@ -288,6 +314,91 @@ impl Runner {
         });
         self.input.update(cx, |input, cx| input.reset(window, cx));
         self.requery(window, cx);
+    }
+
+    fn fetch_windows(
+        &self,
+        origin: Origin,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> WindowsPage {
+        let Some(access) = cx.global::<Services>().windows.clone() else {
+            return WindowsPage {
+                origin,
+                list: WindowList::Unavailable,
+                _fetch: None,
+            };
+        };
+        let found = (access.list)(cx);
+        WindowsPage {
+            origin,
+            list: WindowList::Loading,
+            _fetch: Some(cx.spawn_in(window, async move |this, cx| {
+                let found = found.await;
+                let _ = this.update_in(cx, |this, window, cx| this.set_windows(found, window, cx));
+            })),
+        }
+    }
+
+    fn set_windows(
+        &mut self,
+        found: io::Result<Vec<CompWindow>>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Mode::Windows(page) = &mut self.mode else {
+            return;
+        };
+        page.list = match found {
+            Ok(found) => {
+                let matcher = Matcher::new(&cx.global::<AppIndex>().apps);
+                let entries = windows::order(found).into_iter().map(|window| {
+                    let app = matcher.lookup(&window.class, &window.initial_class);
+                    Arc::new(WindowEntry { window, app })
+                });
+                WindowList::Ready(entries.collect())
+            }
+            Err(e) => {
+                log::warn!("runner: list windows: {e}");
+                WindowList::Unavailable
+            }
+        };
+        self.filter_windows(window, cx);
+    }
+
+    fn filter_windows(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if let Mode::Windows(WindowsPage {
+            list: WindowList::Ready(entries),
+            ..
+        }) = &self.mode
+        {
+            let query = self.input.read(cx).content();
+            let rows: Vec<_> = entries
+                .iter()
+                .filter(|e| {
+                    let app_name = e.app.as_ref().map(|app| app.name.as_str());
+                    windows::matches(&e.window, app_name, query)
+                })
+                .cloned()
+                .map(Row::Window)
+                .collect();
+            let selected = windows::initial(rows.len(), query);
+            self.model.set_rows(query, Section::Windows, rows);
+            self.model.select(selected);
+        }
+        self.after_change(window, cx);
+    }
+
+    /// Shown in place of the rows.
+    fn message(&self) -> Option<&'static str> {
+        let Mode::Windows(page) = &self.mode else {
+            return None;
+        };
+        match page.list {
+            WindowList::Unavailable => Some(tr(Msg::RunnerWindowsUnavailable)),
+            WindowList::Ready(_) if self.model.rows().is_empty() => Some(tr(Msg::RunnerNoMatches)),
+            WindowList::Loading | WindowList::Ready(_) => None,
+        }
     }
 
     /// Connects once, then refreshes on every daemon change until the page is dropped.
@@ -700,6 +811,10 @@ impl Runner {
         let border = 2. * cx.theme().shape.border_width;
         let dims = match self.mode {
             Mode::Search => (WIDTH, self.model.panel_height() + border),
+            Mode::Windows(_) if self.message().is_some() => {
+                (WIDTH, ENTRY_H + 2. * LIST_PAD + ROW_H + border)
+            }
+            Mode::Windows(_) => (WIDTH, self.model.panel_height() + border),
             Mode::Clipboard(_) => (CLIP_WIDTH, clip_height() + border),
         };
         if dims != self.dims {
@@ -796,6 +911,14 @@ impl Runner {
                 self.input.update(cx, |input, cx| input.reset(window, cx));
                 return;
             }
+            Row::Window(entry) => {
+                let access = cx.global::<Services>().windows.clone();
+                self.close_runner(window, cx);
+                if let Some(access) = access {
+                    (access.sink)(Action::FocusWindow(entry.window.id.clone()), cx);
+                }
+                return;
+            }
             Row::App(app) => launch_app(cx, app),
             Row::File(file) => {
                 if let Some(provider) = cx.global::<Services>().provider.clone() {
@@ -865,6 +988,19 @@ impl Runner {
                 mode.prefix().into(),
                 Some(mode.description().into()),
             ),
+            Row::Window(entry) => (
+                row_icon(
+                    entry
+                        .app
+                        .as_ref()
+                        .and_then(|app| app.icon.clone())
+                        .map_or(RowIcon::Fallback, RowIcon::Path),
+                    APP_ICON,
+                    text,
+                ),
+                window_title(&entry.window),
+                Some(window_detail(entry)).filter(|s| !s.is_empty()),
+            ),
         };
         div()
             .id(ix)
@@ -924,7 +1060,9 @@ impl Render for Runner {
         }
 
         let t = cx.theme().clone();
+        let mode = self.mode_id();
         let clip = self.is_clipboard();
+        let message = self.message();
         let mut list: Vec<AnyElement> = Vec::new();
         if !clip {
             let sections = self.model.sections();
@@ -950,9 +1088,11 @@ impl Render for Runner {
             .on_action(cx.listener(Self::activate))
             .on_action(cx.listener(Self::close))
             .on_action(cx.listener(Self::clear))
+            .when(mode.is_some(), |d| {
+                d.capture_action(cx.listener(Self::backspace_on_empty))
+            })
             .when(clip, |d| {
                 d.on_action(cx.listener(Self::delete_selected))
-                    .capture_action(cx.listener(Self::backspace_on_empty))
                     .capture_action(cx.listener(Self::filter_left))
                     .capture_action(cx.listener(Self::filter_right))
                     .on_action(cx.listener(Self::toggle_pin))
@@ -974,12 +1114,27 @@ impl Render for Runner {
                     .items_center()
                     .px(px(t.shape.gap * 1.5))
                     .text_lg()
-                    .when(clip, |d| {
-                        d.child(clip_view::chip(&t, tr(Msg::QuickmenuClipboard)))
+                    .when_some(mode, |d, mode| {
+                        let label = match mode {
+                            ModeId::Clipboard => tr(Msg::QuickmenuClipboard),
+                            ModeId::Windows => mode.description(),
+                        };
+                        d.child(clip_view::chip(&t, label))
                     })
                     .child(self.input.clone()),
             )
             .children(page)
+            .when_some(message, |d, text| {
+                d.child(
+                    div()
+                        .flex_1()
+                        .flex()
+                        .items_center()
+                        .justify_center()
+                        .text_color(t.palette.muted_foreground)
+                        .child(text),
+                )
+            })
             .when(!list.is_empty(), |d| {
                 d.child(
                     div()
@@ -1008,6 +1163,7 @@ fn section_header(section: Section, t: &Theme) -> AnyElement {
         Section::Apps => tr(Msg::RunnerSectionApps),
         Section::Files => tr(Msg::RunnerSectionFiles),
         Section::Modes => tr(Msg::RunnerSectionModes),
+        Section::Windows => tr(Msg::RunnerSectionWindows),
     };
     div()
         .h(px(HEADER_H))
@@ -1019,6 +1175,31 @@ fn section_header(section: Section, t: &Theme) -> AnyElement {
         .text_color(t.palette.muted_foreground)
         .child(label)
         .into_any_element()
+}
+
+fn window_title(window: &CompWindow) -> SharedString {
+    if window.title.is_empty() {
+        tr(Msg::OverviewUntitled).into()
+    } else {
+        window.title.clone().into()
+    }
+}
+
+/// App name and workspace.
+fn window_detail(entry: &WindowEntry) -> SharedString {
+    let app = entry
+        .app
+        .as_ref()
+        .map_or(&entry.window.class, |app| &app.name);
+    // Special workspaces and ones on another fht monitor have no number the user knows.
+    let workspace = (entry.window.workspace > 0)
+        .then(|| trf(Msg::RunnerWorkspace, &[("n", &entry.window.workspace)]));
+    let parts: Vec<&str> = [Some(app.as_str()), workspace.as_deref()]
+        .into_iter()
+        .flatten()
+        .filter(|s| !s.is_empty())
+        .collect();
+    parts.join(" · ").into()
 }
 
 fn row_icon(icon: RowIcon, fallback: &'static str, color: Hsla) -> AnyElement {
@@ -1098,8 +1279,14 @@ pub(crate) fn file_icon(icon: &ResultIcon) -> RowIcon {
 mod tests {
     use super::*;
 
+    use std::cell::RefCell;
+    use std::rc::Rc;
+
     use gpui::{TestAppContext, VisualTestContext};
     use marka_apps::AppEntry;
+
+    use crate::services::WindowAccess;
+    use crate::windows::window;
 
     fn runner(cx: &mut TestAppContext, start: Start) -> (Entity<Runner>, VisualTestContext) {
         cx.update(|cx| {
@@ -1249,6 +1436,150 @@ mod tests {
         cx.dispatch_action(Close);
         assert_eq!(origin(&runner, cx), None);
         assert_eq!(cx.update(|_, cx| cx.windows().len()), 1);
+    }
+
+    type Sent = Rc<RefCell<Vec<Action>>>;
+    type Reply = io::Result<Vec<CompWindow>>;
+
+    /// A runner whose window list arrives when the test sends it.
+    fn windows_runner(
+        cx: &mut TestAppContext,
+    ) -> (
+        Entity<Runner>,
+        VisualTestContext,
+        smol::channel::Sender<Reply>,
+        Sent,
+    ) {
+        let (runner, mut cx) = runner(cx, Start::Search);
+        let (tx, rx) = smol::channel::unbounded::<Reply>();
+        let sent = Sent::default();
+        let sink = sent.clone();
+        set_apps(&mut cx);
+        cx.update(|_, cx| {
+            cx.global_mut::<Services>().windows = Some(WindowAccess {
+                list: Rc::new(move |cx| {
+                    let rx = rx.clone();
+                    cx.background_spawn(async move { rx.recv().await.unwrap() })
+                }),
+                sink: Rc::new(move |action, _| sink.borrow_mut().push(action)),
+            })
+        });
+        (runner, cx, tx, sent)
+    }
+
+    fn enter_windows(runner: &Entity<Runner>, cx: &mut VisualTestContext) {
+        runner.update_in(cx, |r, window, cx| {
+            r.enter_mode(ModeId::Windows, Origin::Keybind, window, cx)
+        });
+    }
+
+    fn open_windows() -> Vec<CompWindow> {
+        vec![
+            window("old", "calc", "Sums", 2),
+            window("current", "foot", "Shell", 0),
+            window("previous", "brave-browser", "Mail", 1),
+        ]
+    }
+
+    fn window_ids(runner: &Entity<Runner>, cx: &mut VisualTestContext) -> Vec<String> {
+        rows(runner, cx)
+            .iter()
+            .map(|row| match row {
+                Row::Window(entry) => entry.window.id.clone(),
+                row => panic!("{row:?}"),
+            })
+            .collect()
+    }
+
+    fn message(runner: &Entity<Runner>, cx: &mut VisualTestContext) -> Option<&'static str> {
+        runner.read_with(cx, |r, _| r.message())
+    }
+
+    #[gpui::test]
+    fn enter_focuses_the_previous_window_and_closes(cx: &mut TestAppContext) {
+        let (runner, mut cx, tx, sent) = windows_runner(cx);
+        let cx = &mut cx;
+        enter_windows(&runner, cx);
+        tx.try_send(Ok(open_windows())).unwrap();
+        cx.run_until_parked();
+        assert_eq!(window_ids(&runner, cx), ["current", "previous", "old"]);
+        cx.dispatch_action(Activate);
+        assert_eq!(
+            *sent.borrow(),
+            [Action::FocusWindow("previous".to_string())]
+        );
+        assert!(cx.windows().is_empty());
+    }
+
+    #[gpui::test]
+    fn typing_filters_the_fetched_windows(cx: &mut TestAppContext) {
+        let (runner, mut cx, tx, sent) = windows_runner(cx);
+        let cx = &mut cx;
+        cx.simulate_input(":win ca");
+        tx.try_send(Ok(open_windows())).unwrap();
+        cx.run_until_parked();
+        assert_eq!(content(&runner, cx), "ca");
+        assert_eq!(window_ids(&runner, cx), ["old"]);
+        cx.dispatch_action(Clear);
+        assert_eq!(window_ids(&runner, cx).len(), 3);
+        assert_eq!(runner.read_with(cx, |r, _| r.model.selected_index()), 1);
+        cx.simulate_input("zzz");
+        assert_eq!(rows(&runner, cx), []);
+        assert_eq!(message(&runner, cx), Some(tr(Msg::RunnerNoMatches)));
+        cx.dispatch_action(Activate);
+        assert!(sent.borrow().is_empty());
+        assert_eq!(cx.windows().len(), 1);
+    }
+
+    #[gpui::test]
+    fn late_windows_are_dropped(cx: &mut TestAppContext) {
+        let (runner, mut cx, tx, _) = windows_runner(cx);
+        let cx = &mut cx;
+        cx.simulate_input(":win");
+        assert_eq!(rows(&runner, cx), []);
+        assert_eq!(message(&runner, cx), None);
+        cx.dispatch_action(Backspace);
+        assert_eq!(runner.read_with(cx, |r, _| r.mode_id()), None);
+        tx.try_send(Ok(open_windows())).unwrap();
+        cx.run_until_parked();
+        assert!(matches!(rows(&runner, cx)[..], [Row::App(_)]));
+        runner.update_in(cx, |r, window, cx| {
+            r.set_windows(Ok(open_windows()), window, cx)
+        });
+        assert!(matches!(rows(&runner, cx)[..], [Row::App(_)]));
+    }
+
+    #[gpui::test]
+    fn windows_unavailable_without_an_answer(cx: &mut TestAppContext) {
+        let (runner, mut cx, tx, sent) = windows_runner(cx);
+        let cx = &mut cx;
+        let unavailable = Some(tr(Msg::RunnerWindowsUnavailable));
+        enter_windows(&runner, cx);
+        tx.try_send(Err(io::ErrorKind::NotConnected.into()))
+            .unwrap();
+        cx.run_until_parked();
+        assert_eq!(message(&runner, cx), unavailable);
+        cx.simulate_input("x");
+        assert_eq!(message(&runner, cx), unavailable);
+        cx.dispatch_action(Activate);
+        assert!(sent.borrow().is_empty());
+
+        cx.update(|_, cx| cx.global_mut::<Services>().windows = None);
+        enter_windows(&runner, cx);
+        assert_eq!(message(&runner, cx), unavailable);
+        assert_eq!(cx.windows().len(), 1);
+    }
+
+    #[test]
+    fn window_row_text() {
+        let mut entry = WindowEntry {
+            window: window("a", "foot", "", 0),
+            app: None,
+        };
+        assert_eq!(window_title(&entry.window), tr(Msg::OverviewUntitled));
+        assert_eq!(window_detail(&entry), "foot · Workspace 1");
+        entry.window.workspace = -99;
+        assert_eq!(window_detail(&entry), "foot");
     }
 
     #[gpui::test]
