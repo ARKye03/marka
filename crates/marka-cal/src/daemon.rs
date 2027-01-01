@@ -102,9 +102,7 @@ async fn sync_after_waking<S: Secrets>(engine: &Engine<S>) {
                 let mut sleeps = pin!(sleeps);
                 while let Some(starts) = sleeps.next().await {
                     if !starts {
-                        // First from the cache: the network may take its time.
-                        engine.recheck_reminders();
-                        engine.request();
+                        engine.wake();
                     }
                 }
                 log::warn!("logind no longer tells about sleep");

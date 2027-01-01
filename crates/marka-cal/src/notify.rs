@@ -15,7 +15,8 @@ use zbus::Connection;
 use zbus::zvariant::Value;
 
 const JOIN: &str = "join";
-const NEVER_EXPIRES: i32 = 0;
+/// About 24 days. Zero should mean never, but Marka's own server gives it the default 5 seconds.
+const STAYS: i32 = i32::MAX;
 
 #[zbus::proxy(
     interface = "org.freedesktop.Notifications",
@@ -141,7 +142,7 @@ async fn post(
         &body,
         actions,
         HashMap::new(),
-        NEVER_EXPIRES,
+        STAYS,
     );
     let id = notify.await?;
     if let Some(link) = link {
@@ -391,7 +392,7 @@ mod tests {
             let location = "\nRoom &lt;i&gt;1&lt;/i&gt; &amp; 2";
             assert!(notes[0].body.ends_with(location), "{}", notes[0].body);
             assert_eq!(notes[0].actions, ["join", "Join"]);
-            assert_eq!(notes[0].expire, 0);
+            assert_eq!(notes[0].expire, STAYS);
             assert_eq!(notes[1].actions, [""; 0]);
             assert_eq!(notes[2].actions, [""; 0], "only https links");
 

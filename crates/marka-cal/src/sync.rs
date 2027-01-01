@@ -415,7 +415,18 @@ impl<S: Secrets> Engine<S> {
         let _ = self.requests.0.try_send(());
     }
 
-    /// Looks at the reminders again, for instance after waking.
+    /// Catches up after the machine slept. Failures from before don't count, since the network
+    /// is often late and the next retry should come soon.
+    pub fn wake(&self) {
+        for session in self.state().sessions.values_mut() {
+            session.failures = 0;
+        }
+        // First from the cache: the network may take its time.
+        self.recheck_reminders();
+        self.request();
+    }
+
+    /// Looks at the reminders again.
     pub fn recheck_reminders(&self) {
         let _ = self.reminders.0.try_send(());
     }
@@ -835,6 +846,18 @@ mod tests {
         w.server.list(&format!("r-{ANA}"), Err(Offline));
         sync(&w, true);
         assert_eq!(wait(&w, ANA), 1, "a success starts over");
+    }
+
+    #[test]
+    fn the_first_retry_after_waking_comes_soon() {
+        let w = World::new(&[ANA]);
+        w.server.list(&format!("r-{ANA}"), Err(Offline));
+        sync(&w, true);
+        let waits: Vec<_> = (0..4).map(|_| wait(&w, ANA)).collect();
+        assert_eq!(waits, [1, 2, 4, 8]);
+        w.engine.wake();
+        sync(&w, true);
+        assert_eq!(wait(&w, ANA), 1);
     }
 
     #[test]

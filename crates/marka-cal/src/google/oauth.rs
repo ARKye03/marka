@@ -57,8 +57,10 @@ impl Login {
                 ("response_type", "code"),
                 ("scope", SCOPE),
                 ("access_type", "offline"),
-                // Without it Google leaves out the refresh token after the first sign-in.
-                ("prompt", "consent"),
+                // Without `consent` Google leaves out the refresh token after the first sign-in.
+                // Without `select_account` a second account can't be added from a browser that is
+                // signed in to the first one only.
+                ("prompt", "select_account consent"),
                 ("code_challenge", &challenge(&verifier)),
                 ("code_challenge_method", "S256"),
                 ("state", &state),
@@ -320,7 +322,11 @@ impl AccessTokens {
             ("grant_type", "refresh_token"),
             ("refresh_token", refresh.reveal()),
         ];
-        let tokens = ask(client, http, &fields)?;
+        let tokens = ask(client, http, &fields).map_err(|e| match e {
+            // The sign-in was made with another client, so only a new one helps.
+            ProviderError::Other(code) if code == "unauthorized_client" => ProviderError::SignedOut,
+            e => e,
+        })?;
         held.push(Access {
             refresh: refresh.clone(),
             token: tokens.access_token.clone(),
@@ -425,7 +431,7 @@ mod tests {
             ("response_type", "code"),
             ("scope", "https://www.googleapis.com/auth/calendar.readonly"),
             ("access_type", "offline"),
-            ("prompt", "consent"),
+            ("prompt", "select_account consent"),
             ("code_challenge_method", "S256"),
             ("redirect_uri", &format!("http://127.0.0.1:{port}")),
         ] {

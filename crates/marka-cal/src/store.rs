@@ -110,6 +110,8 @@ impl Store {
         // `mode` doesn't apply to a file left over from an interrupted save.
         file.set_permissions(Permissions::from_mode(0o600))?;
         file.write_all(&json)?;
+        // Or a power cut could leave an empty file, and with it no accounts.
+        file.sync_all()?;
         fs::rename(&tmp, &self.path)
     }
 

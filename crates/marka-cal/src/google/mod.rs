@@ -392,6 +392,12 @@ mod tests {
     }
 
     #[test]
+    fn a_sign_in_of_another_client_is_signed_out() {
+        let (google, _) = with([reply(401, r#"{"error":"unauthorized_client"}"#)]);
+        assert_eq!(events(&google).unwrap_err(), ProviderError::SignedOut);
+    }
+
+    #[test]
     fn a_rejected_access_token_is_renewed_once() {
         let newer = ACCESS.replace("acc3ss", "newer");
         let (google, http) = google([reply(401, "{}"), reply(200, &newer), reply(200, "{}")]);
