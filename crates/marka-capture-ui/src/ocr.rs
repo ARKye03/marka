@@ -3,7 +3,7 @@ use std::path::{Path, PathBuf};
 use std::process::{Output, Stdio};
 use std::time::Duration;
 
-use gpui::{App, AppContext as _};
+use gpui::{App, AppContext as _, Task};
 use image::DynamicImage;
 use image::imageops::{FilterType, resize};
 use marka_capture::desktop::Note;
@@ -115,6 +115,9 @@ async fn recognise(bin: &Path, shot: &Path) -> Result<Outcome, String> {
     let list = run(Command::new(bin).arg("--list-langs"), &[])
         .await
         .map_err(|e| e.to_string())?;
+    if !list.status.success() {
+        return Ok(outcome(&list));
+    }
     let Some(langs) = langs(&String::from_utf8_lossy(&list.stdout)) else {
         return Ok(Outcome::Missing);
     };
@@ -135,15 +138,25 @@ async fn read(bin: &Path, shot: &Path) -> Outcome {
 }
 
 pub(crate) fn copy_text(cx: &mut App, path: PathBuf) {
-    let clipboard = state(cx).read(cx).clipboard.clone();
     let reading = cx.background_spawn(async move {
         match tool::locate("tesseract") {
             Some(bin) => read(&bin, &path).await,
             None => Outcome::Missing,
         }
     });
-    cx.spawn(async move |cx| {
+    deliver(cx, reading);
+}
+
+/// Results land in click order, so a slow shot can't overwrite the text of a later one.
+fn deliver(cx: &mut App, reading: Task<Outcome>) {
+    let capture = state(cx);
+    let clipboard = capture.read(cx).clipboard.clone();
+    let previous = capture.update(cx, |c, _| c.copying_text.take());
+    let task = cx.spawn(async move |cx| {
         let mut outcome = reading.await;
+        if let Some(previous) = previous {
+            previous.await;
+        }
         if let Outcome::Copied(text) = &outcome {
             let put = match clipboard {
                 Some(c) => {
@@ -163,16 +176,18 @@ pub(crate) fn copy_text(cx: &mut App, path: PathBuf) {
             log::warn!("capture: copy text: {e}");
         }
         cx.update(|cx| notify(cx, note(&outcome), None));
-    })
-    .detach();
+    });
+    capture.update(cx, |c, _| c.copying_text = Some(task));
 }
 
 #[cfg(test)]
 mod tests {
+    use gpui::TestAppContext;
     use image::{GrayImage, RgbaImage};
     use marka_i18n::{Lang, with_lang};
 
     use super::*;
+    use crate::services::{Capture, State};
 
     #[test]
     fn langs_from_list() {
@@ -241,6 +256,32 @@ mod tests {
         });
     }
 
+    #[gpui::test]
+    fn a_later_copy_waits_for_the_earlier_one(cx: &mut TestAppContext) {
+        let (done, wait) = smol::channel::bounded::<()>(1);
+        cx.update(|cx| {
+            let capture = cx.new(|_| Capture::new(Default::default(), None));
+            cx.set_global(State(capture));
+            let slow = cx.background_spawn(async move {
+                wait.recv().await.ok();
+                Outcome::Empty
+            });
+            deliver(cx, slow);
+            deliver(cx, Task::ready(Outcome::Empty));
+        });
+        let finished = |cx: &mut TestAppContext| {
+            cx.update(|cx| {
+                let task = &state(cx).read(cx).copying_text;
+                task.as_ref().unwrap().is_ready()
+            })
+        };
+        cx.run_until_parked();
+        assert!(!finished(cx));
+        done.try_send(()).unwrap();
+        cx.run_until_parked();
+        assert!(finished(cx));
+    }
+
     fn fixture() -> PathBuf {
         Path::new(env!("CARGO_MANIFEST_DIR")).join("src/fixtures/text.png")
     }
@@ -269,6 +310,14 @@ mod tests {
         );
         assert_eq!(sh("printf ' \\n\\f'", b""), Outcome::Empty);
         assert_eq!(sh("exit 3", b""), Outcome::Failed("exit status: 3".into()));
+    }
+
+    #[test]
+    fn a_broken_install_is_not_reported_as_missing() {
+        assert_eq!(
+            smol::block_on(read(Path::new("/bin/false"), &fixture())),
+            Outcome::Failed("exit status: 1".into())
+        );
     }
 
     #[test]
