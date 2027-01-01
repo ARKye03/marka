@@ -385,22 +385,26 @@ pub fn parse_query(input: &str) -> Option<Query<'_>> {
     }
     let rest = rest.trim_end();
     let (_, last) = split_last_word(rest)?;
-    let from = if starts_unit(last) {
-        last
-    } else {
-        // The last digit-to-letter step, so `1e3m2` splits before `m2`.
-        let at = last
-            .char_indices()
-            .zip(last.chars().skip(1))
-            .filter(|((_, a), b)| {
-                (a.is_ascii_digit() || matches!(a, '.' | ')')) && is_unit_start(*b)
-            })
-            .map(|((i, a), _)| i + a.len_utf8())
-            .last()?;
-        &last[at..]
-    };
-    let amount = evaluate(&rest[..rest.len() - from.len()]).ok()?;
+    // `evaluate` only skips ASCII spaces, and text pasted from the web has others.
+    let amount = |from: &str| evaluate(rest[..rest.len() - from.len()].trim()).ok();
+    let whole = starts_unit(last).then_some(last);
+    let (amount, from) = [whole, glued_unit(last)]
+        .into_iter()
+        .flatten()
+        .find_map(|from| Some((amount(from)?, from)))?;
     Some(Query { amount, from, to })
+}
+
+/// The unit at the end of a word that also holds the amount, such as `10km` or `sqrt(16)km`.
+fn glued_unit(word: &str) -> Option<&str> {
+    // The last digit-to-letter step, so `1e3m2` splits before `m2`.
+    let at = word
+        .char_indices()
+        .zip(word.chars().skip(1))
+        .filter(|((_, a), b)| (a.is_ascii_digit() || matches!(a, '.' | ')')) && is_unit_start(*b))
+        .map(|((i, a), _)| i + a.len_utf8())
+        .last()?;
+    Some(&word[at..])
 }
 
 fn split_last_word(s: &str) -> Option<(&str, &str)> {
@@ -476,6 +480,9 @@ mod tests {
             ("100km/h to mph", (100., "km/h", "mph")),
             ("20°C to °F", (20., "°C", "°F")),
             ("50 usd to uyu", (50., "usd", "uyu")),
+            ("sqrt(16)km to mi", (4., "km", "mi")),
+            ("2 * sqrt(16)m2 to ft2", (8., "m2", "ft2")),
+            ("10\u{a0}km to mi", (10., "km", "mi")),
         ] {
             assert_eq!(parts(input), Some(want), "{input}");
         }

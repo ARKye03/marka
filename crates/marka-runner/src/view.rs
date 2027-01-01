@@ -303,6 +303,13 @@ impl Runner {
     ) {
         self.file_search = None;
         self.release_clip(window);
+        // A half-typed mode prefix is not something to search for in the mode.
+        if origin == Origin::Keybind
+            && self.mode_id().is_none()
+            && self.input.read(cx).content().trim_start().starts_with(':')
+        {
+            self.input.update(cx, |input, cx| input.reset(window, cx));
+        }
         let placeholder = match mode {
             ModeId::Clipboard => {
                 let mut page = ClipPage::new(origin);
@@ -1883,6 +1890,28 @@ mod tests {
         cx.dispatch_action(Backspace);
         assert_eq!(runner.read_with(cx, |r, _| r.mode_id()), None);
         assert_eq!(message(&runner, cx), None);
+    }
+
+    #[gpui::test]
+    fn keybind_drops_a_half_typed_prefix(cx: &mut TestAppContext) {
+        let (runner, mut cx) = runner(cx, Start::Search);
+        let cx = &mut cx;
+        let enter = |cx: &mut VisualTestContext| {
+            runner.update_in(cx, |r, window, cx| {
+                r.enter_mode(ModeId::Emoji, Origin::Keybind, window, cx)
+            });
+            cx.run_until_parked();
+        };
+        cx.simulate_input(":");
+        enter(cx);
+        assert_eq!(content(&runner, cx), "");
+        assert_eq!(emoji(&runner, cx).len(), MAX_EMOJI);
+
+        cx.dispatch_action(Backspace);
+        cx.simulate_input("fire");
+        enter(cx);
+        assert_eq!(content(&runner, cx), "fire");
+        assert_eq!(emoji(&runner, cx)[0], "🔥");
     }
 
     #[test]
