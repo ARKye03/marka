@@ -1,0 +1,67 @@
+{
+  "defaultReminders": [
+    { "method": "popup", "minutes": 30 },
+    { "method": "email", "minutes": 60 },
+    { "method": "popup", "minutes": 10 }
+  ],
+  "items": [
+    {
+      "id": "timed",
+      "iCalUID": "timed@example.com",
+      "status": "confirmed",
+      "summary": "Planning",
+      "location": "Room 1",
+      "description": "Or dial in at https://zoom.us/j/1",
+      "htmlLink": "https://www.google.com/calendar/event?eid=timed",
+      "hangoutLink": "https://meet.google.com/aaa-bbbb-ccc",
+      "start": { "dateTime": "2026-01-05T09:00:00-03:00", "timeZone": "America/Montevideo" },
+      "end": { "dateTime": "2026-01-05T10:30:00-03:00", "timeZone": "America/Montevideo" },
+      "attendees": [
+        { "responseStatus": "declined" },
+        { "self": true, "responseStatus": "accepted" }
+      ],
+      "reminders": { "useDefault": true },
+      "conferenceData": {
+        "entryPoints": [
+          { "entryPointType": "phone", "uri": "tel:+1-555-0100" },
+          { "entryPointType": "video", "uri": "https://video.example.com/1" }
+        ]
+      }
+    },
+    {
+      "id": "all-day",
+      "iCalUID": "all-day@example.com",
+      "start": { "date": "2026-01-05" },
+      "end": { "date": "2026-01-07" },
+      "reminders": {
+        "useDefault": false,
+        "overrides": [
+          { "method": "email", "minutes": 5 },
+          { "method": "popup", "minutes": 900 }
+        ]
+      }
+    },
+    { "id": "cancelled", "status": "cancelled" },
+    {
+      "id": "declined",
+      "iCalUID": "declined@example.com",
+      "summary": "Declined",
+      "start": { "dateTime": "2026-01-05T12:00:00Z" },
+      "end": { "dateTime": "2026-01-05T13:00:00Z" },
+      "attendees": [{ "self": true, "responseStatus": "declined" }]
+    },
+    {
+      "id": "malformed",
+      "iCalUID": "malformed@example.com",
+      "start": { "dateTime": "next Tuesday" },
+      "end": { "dateTime": "2026-01-05T13:00:00Z" }
+    },
+    {
+      "id": "last",
+      "iCalUID": "last@example.com",
+      "summary": "Last",
+      "start": { "dateTime": "2026-01-06T00:30:00+09:00" },
+      "end": { "dateTime": "2026-01-06T01:00:00+09:00" }
+    }
+  ]
+}

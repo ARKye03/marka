@@ -415,3 +415,6 @@ recorder_killed = "wl-screenrec no se detuvo; se forzó el cierre"
 
 [lock]
 default_message = "Escribe tu contraseña para desbloquear"
+
+[calendar]
+login_page = "Listo. Ya puedes cerrar esta pestaña y volver a Marka."

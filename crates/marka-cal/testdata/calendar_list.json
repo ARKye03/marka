@@ -1,0 +1,14 @@
+{
+  "nextPageToken": "page 2",
+  "items": [
+    {
+      "id": "team#1@group.calendar.example.com",
+      "summary": "Team",
+      "summaryOverride": "My team",
+      "backgroundColor": "#16a765",
+      "selected": true
+    },
+    { "id": "holidays@example.com", "summary": "Holidays", "backgroundColor": "#9fe1e7" },
+    { "summary": "No id" }
+  ]
+}

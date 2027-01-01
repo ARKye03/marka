@@ -415,3 +415,6 @@ recorder_killed = "wl-screenrec did not stop; killed"
 
 [lock]
 default_message = "Type password to unlock"
+
+[calendar]
+login_page = "Done. You can close this tab and go back to Marka."
