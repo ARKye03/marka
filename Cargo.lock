@@ -4553,6 +4553,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "marka-emoji"
+version = "0.1.0"
+dependencies = [
+ "serde_json",
+]
+
+[[package]]
 name = "marka-gamma"
 version = "0.1.0"
 dependencies = [
@@ -4818,6 +4825,7 @@ dependencies = [
  "log",
  "marka-apps",
  "marka-compositor",
+ "marka-emoji",
  "marka-i18n",
  "marka-math",
  "marka-search",

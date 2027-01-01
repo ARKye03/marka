@@ -4,15 +4,17 @@ use marka_i18n::{Msg, tr};
 pub enum ModeId {
     Clipboard,
     Windows,
+    Emoji,
 }
 
 impl ModeId {
-    pub(crate) const ALL: &[ModeId] = &[ModeId::Clipboard, ModeId::Windows];
+    pub(crate) const ALL: &[ModeId] = &[ModeId::Clipboard, ModeId::Windows, ModeId::Emoji];
 
     pub(crate) fn prefix(self) -> &'static str {
         match self {
             ModeId::Clipboard => ":c",
             ModeId::Windows => ":win",
+            ModeId::Emoji => ":emo",
         }
     }
 
@@ -20,6 +22,7 @@ impl ModeId {
         match self {
             ModeId::Clipboard => tr(Msg::RunnerModeClipboard),
             ModeId::Windows => tr(Msg::RunnerModeWindows),
+            ModeId::Emoji => tr(Msg::RunnerModeEmoji),
         }
     }
 
@@ -27,6 +30,7 @@ impl ModeId {
         match self {
             ModeId::Clipboard => "icons/clipboard.svg",
             ModeId::Windows => "icons/capture-window.svg",
+            ModeId::Emoji => "icons/emoji.svg",
         }
     }
 }

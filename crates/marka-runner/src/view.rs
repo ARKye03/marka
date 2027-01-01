@@ -17,7 +17,8 @@ use gpui::{
 use image::{Frame, RgbaImage};
 use marka_apps::{Matcher, Ranker, icons};
 use marka_compositor::{Action, Window as CompWindow};
-use marka_i18n::{Msg, tr, trf};
+use marka_emoji::Emoji;
+use marka_i18n::{Lang, Msg, tr, trf};
 use marka_search::{ResultIcon, SearchResult};
 use marka_system::{
     ClipState, Clipboard, bounded,
@@ -54,6 +55,8 @@ const CLIP_CONTEXT: &str = "RunnerClip";
 const CLIP_KEY_CONTEXT: &str = "Runner RunnerClip";
 const WIDTH: f32 = 600.;
 const ICON_SIZE: f32 = 32.;
+const EMOJI_SIZE: f32 = 24.;
+const MAX_EMOJI: usize = 50;
 const DEBOUNCE: Duration = Duration::from_millis(150);
 const FALLBACK_DISPLAY_H: f32 = 1080.;
 const APP_ICON: &str = "icons/apps.svg";
@@ -84,6 +87,7 @@ enum Mode {
     Search,
     Clipboard(Box<ClipPage>),
     Windows(WindowsPage),
+    Emoji(Origin),
 }
 
 struct WindowsPage {
@@ -101,7 +105,7 @@ enum WindowList {
 
 fn initial_dims(start: Start, cx: &App) -> (f32, f32) {
     match start {
-        Start::Search | Start::Mode(ModeId::Windows) => (WIDTH, ENTRY_H),
+        Start::Search | Start::Mode(ModeId::Windows | ModeId::Emoji) => (WIDTH, ENTRY_H),
         Start::Mode(ModeId::Clipboard) => (
             CLIP_WIDTH,
             clip_height() + 2. * cx.theme().shape.border_width,
@@ -226,6 +230,7 @@ impl Runner {
             match mode {
                 ModeId::Clipboard => self.refresh_clip(window, cx),
                 ModeId::Windows => self.filter_windows(window, cx),
+                ModeId::Emoji => self.find_emoji(window, cx),
             }
             return;
         }
@@ -249,6 +254,7 @@ impl Runner {
             Mode::Search => None,
             Mode::Clipboard(_) => Some(ModeId::Clipboard),
             Mode::Windows(_) => Some(ModeId::Windows),
+            Mode::Emoji(_) => Some(ModeId::Emoji),
         }
     }
 
@@ -262,20 +268,21 @@ impl Runner {
             Mode::Search => None,
             Mode::Clipboard(page) => Some(page.origin),
             Mode::Windows(page) => Some(page.origin),
+            Mode::Emoji(origin) => Some(*origin),
         }
     }
 
     fn clip(&self) -> Option<&ClipPage> {
         match &self.mode {
             Mode::Clipboard(page) => Some(page),
-            Mode::Search | Mode::Windows(_) => None,
+            Mode::Search | Mode::Windows(_) | Mode::Emoji(_) => None,
         }
     }
 
     fn clip_mut(&mut self) -> Option<&mut ClipPage> {
         match &mut self.mode {
             Mode::Clipboard(page) => Some(page),
-            Mode::Search | Mode::Windows(_) => None,
+            Mode::Search | Mode::Windows(_) | Mode::Emoji(_) => None,
         }
     }
 
@@ -299,6 +306,11 @@ impl Runner {
                 self.mode = Mode::Windows(self.fetch_windows(origin, window, cx));
                 self.model.set_rows("", Section::Windows, Vec::new());
                 tr(Msg::RunnerWindowsPlaceholder)
+            }
+            ModeId::Emoji => {
+                self.mode = Mode::Emoji(origin);
+                self.find_emoji(window, cx);
+                tr(Msg::RunnerEmojiPlaceholder)
             }
         };
         self.input
@@ -389,16 +401,26 @@ impl Runner {
         self.after_change(window, cx);
     }
 
+    fn find_emoji(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let query = self.input.read(cx).content();
+        let found = marka_emoji::search(query, MAX_EMOJI);
+        let rows = found.into_iter().map(Row::Emoji).collect();
+        self.model.set_rows(query, Section::Emoji, rows);
+        self.after_change(window, cx);
+    }
+
     /// Shown in place of the rows.
     fn message(&self) -> Option<&'static str> {
-        let Mode::Windows(page) = &self.mode else {
-            return None;
+        let answered = match &self.mode {
+            Mode::Search | Mode::Clipboard(_) => false,
+            Mode::Windows(page) => match page.list {
+                WindowList::Unavailable => return Some(tr(Msg::RunnerWindowsUnavailable)),
+                WindowList::Loading => false,
+                WindowList::Ready(_) => true,
+            },
+            Mode::Emoji(_) => true,
         };
-        match page.list {
-            WindowList::Unavailable => Some(tr(Msg::RunnerWindowsUnavailable)),
-            WindowList::Ready(_) if self.model.rows().is_empty() => Some(tr(Msg::RunnerNoMatches)),
-            WindowList::Loading | WindowList::Ready(_) => None,
-        }
+        (answered && self.model.rows().is_empty()).then(|| tr(Msg::RunnerNoMatches))
     }
 
     /// Connects once, then refreshes on every daemon change until the page is dropped.
@@ -811,10 +833,10 @@ impl Runner {
         let border = 2. * cx.theme().shape.border_width;
         let dims = match self.mode {
             Mode::Search => (WIDTH, self.model.panel_height() + border),
-            Mode::Windows(_) if self.message().is_some() => {
+            Mode::Windows(_) | Mode::Emoji(_) if self.message().is_some() => {
                 (WIDTH, ENTRY_H + 2. * LIST_PAD + ROW_H + border)
             }
-            Mode::Windows(_) => (WIDTH, self.model.panel_height() + border),
+            Mode::Windows(_) | Mode::Emoji(_) => (WIDTH, self.model.panel_height() + border),
             Mode::Clipboard(_) => (CLIP_WIDTH, clip_height() + border),
         };
         if dims != self.dims {
@@ -934,6 +956,10 @@ impl Runner {
             Row::Math { value } => {
                 cx.write_clipboard(ClipboardKind::Standard, ClipboardItem::new_string(value))
             }
+            Row::Emoji(emoji) => cx.write_clipboard(
+                ClipboardKind::Standard,
+                ClipboardItem::new_string(emoji.text.to_owned()),
+            ),
         }
         self.close_runner(window, cx);
     }
@@ -1000,6 +1026,19 @@ impl Runner {
                 ),
                 window_title(&entry.window),
                 Some(window_detail(entry)).filter(|s| !s.is_empty()),
+            ),
+            Row::Emoji(emoji) => (
+                div()
+                    .size(px(ICON_SIZE))
+                    .flex_none()
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .text_size(px(EMOJI_SIZE))
+                    .child(emoji.text)
+                    .into_any_element(),
+                emoji_name(emoji).into(),
+                None,
             ),
         };
         div()
@@ -1117,7 +1156,7 @@ impl Render for Runner {
                     .when_some(mode, |d, mode| {
                         let label = match mode {
                             ModeId::Clipboard => tr(Msg::QuickmenuClipboard),
-                            ModeId::Windows => mode.description(),
+                            ModeId::Windows | ModeId::Emoji => mode.description(),
                         };
                         d.child(clip_view::chip(&t, label))
                     })
@@ -1164,6 +1203,7 @@ fn section_header(section: Section, t: &Theme) -> AnyElement {
         Section::Files => tr(Msg::RunnerSectionFiles),
         Section::Modes => tr(Msg::RunnerSectionModes),
         Section::Windows => tr(Msg::RunnerSectionWindows),
+        Section::Emoji => tr(Msg::RunnerSectionEmoji),
     };
     div()
         .h(px(HEADER_H))
@@ -1175,6 +1215,13 @@ fn section_header(section: Section, t: &Theme) -> AnyElement {
         .text_color(t.palette.muted_foreground)
         .child(label)
         .into_any_element()
+}
+
+fn emoji_name(emoji: &Emoji) -> &'static str {
+    match marka_i18n::current() {
+        Lang::En => emoji.name_en,
+        Lang::Es => emoji.name_es,
+    }
 }
 
 fn window_title(window: &CompWindow) -> SharedString {
@@ -1284,6 +1331,7 @@ mod tests {
 
     use gpui::{TestAppContext, VisualTestContext};
     use marka_apps::AppEntry;
+    use marka_i18n::with_lang;
 
     use crate::services::WindowAccess;
     use crate::windows::window;
@@ -1568,6 +1616,59 @@ mod tests {
         enter_windows(&runner, cx);
         assert_eq!(message(&runner, cx), unavailable);
         assert_eq!(cx.windows().len(), 1);
+    }
+
+    fn emoji(runner: &Entity<Runner>, cx: &mut VisualTestContext) -> Vec<&'static str> {
+        rows(runner, cx)
+            .iter()
+            .map(|row| match row {
+                Row::Emoji(emoji) => emoji.text,
+                row => panic!("{row:?}"),
+            })
+            .collect()
+    }
+
+    #[gpui::test]
+    fn emoji_prefix_finds_and_copies(cx: &mut TestAppContext) {
+        let (runner, mut cx) = runner(cx, Start::Search);
+        let cx = &mut cx;
+        cx.simulate_input(":emo fire");
+        assert_eq!(content(&runner, cx), "fire");
+        assert_eq!(emoji(&runner, cx)[0], "🔥");
+        cx.dispatch_action(Activate);
+        let copied = cx
+            .read(|cx| cx.read_clipboard(ClipboardKind::Standard))
+            .and_then(|item| item.text());
+        assert_eq!(copied.as_deref(), Some("🔥"));
+        assert!(cx.windows().is_empty());
+    }
+
+    #[gpui::test]
+    fn emoji_mode_lists_filters_and_goes_back(cx: &mut TestAppContext) {
+        let (runner, mut cx) = runner(cx, Start::Mode(ModeId::Emoji));
+        let cx = &mut cx;
+        let first = emoji(&runner, cx);
+        assert_eq!(first.len(), MAX_EMOJI);
+        cx.simulate_input("corazon rojo");
+        assert_eq!(emoji(&runner, cx)[0], "❤️");
+        cx.dispatch_action(Clear);
+        assert_eq!(emoji(&runner, cx), first);
+        cx.simulate_input("xqx");
+        assert_eq!(rows(&runner, cx), []);
+        assert_eq!(message(&runner, cx), Some(tr(Msg::RunnerNoMatches)));
+        cx.dispatch_action(Activate);
+        assert_eq!(cx.windows().len(), 1);
+        cx.dispatch_action(Clear);
+        cx.dispatch_action(Backspace);
+        assert_eq!(runner.read_with(cx, |r, _| r.mode_id()), None);
+        assert_eq!(message(&runner, cx), None);
+    }
+
+    #[test]
+    fn emoji_name_follows_the_language() {
+        let fire = marka_emoji::search("fire", 1)[0];
+        assert_eq!(with_lang(Lang::En, || emoji_name(fire)), "fire");
+        assert_eq!(with_lang(Lang::Es, || emoji_name(fire)), "fuego");
     }
 
     #[test]

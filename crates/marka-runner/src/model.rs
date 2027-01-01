@@ -2,6 +2,7 @@ use std::ops::Range;
 use std::sync::Arc;
 
 use marka_apps::{AppEntry, LaunchCounts, Ranker};
+use marka_emoji::Emoji;
 use marka_math::{evaluate, format_result, looks_like_math};
 use marka_search::SearchResult;
 
@@ -23,6 +24,7 @@ pub enum Row {
     File(SearchResult),
     Mode(ModeId),
     Window(Arc<WindowEntry>),
+    Emoji(&'static Emoji),
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -32,6 +34,7 @@ pub enum Section {
     Files,
     Modes,
     Windows,
+    Emoji,
 }
 
 #[derive(Debug, Clone, Default)]

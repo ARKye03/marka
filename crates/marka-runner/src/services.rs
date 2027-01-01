@@ -105,6 +105,7 @@ pub fn init(cx: &mut App) {
     commands::register_window(cx, "runner", toggle);
     commands::register_window(cx, "clipboard", toggle_clipboard);
     commands::register_window(cx, "windows", toggle_windows);
+    commands::register_window(cx, "emoji", toggle_emoji);
 
     let dirs = app_dirs();
     let (tx, rx) = smol::channel::unbounded::<()>();
@@ -222,6 +223,10 @@ pub fn toggle_windows(cx: &mut App) {
     toggle_mode(cx, ModeId::Windows);
 }
 
+pub fn toggle_emoji(cx: &mut App) {
+    toggle_mode(cx, ModeId::Emoji);
+}
+
 pub(crate) fn toggle_mode(cx: &mut App, mode: ModeId) {
     let received = Instant::now();
     let handle = slot(cx).handle();
@@ -329,6 +334,24 @@ mod tests {
             let handle = slot(cx).handle().unwrap();
             assert_eq!(handle.read(cx).unwrap().mode_id(), Some(ModeId::Windows));
             toggle_windows(cx);
+        });
+        cx.run_until_parked();
+        assert!(cx.update(|cx| cx.windows()).is_empty());
+    }
+
+    #[gpui::test]
+    fn emoji_toggle_switches_mode_then_closes(cx: &mut TestAppContext) {
+        cx.update(|cx| {
+            setup(cx);
+            toggle_windows(cx);
+        });
+        cx.run_until_parked();
+        cx.update(toggle_emoji);
+        cx.run_until_parked();
+        cx.update(|cx| {
+            let handle = slot(cx).handle().unwrap();
+            assert_eq!(handle.read(cx).unwrap().mode_id(), Some(ModeId::Emoji));
+            toggle_emoji(cx);
         });
         cx.run_until_parked();
         assert!(cx.update(|cx| cx.windows()).is_empty());
