@@ -150,7 +150,10 @@ pub(crate) fn toggle_mute(cx: &mut App, t: Target, origin: Origin) {
 
 #[cfg(test)]
 mod tests {
-    use marka_audio::Status;
+    use std::cell::Cell;
+    use std::rc::Rc;
+
+    use marka_audio::{Device, Recording, Status};
 
     use super::*;
 
@@ -196,6 +199,48 @@ mod tests {
             .unwrap();
         cx.run_until_parked();
         cx.update(|cx| assert_eq!(store(cx).read(cx).snapshot.status, Status::Ready));
+    }
+
+    #[gpui::test]
+    fn recordings_observer_ignores_other_changes(cx: &mut gpui::TestAppContext) {
+        let (snap_tx, snap_rx) = smol::channel::unbounded();
+        let (_change_tx, change_rx) = smol::channel::unbounded();
+        let calls = Rc::new(Cell::new(0));
+        let seen = calls.clone();
+        let _subscription = cx.update(|cx| {
+            install(cx, Audio::disconnected(), snap_rx, change_rx);
+            crate::observe_recordings(cx, move |_| seen.set(seen.get() + 1))
+        });
+        let send = |volume: f32, recordings: &[Recording]| {
+            let sink = Device {
+                index: 1,
+                name: "out".into(),
+                description: String::new(),
+                icon: None,
+                volume,
+                muted: false,
+                channels: 2,
+            };
+            let snapshot = Snapshot {
+                sinks: vec![sink],
+                recordings: recordings.to_vec(),
+                ..Snapshot::default()
+            };
+            snap_tx.try_send(Arc::new(snapshot)).unwrap();
+            cx.run_until_parked();
+            assert_eq!(cx.update(|cx| crate::recordings(cx)), recordings);
+            calls.get()
+        };
+        let app = Recording {
+            index: 5,
+            app_name: "app".into(),
+            icon: None,
+            pid: Some(7),
+        };
+        assert_eq!(send(0.5, &[]), 0);
+        assert_eq!(send(0.5, std::slice::from_ref(&app)), 1);
+        assert_eq!(send(0.6, &[app]), 1);
+        assert_eq!(send(0.6, &[]), 2);
     }
 
     #[gpui::test]

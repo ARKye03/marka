@@ -1,4 +1,8 @@
-use std::{collections::HashMap, rc::Rc, time::Duration};
+use std::{
+    collections::HashMap,
+    rc::Rc,
+    time::{Duration, Instant},
+};
 
 use gpui::{App, FutureExt as _, Global, Task};
 pub use marka_ipc::{
@@ -9,12 +13,14 @@ pub type Handler = Box<dyn Fn(&Request, &mut App) -> Result<(), String>>;
 pub type ShutdownHook = Box<dyn FnOnce(&mut App) -> Task<()>>;
 
 pub const SHUTDOWN_LIMIT: Duration = Duration::from_secs(1);
+const DOUBLE_TAP: Duration = Duration::from_millis(400);
 
 #[derive(Default)]
 struct Registry {
     handlers: HashMap<Topic, Rc<Handler>>,
     windows: HashMap<&'static str, fn(&mut App)>,
     openers: HashMap<&'static str, fn(&mut App)>,
+    last_tap: Option<(&'static str, Instant)>,
     hooks: Vec<ShutdownHook>,
     shutting_down: bool,
 }
@@ -78,6 +84,24 @@ pub fn toggle_window(cx: &mut App, name: &str) -> Reply {
         return Reply::Err(format!("unknown window {name}"));
     };
     toggle(cx);
+    Reply::Ok
+}
+
+/// Toggles the window on the second of two taps within `DOUBLE_TAP`.
+pub fn tap_window(cx: &mut App, name: &str, now: Instant) -> Reply {
+    let registry = cx.default_global::<Registry>();
+    let Some((&name, &toggle)) = registry.windows.get_key_value(name) else {
+        return Reply::Err(format!("unknown window {name}"));
+    };
+    let double = registry
+        .last_tap
+        .take()
+        .is_some_and(|(last, at)| last == name && now.saturating_duration_since(at) <= DOUBLE_TAP);
+    if double {
+        toggle(cx);
+    } else {
+        registry.last_tap = Some((name, now));
+    }
     Reply::Ok
 }
 
@@ -192,6 +216,61 @@ mod tests {
             register_window(cx, "runner", |cx| cx.global_mut::<Toggled>().0 += 1);
             assert_eq!(toggle_window(cx, "runner"), Reply::Ok);
             assert_eq!(cx.global::<Toggled>().0, 1);
+        });
+    }
+
+    /// Total toggles after each `(window, milliseconds since start)` tap.
+    fn tap_all(cx: &mut TestAppContext, taps: &[(&str, u64)]) -> Vec<u32> {
+        cx.update(|cx| {
+            cx.set_global(Toggled(0));
+            register_window(cx, "emoji", |cx| cx.global_mut::<Toggled>().0 += 1);
+            register_window(cx, "runner", |cx| cx.global_mut::<Toggled>().0 += 1);
+            let start = Instant::now();
+            taps.iter()
+                .map(|(name, ms)| {
+                    let now = start + Duration::from_millis(*ms);
+                    assert_eq!(tap_window(cx, name, now), Reply::Ok);
+                    cx.global::<Toggled>().0
+                })
+                .collect()
+        })
+    }
+
+    #[gpui::test]
+    fn one_tap_does_nothing(cx: &mut TestAppContext) {
+        assert_eq!(tap_all(cx, &[("emoji", 0)]), [0]);
+    }
+
+    #[gpui::test]
+    fn second_tap_within_limit_toggles(cx: &mut TestAppContext) {
+        assert_eq!(tap_all(cx, &[("emoji", 0), ("emoji", 400)]), [0, 1]);
+    }
+
+    #[gpui::test]
+    fn late_tap_counts_as_a_new_first(cx: &mut TestAppContext) {
+        let taps = [("emoji", 0), ("emoji", 401), ("emoji", 801)];
+        assert_eq!(tap_all(cx, &taps), [0, 0, 1]);
+    }
+
+    #[gpui::test]
+    fn third_quick_tap_does_not_toggle_again(cx: &mut TestAppContext) {
+        let taps = [("emoji", 0), ("emoji", 100), ("emoji", 200)];
+        assert_eq!(tap_all(cx, &taps), [0, 1, 1]);
+    }
+
+    #[gpui::test]
+    fn taps_on_different_names_do_not_combine(cx: &mut TestAppContext) {
+        let taps = [("emoji", 0), ("runner", 100), ("emoji", 200)];
+        assert_eq!(tap_all(cx, &taps), [0, 0, 0]);
+    }
+
+    #[gpui::test]
+    fn tap_on_unknown_window_errs(cx: &mut TestAppContext) {
+        cx.update(|cx| {
+            assert_eq!(
+                tap_window(cx, "foo", Instant::now()),
+                Reply::Err("unknown window foo".into())
+            );
         });
     }
 

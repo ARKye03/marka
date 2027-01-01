@@ -194,6 +194,10 @@ const ICONS: &[(&str, &[u8])] = &[
         "icons/mic-off.svg",
         include_bytes!("../assets/icons/mic-off.svg"),
     ),
+    (
+        "icons/camera.svg",
+        include_bytes!("../assets/icons/camera.svg"),
+    ),
     ("icons/swap.svg", include_bytes!("../assets/icons/swap.svg")),
     (
         "icons/caps-lock.svg",
@@ -251,6 +255,10 @@ const ICONS: &[(&str, &[u8])] = &[
     (
         "icons/capture-window.svg",
         include_bytes!("../assets/icons/capture-window.svg"),
+    ),
+    (
+        "icons/emoji.svg",
+        include_bytes!("../assets/icons/emoji.svg"),
     ),
     (
         "icons/capture-region.svg",
@@ -337,6 +345,7 @@ mod tests {
             "icons/volume-low.svg",
             "icons/mic.svg",
             "icons/mic-off.svg",
+            "icons/camera.svg",
             "icons/swap.svg",
             "icons/caps-lock.svg",
             "icons/keyboard.svg",
@@ -364,6 +373,7 @@ mod tests {
             "icons/record.svg",
             "icons/capture-screen.svg",
             "icons/capture-window.svg",
+            "icons/emoji.svg",
             "icons/capture-region.svg",
             "icons/record-screen.svg",
             "icons/record-region.svg",

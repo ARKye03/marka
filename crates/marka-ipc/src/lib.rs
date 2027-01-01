@@ -17,6 +17,7 @@ const MAX_LINE: u64 = 1024;
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Request {
     Toggle(String),
+    Tap(String),
     Quit,
     Restart,
     Reload,
@@ -104,13 +105,18 @@ impl Request {
             Request::Brightness(_) => Some(Topic::Brightness),
             Request::Capture(_) => Some(Topic::Capture),
             Request::Osd(_) => Some(Topic::Osd),
-            Request::Toggle(_) | Request::Quit | Request::Restart | Request::Reload => None,
+            Request::Toggle(_)
+            | Request::Tap(_)
+            | Request::Quit
+            | Request::Restart
+            | Request::Reload => None,
         }
     }
 
     pub fn to_line(&self) -> String {
         match self {
             Request::Toggle(window) => format!("toggle {window}\n"),
+            Request::Tap(window) => format!("tap {window}\n"),
             Request::Quit => "quit\n".into(),
             Request::Restart => "restart\n".into(),
             Request::Reload => "reload\n".into(),
@@ -175,6 +181,7 @@ pub fn parse_request(line: &str) -> Option<Request> {
     let tokens: Vec<&str> = line.split_whitespace().collect();
     Some(match tokens.as_slice() {
         ["toggle", window] => Request::Toggle((*window).to_owned()),
+        ["tap", window] => Request::Tap((*window).to_owned()),
         ["quit"] => Request::Quit,
         ["restart"] => Request::Restart,
         ["reload"] => Request::Reload,
@@ -370,6 +377,7 @@ mod tests {
     fn all_requests() -> Vec<Request> {
         let mut v = vec![
             Request::Toggle("runner".into()),
+            Request::Tap("emoji".into()),
             Request::Quit,
             Request::Restart,
             Request::Reload,
@@ -434,6 +442,8 @@ mod tests {
             "quit now",
             "toggle",
             "toggle a b",
+            "tap",
+            "tap a b",
             "mic up 5",
             "osd numlock",
             "",
@@ -457,6 +467,7 @@ mod tests {
         assert_eq!(Request::Osd(OsdOp::CapsLock).topic(), Some(Topic::Osd));
         for r in [
             Request::Toggle("x".into()),
+            Request::Tap("x".into()),
             Request::Quit,
             Request::Restart,
             Request::Reload,

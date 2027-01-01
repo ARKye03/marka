@@ -39,13 +39,20 @@ Set `PREFIX` to install somewhere other than `~/.local`. Start the shell itself 
 
 ```sh
 marka -t runner              # toggle a window; same as `marka toggle runner`
+marka -t windows             # runner listing open windows; or type `:win` in the runner
+marka -t emoji               # runner searching emoji, Enter copies; or type `:emo` in the runner
+marka tap emoji              # toggle on the second call within 400 ms; for binding Fn twice
 marka volume up 5            # also: down, mute; mic mute; brightness up|down
 marka capture region         # screen, window, region; --record, --delay N; `stop` ends a recording
 marka reload                 # reread settings and theme
 marka restart                # also: quit
 ```
 
+The runner also does math and converts units and money: `10 km to mi`, `72 f in c`, `50 usd to uyu`. Exchange rates update daily: [Rates By Exchange Rate API](https://www.exchangerate-api.com).
+
 Settings live in `~/.config/marka/settings.toml` and are easiest to edit from the settings window (`marka -t settings`). Its Keybinds page writes `~/.config/hypr/marka.lua` on Hyprland and overwrites any hand edits to that file. On fht-compositor, binds stay in `~/.config/fht/compositor.toml`.
+
+The bar shows an icon while an app uses the microphone, the camera or the screen; click it to see which app. It can miss apps of another user, apps that block access to their `/proc` entry, apps that record through ALSA directly and apps that capture the screen without the portal.
 
 ## Development
 

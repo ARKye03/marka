@@ -27,6 +27,11 @@ enum Cmd {
         #[arg(value_parser = window_name)]
         window: String,
     },
+    /// Count a key tap; two within 400 ms toggle the window
+    Tap {
+        #[arg(value_parser = window_name)]
+        window: String,
+    },
     /// Quit the running shell
     Quit,
     /// Restart the running shell
@@ -119,6 +124,7 @@ impl Cli {
         };
         Ok(Some(match cmd {
             Cmd::Toggle { window } => Request::Toggle(window),
+            Cmd::Tap { window } => Request::Tap(window),
             Cmd::Quit => Request::Quit,
             Cmd::Restart => Request::Restart,
             Cmd::Reload => Request::Reload,
@@ -224,6 +230,13 @@ mod tests {
         assert_eq!(code(&["-t", "a\u{a0}b"]), 2);
         assert_eq!(code(&["toggle", ""]), 2);
         assert_eq!(code(&["toggle", " "]), 2);
+    }
+
+    #[test]
+    fn tap_takes_a_window_name() {
+        assert_eq!(some(&["tap", "emoji"]), Request::Tap("emoji".into()));
+        assert_eq!(code(&["tap", "a b"]), 2);
+        assert_eq!(code(&["tap"]), 2);
     }
 
     #[test]

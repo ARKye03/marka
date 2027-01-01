@@ -6,7 +6,9 @@ use std::sync::mpsc::{Receiver, RecvTimeoutError, Sender};
 use std::time::{Duration, Instant};
 
 use libpulse_binding::callbacks::ListResult;
-use libpulse_binding::context::introspect::{Introspector, SinkInfo, SinkInputInfo, SourceInfo};
+use libpulse_binding::context::introspect::{
+    Introspector, SinkInfo, SinkInputInfo, SourceInfo, SourceOutputInfo,
+};
 use libpulse_binding::context::subscribe::{
     Facility as PaFacility, InterestMaskSet, Operation as PaOperation,
 };
@@ -22,7 +24,7 @@ use smol::channel::Sender as AckTx;
 use crate::levels::{Analyser, Demand, FRAME, Plan, RATE, Request, next_id, plan};
 use crate::model::{Change, Kind, Origin, Snapshot, Status, Target};
 use crate::props::app_identity;
-use crate::reducer::{DeviceUpdate, Event, Facility, Model, StreamUpdate};
+use crate::reducer::{DeviceUpdate, Event, Facility, Model, RecordingUpdate, StreamUpdate};
 use crate::volume::{MAX_NORMAL, fraction, scaled, stepped};
 
 pub(crate) enum Cmd {
@@ -168,14 +170,33 @@ fn source_update(i: &SourceInfo) -> DeviceUpdate {
     }
 }
 
-fn stream_update(i: &SinkInputInfo) -> StreamUpdate {
-    let get = |key| prop(&i.proplist, key);
+struct Client {
+    app_name: String,
+    icon: Option<String>,
+    pid: Option<u32>,
+}
+
+fn client(p: &Proplist) -> Client {
+    let get = |key| prop(p, key);
     let (app_name, icon) = app_identity(
         get(properties::APPLICATION_NAME).as_deref(),
         get(properties::APPLICATION_ICON_NAME).as_deref(),
         get(properties::APPLICATION_PROCESS_BINARY).as_deref(),
         get(properties::MEDIA_NAME).as_deref(),
     );
+    Client {
+        app_name,
+        icon,
+        pid: get(properties::APPLICATION_PROCESS_ID).and_then(|p| p.parse().ok()),
+    }
+}
+
+fn stream_update(i: &SinkInputInfo) -> StreamUpdate {
+    let Client {
+        app_name,
+        icon,
+        pid,
+    } = client(&i.proplist);
     StreamUpdate {
         index: i.index,
         sink: i.sink,
@@ -184,7 +205,24 @@ fn stream_update(i: &SinkInputInfo) -> StreamUpdate {
         cv: i.volume,
         muted: i.mute,
         corked: i.corked,
-        pid: get(properties::APPLICATION_PROCESS_ID).and_then(|p| p.parse().ok()),
+        pid,
+    }
+}
+
+fn recording_update(i: &SourceOutputInfo, own_client: Option<u32>) -> RecordingUpdate {
+    let Client {
+        app_name,
+        icon,
+        pid,
+    } = client(&i.proplist);
+    RecordingUpdate {
+        index: i.index,
+        source: i.source,
+        app_name,
+        icon,
+        corked: i.corked,
+        pid,
+        own: i.client.is_some() && i.client == own_client,
     }
 }
 
@@ -213,11 +251,17 @@ impl Link {
         Some(intro)
     }
 
+    fn client_index(&self) -> Option<u32> {
+        let ctx = self.ctx.upgrade()?;
+        ctx.try_borrow().ok()?.get_index()
+    }
+
     fn fetch_all(&self) {
         self.fetch_server();
         self.fetch_sinks(None);
         self.fetch_sources(None);
         self.fetch_streams(None);
+        self.fetch_recordings(None);
     }
 
     fn fetch_server(&self) {
@@ -283,6 +327,23 @@ impl Link {
         };
     }
 
+    fn fetch_recordings(&self, index: Option<u32>) {
+        let Some(intro) = self.introspect() else {
+            return;
+        };
+        let own_client = self.client_index();
+        let token = self.start();
+        let link = self.clone();
+        let cb = move |r: ListResult<&SourceOutputInfo>| match r {
+            ListResult::Item(i) => link.apply(Event::Recording(recording_update(i, own_client))),
+            ListResult::End | ListResult::Error => link.finish(token),
+        };
+        let _ = match index {
+            Some(i) => intro.get_source_output_info(i, cb),
+            None => intro.get_source_output_info_list(cb),
+        };
+    }
+
     fn subscribe(&self) {
         let Some(ctx) = self.ctx.upgrade() else {
             return;
@@ -295,6 +356,7 @@ impl Link {
         let mask = InterestMaskSet::SINK
             | InterestMaskSet::SOURCE
             | InterestMaskSet::SINK_INPUT
+            | InterestMaskSet::SOURCE_OUTPUT
             | InterestMaskSet::SERVER;
         let _ = ctx.subscribe(mask, |ok| {
             if !ok {
@@ -312,6 +374,7 @@ impl Link {
             PaFacility::Sink => Facility::Sink,
             PaFacility::Source => Facility::Source,
             PaFacility::SinkInput => Facility::Stream,
+            PaFacility::SourceOutput => Facility::Recording,
             _ => return,
         };
         if op == PaOperation::Removed {
@@ -322,6 +385,7 @@ impl Link {
             Facility::Sink => self.fetch_sinks(Some(index)),
             Facility::Source => self.fetch_sources(Some(index)),
             Facility::Stream => self.fetch_streams(Some(index)),
+            Facility::Recording => self.fetch_recordings(Some(index)),
         }
     }
 
