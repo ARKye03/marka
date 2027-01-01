@@ -1,6 +1,7 @@
 mod clip;
 mod mode;
 pub mod model;
+mod rates;
 mod services;
 mod view;
 mod windows;

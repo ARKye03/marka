@@ -46,6 +46,8 @@ marka reload                 # reread settings and theme
 marka restart                # also: quit
 ```
 
+The runner also does math and converts units and money: `10 km to mi`, `72 f in c`, `50 usd to uyu`. Exchange rates update daily: [Rates By Exchange Rate API](https://www.exchangerate-api.com).
+
 Settings live in `~/.config/marka/settings.toml` and are easiest to edit from the settings window (`marka -t settings`). Its Keybinds page writes `~/.config/hypr/marka.lua` on Hyprland and overwrites any hand edits to that file. On fht-compositor, binds stay in `~/.config/fht/compositor.toml`.
 
 ## Development

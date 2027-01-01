@@ -38,7 +38,10 @@ use crate::clip::page::{
 use crate::clip::preview::{self, Body};
 use crate::clip::view as clip_view;
 use crate::mode::{EscAction, ModeId, Origin, on_escape, split_prefix};
-use crate::model::{ENTRY_H, HEADER_H, LIST_PAD, MAX_FILES, ROW_H, Row, RunnerModel, Section};
+use crate::model::{
+    ENTRY_H, HEADER_H, LIST_PAD, MAX_FILES, ROW_H, Row, RunnerModel, Section, currency_query,
+};
+use crate::rates::{self, RateStore};
 use crate::services::{AppIndex, ClipClient, Services, launch_app};
 use crate::windows::{self, WindowEntry};
 use marka_ui::input::{Backspace, Changed, Delete, Left, Right, TextInput};
@@ -176,7 +179,7 @@ pub struct Runner {
     dims: (f32, f32),
     opened_at: Option<Instant>,
     edited_at: Option<Instant>,
-    _subscriptions: [Subscription; 2],
+    _subscriptions: [Subscription; 3],
 }
 
 impl Runner {
@@ -196,6 +199,11 @@ impl Runner {
         let theme_sub = cx.observe_global_in::<Theme>(window, |this, window, cx| {
             this.after_change(window, cx);
         });
+        let rates_sub = cx.observe_global_in::<RateStore>(window, |this, window, cx| {
+            if this.model.set_rates(rates::state(cx)) {
+                this.after_change(window, cx);
+            }
+        });
         window.focus(&input.focus_handle(cx), cx);
         let mut this = Self {
             input,
@@ -208,7 +216,7 @@ impl Runner {
             dims,
             opened_at: Some(received),
             edited_at: None,
-            _subscriptions: [sub, theme_sub],
+            _subscriptions: [sub, theme_sub, rates_sub],
         };
         match start {
             Start::Search => this.requery(window, cx),
@@ -769,6 +777,10 @@ impl Runner {
             self.after_change(window, cx);
             return;
         }
+        if currency_query(query).is_some() {
+            rates::request(cx);
+            self.model.set_rates(rates::state(cx));
+        }
         let services = cx.global::<Services>();
         let index = cx.global::<AppIndex>();
         self.model
@@ -941,6 +953,7 @@ impl Runner {
                 }
                 return;
             }
+            Row::NoRates(_) => return,
             Row::App(app) => launch_app(cx, app),
             Row::File(file) => {
                 if let Some(provider) = cx.global::<Services>().provider.clone() {
@@ -984,6 +997,11 @@ impl Runner {
                 div().size(px(ICON_SIZE)).flex_none().into_any_element(),
                 format!("= {label}").into(),
                 note.clone().map(Into::into),
+            ),
+            Row::NoRates(reason) => (
+                div().size(px(ICON_SIZE)).flex_none().into_any_element(),
+                (*reason).into(),
+                None,
             ),
             Row::App(app) => (
                 row_icon(
@@ -1654,6 +1672,165 @@ mod tests {
             .and_then(|item| item.text());
         assert_eq!(copied.as_deref(), Some("6.21371"));
         assert!(cx.windows().is_empty());
+    }
+
+    const SAMPLE: &str = include_str!("../../marka-rates/testdata/latest.json");
+
+    struct FakeRates {
+        dir: tempfile::TempDir,
+        calls: Rc<std::cell::Cell<usize>>,
+        reply: smol::channel::Sender<Result<String, String>>,
+    }
+
+    impl FakeRates {
+        fn cache(&self) -> PathBuf {
+            self.dir.path().join("rates.json")
+        }
+
+        fn answer(&self, reply: Result<&str, &str>, cx: &mut VisualTestContext) {
+            let reply = reply.map(Into::into).map_err(Into::into);
+            self.reply.try_send(reply).unwrap();
+            cx.run_until_parked();
+        }
+    }
+
+    /// A runner whose downloads arrive when the test sends them.
+    fn rates_runner(
+        cx: &mut TestAppContext,
+        cached: Option<&str>,
+    ) -> (Entity<Runner>, VisualTestContext, FakeRates) {
+        let (reply, rx) = smol::channel::unbounded();
+        let fake = FakeRates {
+            dir: tempfile::tempdir().unwrap(),
+            calls: Rc::default(),
+            reply,
+        };
+        if let Some(json) = cached {
+            std::fs::write(fake.cache(), json).unwrap();
+        }
+        let calls = fake.calls.clone();
+        let store = RateStore::new(
+            fake.cache(),
+            Rc::new(move |cx| {
+                calls.set(calls.get() + 1);
+                let rx = rx.clone();
+                cx.background_spawn(async move { rx.recv().await.unwrap() })
+            }),
+        );
+        cx.update(|cx| cx.set_global(store));
+        let (runner, cx) = runner(cx, Start::Search);
+        (runner, cx, fake)
+    }
+
+    fn type_query(text: &str, cx: &mut VisualTestContext) {
+        cx.dispatch_action(Clear);
+        cx.simulate_input(text);
+        cx.run_until_parked();
+    }
+
+    fn math_label(runner: &Entity<Runner>, cx: &mut VisualTestContext) -> String {
+        match &rows(runner, cx)[..] {
+            [Row::Math { label, .. }] => label.clone(),
+            rows => panic!("{rows:?}"),
+        }
+    }
+
+    #[gpui::test]
+    fn only_a_currency_query_fetches_and_only_once(cx: &mut TestAppContext) {
+        let (runner, mut cx, fake) = rates_runner(cx, None);
+        let cx = &mut cx;
+        for query in ["firefox", "10 km to mi", "50 usd to"] {
+            type_query(query, cx);
+            assert_eq!(fake.calls.get(), 0, "{query}");
+        }
+        type_query("50 usd to uyu", cx);
+        assert_eq!(fake.calls.get(), 1);
+        let fetching = [Row::NoRates(tr(Msg::RunnerRatesFetching))];
+        assert_eq!(rows(&runner, cx), fetching);
+        cx.dispatch_action(Activate);
+        assert_eq!(cx.windows().len(), 1);
+        type_query("60 usd to uyu", cx);
+        assert_eq!(rows(&runner, cx), fetching);
+
+        fake.answer(Ok(SAMPLE), cx);
+        assert_eq!(math_label(&runner, cx), "2400 UYU");
+        assert!(fake.cache().exists());
+        type_query("50 usd to uyu", cx);
+        assert_eq!(math_label(&runner, cx), "2000 UYU");
+        assert_eq!(fake.calls.get(), 1);
+
+        cx.dispatch_action(Activate);
+        let copied = cx
+            .read(|cx| cx.read_clipboard(ClipboardKind::Standard))
+            .and_then(|item| item.text());
+        assert_eq!(copied.as_deref(), Some("2000"));
+        assert!(cx.windows().is_empty());
+    }
+
+    #[gpui::test]
+    fn late_rates_keep_the_visible_rows(cx: &mut TestAppContext) {
+        let (runner, mut cx, fake) = rates_runner(cx, None);
+        let cx = &mut cx;
+        set_apps(cx);
+        type_query("50 usd to uyu", cx);
+        type_query("calc", cx);
+        let before = rows(&runner, cx);
+        assert!(matches!(before[..], [Row::App(_)]));
+        fake.answer(Ok(SAMPLE), cx);
+        assert_eq!(rows(&runner, cx), before);
+        type_query("50 usd to uyu", cx);
+        assert_eq!(math_label(&runner, cx), "2000 UYU");
+        assert_eq!(fake.calls.get(), 1);
+    }
+
+    #[gpui::test]
+    fn failed_download_says_so_and_does_not_retry(cx: &mut TestAppContext) {
+        let (runner, mut cx, fake) = rates_runner(cx, None);
+        let cx = &mut cx;
+        type_query("50 usd to uyu", cx);
+        fake.answer(Err("offline"), cx);
+        let unavailable = [Row::NoRates(tr(Msg::RunnerRatesUnavailable))];
+        assert_eq!(rows(&runner, cx), unavailable);
+        type_query("60 usd to uyu", cx);
+        assert_eq!(rows(&runner, cx), unavailable);
+        assert_eq!(fake.calls.get(), 1);
+        cx.dispatch_action(Activate);
+        assert_eq!(cx.windows().len(), 1);
+    }
+
+    #[gpui::test]
+    fn old_cache_shows_at_once_and_survives_a_bad_download(cx: &mut TestAppContext) {
+        let old = SAMPLE.replace("1798849821", "1");
+        let (runner, mut cx, fake) = rates_runner(cx, Some(&old));
+        let cx = &mut cx;
+        type_query("50 usd to uyu", cx);
+        assert_eq!(math_label(&runner, cx), "2000 UYU");
+        assert_eq!(fake.calls.get(), 1);
+        fake.answer(Ok("<html>"), cx);
+        type_query("60 usd to uyu", cx);
+        assert_eq!(math_label(&runner, cx), "2400 UYU");
+        assert_eq!(fake.calls.get(), 1);
+        assert_eq!(std::fs::read_to_string(fake.cache()).unwrap(), old);
+    }
+
+    #[gpui::test]
+    fn old_cache_is_replaced_by_the_download(cx: &mut TestAppContext) {
+        let old = SAMPLE.replace("1798849821", "1");
+        let (runner, mut cx, fake) = rates_runner(cx, Some(&old));
+        let cx = &mut cx;
+        type_query("50 usd to uyu", cx);
+        fake.answer(Ok(&SAMPLE.replace("\"UYU\": 40", "\"UYU\": 41")), cx);
+        assert_eq!(math_label(&runner, cx), "2050 UYU");
+    }
+
+    #[gpui::test]
+    fn current_cache_is_not_refreshed(cx: &mut TestAppContext) {
+        let current = SAMPLE.replace("1798849821", "99999999999");
+        let (runner, mut cx, fake) = rates_runner(cx, Some(&current));
+        let cx = &mut cx;
+        type_query("50 usd to uyu", cx);
+        assert_eq!(math_label(&runner, cx), "2000 UYU");
+        assert_eq!(fake.calls.get(), 0);
     }
 
     #[gpui::test]

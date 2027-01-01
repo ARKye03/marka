@@ -17,6 +17,7 @@ use marka_ui::settings_store::{self, SettingsStore};
 use marka_ui::window_slot::{self, WindowSlot};
 
 use crate::mode::{ModeId, Origin, ToggleAction, toggle_action};
+use crate::rates::RateStore;
 use crate::view::{Runner, Start, open_runner};
 
 const PROVIDER_INI: &str = "org.gnome.Nautilus.search-provider.ini";
@@ -125,6 +126,7 @@ pub fn init(cx: &mut App) {
         ..Default::default()
     });
     cx.set_global(AppIndex::default());
+    cx.set_global(RateStore::detect());
 
     // Waits on the watcher channel only; idle costs no wakeups.
     cx.spawn(async move |cx| {

@@ -1,12 +1,14 @@
 use std::ops::Range;
 use std::sync::Arc;
 
+use chrono::{DateTime, Datelike};
 use marka_apps::{AppEntry, LaunchCounts, Ranker};
 use marka_emoji::Emoji;
 use marka_i18n::{Msg, tr};
 use marka_math::{
-    convert, evaluate, format_converted, format_result, looks_like_math, parse_query,
+    Query, convert, evaluate, format_converted, format_result, looks_like_math, parse_query,
 };
+use marka_rates::{ATTRIBUTION, Rates, is_currency};
 use marka_search::SearchResult;
 
 use crate::mode::ModeId;
@@ -29,6 +31,8 @@ pub enum Row {
         /// Second line.
         note: Option<String>,
     },
+    /// Why a currency conversion has no result; does nothing on Enter.
+    NoRates(&'static str),
     App(Arc<AppEntry>),
     File(SearchResult),
     Mode(ModeId),
@@ -46,9 +50,18 @@ pub enum Section {
     Emoji,
 }
 
+#[derive(Debug, Clone, Default, PartialEq)]
+pub enum RatesState {
+    Ready(Arc<Rates>),
+    Fetching,
+    #[default]
+    Unavailable,
+}
+
 #[derive(Debug, Clone, Default)]
 pub struct RunnerModel {
     query: String,
+    rates: RatesState,
     math: Option<Row>,
     apps: Vec<Arc<AppEntry>>,
     files: Vec<SearchResult>,
@@ -73,7 +86,7 @@ impl RunnerModel {
         // Stored trimmed, so `set_files` callers pass back `query()` verbatim.
         self.query = q.trim().to_string();
         self.only = None;
-        self.math = math_row(&self.query);
+        self.math = math_row(&self.query, &self.rates);
         self.apps = ranker.rank(apps, &self.query, counts);
         if !self.wants_file_search() {
             self.files.clear();
@@ -100,6 +113,21 @@ impl RunnerModel {
         files.truncate(MAX_FILES);
         self.files = files;
         self.rebuild();
+    }
+
+    /// Returns whether the rows changed.
+    pub fn set_rates(&mut self, rates: RatesState) -> bool {
+        self.rates = rates;
+        if self.only.is_some() {
+            return false;
+        }
+        let math = math_row(&self.query, &self.rates);
+        if math == self.math {
+            return false;
+        }
+        self.math = math;
+        self.rebuild();
+        true
     }
 
     pub fn query(&self) -> &str {
@@ -179,7 +207,59 @@ impl RunnerModel {
     }
 }
 
-fn math_row(query: &str) -> Option<Row> {
+/// A conversion between two currencies. Words that are both units stay a unit conversion.
+pub fn currency_query(query: &str) -> Option<Query<'_>> {
+    parse_query(query).filter(|q| is_currency(q.from) && is_currency(q.to) && convert(q).is_none())
+}
+
+fn currency_row(q: &Query, rates: &RatesState) -> Row {
+    let rates = match rates {
+        RatesState::Ready(rates) => rates,
+        RatesState::Fetching => return Row::NoRates(tr(Msg::RunnerRatesFetching)),
+        RatesState::Unavailable => return Row::NoRates(tr(Msg::RunnerRatesUnavailable)),
+    };
+    let Some(amount) = rates.convert(q.amount, q.from, q.to) else {
+        return Row::NoRates(tr(Msg::RunnerRatesUnavailable));
+    };
+    let value = format_money(amount);
+    Row::Math {
+        label: format!("{value} {}", q.to.to_uppercase()),
+        value,
+        note: Some(rates_note(rates.updated())),
+    }
+}
+
+/// 2 decimals, or 4 significant digits below 0.01, without trailing zeros.
+fn format_money(v: f64) -> String {
+    if v.abs() < 0.01 {
+        // `+ 0.` turns -0 into 0.
+        let rounded = format!("{v:.3e}").parse().unwrap_or(v) + 0.;
+        return rounded.to_string();
+    }
+    let fixed = format!("{v:.2}");
+    fixed.trim_end_matches('0').trim_end_matches('.').to_owned()
+}
+
+/// The day is in UTC, as the service publishes just after midnight UTC.
+fn rates_note(updated: u64) -> String {
+    let day = i64::try_from(updated)
+        .ok()
+        .and_then(|secs| DateTime::from_timestamp(secs, 0));
+    match day {
+        Some(t) => format!(
+            "{} {} {} · {ATTRIBUTION}",
+            t.day(),
+            marka_i18n::month_short(t.month()),
+            t.year()
+        ),
+        None => ATTRIBUTION.to_owned(),
+    }
+}
+
+fn math_row(query: &str, rates: &RatesState) -> Option<Row> {
+    if let Some(q) = currency_query(query) {
+        return Some(currency_row(&q, rates));
+    }
     if let Some(converted) = parse_query(query).and_then(|q| convert(&q)) {
         let value = format_converted(converted.value);
         return Some(Row::Math {
@@ -326,6 +406,85 @@ mod tests {
         for q in ["10 to 20", "10 km to kg", "10 km to", "km to mi"] {
             assert_eq!(count(&model_for(q, &apps), is_math), 0, "{q}");
         }
+    }
+
+    fn sample_rates() -> RatesState {
+        let json = include_str!("../../marka-rates/testdata/latest.json");
+        RatesState::Ready(Arc::new(Rates::parse(json).unwrap()))
+    }
+
+    fn money_rows(q: &str) -> Vec<Row> {
+        let mut m = model_for(q, &[]);
+        m.set_rates(sample_rates());
+        m.rows().to_vec()
+    }
+
+    fn money(value: &str, label: &str, date: &str) -> Row {
+        Row::Math {
+            value: value.into(),
+            label: label.into(),
+            note: Some(format!("{date} · Rates By Exchange Rate API")),
+        }
+    }
+
+    #[test]
+    fn currency_row_shows_amount_date_and_attribution() {
+        let rows = |lang| with_lang(lang, || money_rows("50 usd to uyu"));
+        assert_eq!(rows(Lang::En), [money("2000", "2000 UYU", "1 Jan 2027")]);
+        assert_eq!(rows(Lang::Es), [money("2000", "2000 UYU", "1 ene 2027")]);
+    }
+
+    #[test]
+    fn units_win_over_currencies() {
+        // CUP is the Cuban peso.
+        assert_eq!(money_rows("1 cup to ml"), [math("236.588", "236.588 ml")]);
+        for q in ["10 usd to km", "10 to 20", "usd to uyu", "10 usd to"] {
+            assert_eq!(money_rows(q), [], "{q}");
+        }
+    }
+
+    #[test]
+    fn formats_money() {
+        for (v, want) in [
+            (2000., "2000"),
+            (0.8, "0.8"),
+            (1234.567, "1234.57"),
+            (-12.5, "-12.5"),
+            (0.01, "0.01"),
+            (0.00123456, "0.001235"),
+            (-0.0000012, "-0.0000012"),
+            (-0.0, "0"),
+            (1e21, "1000000000000000000000"),
+        ] {
+            assert_eq!(format_money(v), want);
+        }
+    }
+
+    #[test]
+    fn rates_arriving_only_change_a_currency_row() {
+        let mut m = model_for("50 usd to uyu", &[]);
+        assert_eq!(m.rows(), [Row::NoRates(tr(Msg::RunnerRatesUnavailable))]);
+        assert!(m.set_rates(RatesState::Fetching));
+        assert_eq!(m.rows(), [Row::NoRates(tr(Msg::RunnerRatesFetching))]);
+        assert!(m.set_rates(sample_rates()));
+        assert!(is_math(&m.rows()[0]));
+        assert!(!m.set_rates(sample_rates()));
+
+        // ZAR is a known currency the sample has no rate for.
+        assert_eq!(
+            money_rows("50 usd to zar"),
+            [Row::NoRates(tr(Msg::RunnerRatesUnavailable))]
+        );
+
+        m.set_rows("50 usd to uyu", Section::Emoji, Vec::new());
+        assert!(!m.set_rates(RatesState::Fetching));
+        assert_eq!(m.rows(), []);
+
+        let mut m = model_for("fi", &apps());
+        m.select_next();
+        let rows = m.rows().to_vec();
+        assert!(!m.set_rates(sample_rates()));
+        assert_eq!((m.rows(), m.selected_index()), (&rows[..], 1));
     }
 
     #[test]
