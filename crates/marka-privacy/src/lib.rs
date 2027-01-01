@@ -1,5 +1,6 @@
 //! Which apps use the microphone, the camera or the screen, and the bar button that shows them.
-//! The camera and the screen come from PipeWire and `/proc`, the microphone from `marka-volume`.
+//! The camera and the screen come from PipeWire and `/proc`. The microphone comes from
+//! `marka-volume`, and from PipeWire for apps that PulseAudio does not list.
 
 mod button;
 mod graph;
@@ -114,6 +115,8 @@ pub fn install_with(cx: &mut App, users: Vec<User>) {
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub enum Device {
+    /// Only apps that are missing from `marka_volume::recordings`.
+    Mic,
     Camera,
     Screen,
 }

@@ -64,6 +64,7 @@ pub fn rows(mics: &[Recording], users: &[User], recorder: Option<u32>) -> Vec<Ro
         .map(|m| Row::new(Kind::Mic, &m.app_name));
     let users = users.iter().map(|u| {
         let kind = match u.device {
+            Device::Mic => Kind::Mic,
             Device::Camera => Kind::Camera,
             Device::Screen => Kind::Screen,
         };
@@ -204,6 +205,18 @@ mod tests {
                 (Kind::Mic, "Zoom"),
                 (Kind::Camera, "Brave"),
             ]
+        );
+    }
+
+    #[test]
+    fn microphone_users_from_both_sources_are_listed() {
+        let users = [
+            user(Device::Mic, "Ardour", Some(3)),
+            user(Device::Mic, "Zoom", Some(1)),
+        ];
+        assert_eq!(
+            shown(&rows(&[mic(1, "Zoom", 1)], &users, None)),
+            [(Kind::Mic, "Ardour"), (Kind::Mic, "Zoom")]
         );
     }
 

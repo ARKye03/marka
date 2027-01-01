@@ -38,6 +38,8 @@ pub(crate) struct RecordingUpdate {
     pub icon: Option<String>,
     pub corked: bool,
     pub pid: Option<u32>,
+    /// Told by the server's client index: an app could hide by claiming Marka's pid.
+    pub own: bool,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -168,7 +170,7 @@ impl Model {
             Event::Removed(Facility::Stream, i) => {
                 self.streams.remove(&i);
             }
-            Event::Recording(r) if r.pid == Some(self.own_pid) => {
+            Event::Recording(r) if r.own => {
                 self.recordings.remove(&r.index);
             }
             Event::Recording(r) => {
@@ -346,6 +348,7 @@ mod tests {
             icon: Some("icon".into()),
             corked: false,
             pid: Some(7),
+            own: false,
         }
     }
 
@@ -384,7 +387,7 @@ mod tests {
             ..recording(6, 1)
         }));
         m.apply(Event::Recording(RecordingUpdate {
-            pid: Some(42),
+            own: true,
             ..recording(7, 1)
         }));
         m.apply(Event::Recording(RecordingUpdate {
@@ -392,6 +395,17 @@ mod tests {
             ..recording(8, 1)
         }));
         assert_eq!(recording_ids(&mut m), [8]);
+    }
+
+    #[test]
+    fn claiming_our_pid_does_not_hide_a_recording() {
+        let mut m = Model::new(42);
+        m.apply(Event::Source(dev(1, "mic")));
+        m.apply(Event::Recording(RecordingUpdate {
+            pid: Some(42),
+            ..recording(5, 1)
+        }));
+        assert_eq!(recording_ids(&mut m), [5]);
     }
 
     #[test]

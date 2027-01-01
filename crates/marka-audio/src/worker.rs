@@ -209,7 +209,7 @@ fn stream_update(i: &SinkInputInfo) -> StreamUpdate {
     }
 }
 
-fn recording_update(i: &SourceOutputInfo) -> RecordingUpdate {
+fn recording_update(i: &SourceOutputInfo, own_client: Option<u32>) -> RecordingUpdate {
     let Client {
         app_name,
         icon,
@@ -222,6 +222,7 @@ fn recording_update(i: &SourceOutputInfo) -> RecordingUpdate {
         icon,
         corked: i.corked,
         pid,
+        own: i.client.is_some() && i.client == own_client,
     }
 }
 
@@ -248,6 +249,11 @@ impl Link {
         let ctx = self.ctx.upgrade()?;
         let intro = ctx.try_borrow().ok()?.introspect();
         Some(intro)
+    }
+
+    fn client_index(&self) -> Option<u32> {
+        let ctx = self.ctx.upgrade()?;
+        ctx.try_borrow().ok()?.get_index()
     }
 
     fn fetch_all(&self) {
@@ -325,10 +331,11 @@ impl Link {
         let Some(intro) = self.introspect() else {
             return;
         };
+        let own_client = self.client_index();
         let token = self.start();
         let link = self.clone();
         let cb = move |r: ListResult<&SourceOutputInfo>| match r {
-            ListResult::Item(i) => link.apply(Event::Recording(recording_update(i))),
+            ListResult::Item(i) => link.apply(Event::Recording(recording_update(i, own_client))),
             ListResult::End | ListResult::Error => link.finish(token),
         };
         let _ = match index {

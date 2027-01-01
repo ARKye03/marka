@@ -1,4 +1,4 @@
-//! Prints who uses the camera and the screen. `RUST_LOG=debug` adds the PipeWire properties.
+//! Prints who uses the camera, the screen and, outside PulseAudio, the microphone. `RUST_LOG=debug` adds the PipeWire properties.
 
 fn main() {
     env_logger::init();

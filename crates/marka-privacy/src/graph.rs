@@ -10,7 +10,7 @@ struct Link {
     active: bool,
 }
 
-/// The parts of the PipeWire graph that tell which app receives video from where.
+/// The parts of the PipeWire graph that tell which app receives video or sound from where.
 /// Objects may arrive in any order and share one id space.
 #[derive(Default)]
 pub(crate) struct Graph {
@@ -29,10 +29,28 @@ pub(crate) fn may_consume_video(props: &Props) -> bool {
     )
 }
 
+/// The producer alone is enough, because an app can give its own node any class.
 fn consumes_video(node: &Props, producer: &Props) -> bool {
-    may_consume_video(node)
-        && (get(node, "media.class") != Some(ANY_INPUT)
-            || get(producer, "media.class").is_some_and(|c| c.contains("Video")))
+    get(producer, "media.class").is_some_and(|c| c.contains("Video"))
+        || get(node, "media.class") == Some("Stream/Input/Video")
+}
+
+/// PulseAudio lists only `Stream/Input/Audio`, so a JACK app has to be found here.
+fn records_outside_pulse(node: &Props, producer: &Props) -> bool {
+    matches!(
+        get(producer, "media.class"),
+        Some("Audio/Source" | "Audio/Source/Virtual" | "Audio/Duplex")
+    ) && get(node, "media.class") != Some("Stream/Input/Audio")
+}
+
+fn device(node: &Props, producer: &Props) -> Option<Device> {
+    if records_outside_pulse(node, producer) {
+        return Some(Device::Mic);
+    }
+    consumes_video(node, producer).then(|| match get(producer, "media.role") {
+        Some("Camera") => Device::Camera,
+        _ => Device::Screen,
+    })
 }
 
 fn get<'a>(props: &'a Props, key: &str) -> Option<&'a str> {
@@ -101,17 +119,11 @@ impl Graph {
             return None;
         }
         let producer = self.nodes.get(&link.output)?;
-        let node = self
-            .nodes
-            .get(&link.input)
-            .filter(|n| consumes_video(n, producer))?;
+        let node = self.nodes.get(&link.input)?;
+        let device = device(node, producer)?;
         let client = self.clients.get(&get(node, "client.id")?.parse().ok()?)?;
         let either = |key| get(node, key).or_else(|| get(client, key));
 
-        let device = match get(producer, "media.role") {
-            Some("Camera") => Device::Camera,
-            _ => Device::Screen,
-        };
         let binary = either("application.process.binary");
         Some(User {
             device,
@@ -199,8 +211,46 @@ mod tests {
     }
 
     #[test]
-    fn audio_links_are_ignored() {
+    fn an_app_cannot_hide_behind_another_class() {
+        for class in ["Video/Sink", "Stream/Input/Audio", ""] {
+            let mut g = graph();
+            g.node(
+                APP,
+                consumer(
+                    CLIENT,
+                    &[("media.class", class), ("application.name", "Brave")],
+                ),
+            );
+            g.link(LINK, CAMERA, APP, true);
+            assert_eq!(g.users(), [user(Device::Camera, "Brave")], "{class:?}");
+        }
+    }
+
+    /// Seen from `pw-jack ffmpeg -f jack`.
+    #[test]
+    fn a_jack_app_uses_the_microphone() {
+        const MIC: u32 = 34;
+        const SPEAKERS: u32 = 33;
         let mut g = graph();
+        g.node(SPEAKERS, props(&[("media.class", "Audio/Sink")]));
+        g.node(
+            APP,
+            props(&[("client.id", "100"), ("application.name", "Ardour")]),
+        );
+        g.link(LINK, SPEAKERS, APP, true);
+        assert_eq!(g.users(), []);
+        g.link(LINK, MIC, APP, true);
+        for class in ["Audio/Source", "Audio/Source/Virtual", "Audio/Duplex"] {
+            g.node(MIC, props(&[("media.class", class)]));
+            assert_eq!(g.users(), [user(Device::Mic, "Ardour")], "{class}");
+        }
+    }
+
+    #[test]
+    fn recordings_that_pulse_lists_are_ignored() {
+        const MIC: u32 = 34;
+        let mut g = graph();
+        g.node(MIC, props(&[("media.class", "Audio/Source")]));
         g.node(
             APP,
             props(&[
@@ -209,7 +259,7 @@ mod tests {
                 ("application.name", "Brave"),
             ]),
         );
-        g.link(LINK, SCREEN, APP, true);
+        g.link(LINK, MIC, APP, true);
         assert_eq!(g.users(), []);
     }
 
