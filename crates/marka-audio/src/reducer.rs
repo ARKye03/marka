@@ -3,7 +3,7 @@ use std::time::Instant;
 
 use libpulse_binding::volume::ChannelVolumes;
 
-use crate::model::{Change, Device, Origin, Snapshot, Status, Stream, Target};
+use crate::model::{Change, Device, Origin, Recording, Snapshot, Status, Stream, Target};
 use crate::origin::Pending;
 use crate::volume::fraction;
 
@@ -30,11 +30,22 @@ pub(crate) struct StreamUpdate {
     pub pid: Option<u32>,
 }
 
+#[derive(Clone, Debug)]
+pub(crate) struct RecordingUpdate {
+    pub index: u32,
+    pub source: u32,
+    pub app_name: String,
+    pub icon: Option<String>,
+    pub corked: bool,
+    pub pid: Option<u32>,
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Facility {
     Sink,
     Source,
     Stream,
+    Recording,
 }
 
 #[derive(Clone, Debug)]
@@ -42,6 +53,7 @@ pub(crate) enum Event {
     Sink(DeviceUpdate),
     Source(DeviceUpdate),
     Stream(StreamUpdate),
+    Recording(RecordingUpdate),
     Removed(Facility, u32),
     Server {
         default_sink: Option<String>,
@@ -55,6 +67,7 @@ pub(crate) struct Model {
     sinks: BTreeMap<u32, DeviceUpdate>,
     sources: BTreeMap<u32, DeviceUpdate>,
     streams: BTreeMap<u32, StreamUpdate>,
+    recordings: BTreeMap<u32, RecordingUpdate>,
     default_sink: Option<String>,
     default_source: Option<String>,
     in_flight: u32,
@@ -84,6 +97,7 @@ impl Model {
             sinks: BTreeMap::new(),
             sources: BTreeMap::new(),
             streams: BTreeMap::new(),
+            recordings: BTreeMap::new(),
             default_sink: None,
             default_source: None,
             in_flight: 0,
@@ -99,6 +113,7 @@ impl Model {
         self.sinks.clear();
         self.sources.clear();
         self.streams.clear();
+        self.recordings.clear();
         self.default_sink = None;
         self.default_source = None;
         self.in_flight = 0;
@@ -153,6 +168,15 @@ impl Model {
             Event::Removed(Facility::Stream, i) => {
                 self.streams.remove(&i);
             }
+            Event::Recording(r) if r.pid == Some(self.own_pid) => {
+                self.recordings.remove(&r.index);
+            }
+            Event::Recording(r) => {
+                self.recordings.insert(r.index, r);
+            }
+            Event::Removed(Facility::Recording, i) => {
+                self.recordings.remove(&i);
+            }
             Event::Server {
                 default_sink,
                 default_source,
@@ -184,6 +208,19 @@ impl Model {
                     volume: fraction(&s.cv),
                     muted: s.muted,
                     corked: s.corked,
+                })
+                .collect(),
+            // Decided here because a source and its recording can arrive in either order.
+            // `sources` holds no monitors, so a speaker capture never matches.
+            recordings: self
+                .recordings
+                .values()
+                .filter(|r| !r.corked && self.sources.contains_key(&r.source))
+                .map(|r| Recording {
+                    index: r.index,
+                    app_name: r.app_name.clone(),
+                    icon: r.icon.clone(),
+                    pid: r.pid,
                 })
                 .collect(),
             default_sink: self.default_sink.clone(),
@@ -292,6 +329,98 @@ mod tests {
             corked: false,
             pid,
         }
+    }
+
+    fn monitor(index: u32, name: &str) -> DeviceUpdate {
+        DeviceUpdate {
+            monitor: true,
+            ..dev(index, name)
+        }
+    }
+
+    fn recording(index: u32, source: u32) -> RecordingUpdate {
+        RecordingUpdate {
+            index,
+            source,
+            app_name: "app".into(),
+            icon: Some("icon".into()),
+            corked: false,
+            pid: Some(7),
+        }
+    }
+
+    fn recording_ids(m: &mut Model) -> Vec<u32> {
+        let s = m.flush().unwrap();
+        s.recordings.iter().map(|r| r.index).collect()
+    }
+
+    #[test]
+    fn recordings_list_real_microphone_use() {
+        let listed = [Recording {
+            index: 5,
+            app_name: "app".into(),
+            icon: Some("icon".into()),
+            pid: Some(7),
+        }];
+        let source = Event::Source(dev(1, "mic"));
+        let output = Event::Recording(recording(5, 1));
+        for events in [[source.clone(), output.clone()], [output, source]] {
+            let mut m = Model::new(1);
+            for e in events {
+                m.apply(e);
+            }
+            assert_eq!(m.flush().unwrap().recordings, listed);
+        }
+    }
+
+    #[test]
+    fn recordings_skip_what_is_not_the_microphone() {
+        let mut m = Model::new(42);
+        m.apply(Event::Source(dev(1, "mic")));
+        m.apply(Event::Source(monitor(2, "speaker.monitor")));
+        m.apply(Event::Recording(recording(5, 2)));
+        m.apply(Event::Recording(RecordingUpdate {
+            corked: true,
+            ..recording(6, 1)
+        }));
+        m.apply(Event::Recording(RecordingUpdate {
+            pid: Some(42),
+            ..recording(7, 1)
+        }));
+        m.apply(Event::Recording(RecordingUpdate {
+            pid: None,
+            ..recording(8, 1)
+        }));
+        assert_eq!(recording_ids(&mut m), [8]);
+    }
+
+    #[test]
+    fn recordings_follow_changes() {
+        let mut m = Model::new(1);
+        m.apply(Event::Source(dev(1, "mic")));
+        m.apply(Event::Source(monitor(2, "speaker.monitor")));
+        let on = || Event::Recording(recording(5, 1));
+        let corked = || {
+            Event::Recording(RecordingUpdate {
+                corked: true,
+                ..recording(5, 1)
+            })
+        };
+        let moved = Event::Recording(recording(5, 2));
+        m.apply(corked());
+        assert!(recording_ids(&mut m).is_empty());
+        for off in [corked(), Event::Removed(Facility::Recording, 5), moved] {
+            m.apply(on());
+            assert_eq!(recording_ids(&mut m), [5]);
+            m.apply(off);
+            assert!(recording_ids(&mut m).is_empty());
+        }
+
+        m.apply(on());
+        assert_eq!(recording_ids(&mut m), [5]);
+        m.reset(Status::Ready);
+        m.apply(Event::Source(dev(1, "mic")));
+        assert!(recording_ids(&mut m).is_empty());
     }
 
     #[test]
