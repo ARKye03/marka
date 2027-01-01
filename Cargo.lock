@@ -1153,6 +1153,7 @@ dependencies = [
  "iana-time-zone",
  "js-sys",
  "num-traits",
+ "serde",
  "wasm-bindgen",
  "windows-link 0.2.1",
 ]
@@ -4448,6 +4449,19 @@ dependencies = [
  "smol",
  "tempfile",
  "zbus 5.19.0",
+]
+
+[[package]]
+name = "marka-cal"
+version = "0.1.0"
+dependencies = [
+ "chrono",
+ "log",
+ "marka-settings",
+ "serde",
+ "serde_json",
+ "tempfile",
+ "url",
 ]
 
 [[package]]
