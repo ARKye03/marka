@@ -11,7 +11,7 @@ gpui.workspace = true
 smol.workspace = true
 log.workspace = true
 chrono.workspace = true
-image = { version = "0.25", default-features = false }
+image = { version = "0.25", default-features = false, features = ["png"] }
 marka-capture = { path = "../marka-capture" }
 marka-ui = { path = "../marka-ui" }
 marka-ipc = { path = "../marka-ipc" }

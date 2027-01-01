@@ -2,6 +2,7 @@ mod actions;
 mod chip;
 pub mod command;
 pub mod freeze;
+mod ocr;
 pub mod overlay;
 pub mod phase;
 pub mod recording;

@@ -25,6 +25,9 @@ optdepends=(
 	'wl-screenrec: screen recording'
 	'satty: annotate screenshots'
 	'wl-clipboard: copy annotated screenshots'
+	'tesseract: copy text from screenshots'
+	'tesseract-data-eng: English text recognition'
+	'tesseract-data-spa: Spanish text recognition'
 )
 provides=('marka')
 conflicts=('marka-git')

@@ -3,8 +3,8 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use gpui::{
-    App, AppContext as _, Bounds, Context, IntoElement, ObjectFit, Render, RenderImage,
-    Subscription, Task, Window, WindowBackgroundAppearance, WindowBounds, WindowKind,
+    App, AppContext as _, Bounds, Context, IntoElement, MouseButton, ObjectFit, Render,
+    RenderImage, Subscription, Task, Window, WindowBackgroundAppearance, WindowBounds, WindowKind,
     WindowOptions, div, img,
     layer_shell::{Anchor, KeyboardInteractivity, Layer, LayerShellOptions},
     point,
@@ -14,15 +14,23 @@ use gpui::{
 use image::{ImageBuffer, Rgba};
 use marka_capture::annotate;
 use marka_capture::frame::Frame;
+use marka_i18n::{Msg, tr};
 use marka_ui::pointer::clear_stale_pointer;
 use marka_ui::theme::{ActiveTheme, Theme};
+use marka_ui::widgets::pill;
 use marka_ui::window_slot;
 
+use crate::ocr;
 use crate::services::thumbnail_slot;
 
 pub const SHOW_FOR: Duration = Duration::from_secs(5);
 const WIDTH: f32 = 200.;
+const MIN_HEIGHT: f32 = 40.;
 const MAX_HEIGHT: f32 = 300.;
+
+fn height(w: f32, h: f32) -> f32 {
+    (WIDTH * h / w).clamp(MIN_HEIGHT, MAX_HEIGHT)
+}
 
 /// GPUI renders `RenderImage` as BGRA, so the packed frame bytes go in unswapped.
 pub fn render_image(frame: &Frame) -> Option<RenderImage> {
@@ -36,7 +44,6 @@ pub fn show(cx: &mut App, image: Arc<RenderImage>, path: PathBuf) {
         let s = image.size(0);
         (s.width.0.max(1) as f32, s.height.0.max(1) as f32)
     };
-    let height = (WIDTH * h / w).clamp(1., MAX_HEIGHT);
     let gap = cx.theme().shape.gap;
     let opening = cx.open_window(
         WindowOptions {
@@ -44,7 +51,7 @@ pub fn show(cx: &mut App, image: Arc<RenderImage>, path: PathBuf) {
             focus: false,
             window_bounds: Some(WindowBounds::Windowed(Bounds {
                 origin: point(px(0.), px(0.)),
-                size: size(px(WIDTH), px(height)),
+                size: size(px(WIDTH), px(height(w, h))),
             })),
             app_id: Some("marka".to_string()),
             window_background: WindowBackgroundAppearance::Transparent,
@@ -86,6 +93,7 @@ pub fn hide(cx: &mut App) -> bool {
 pub struct Thumbnail {
     image: Arc<RenderImage>,
     path: PathBuf,
+    hovered: bool,
     remaining: Duration,
     started: Option<Instant>,
     timer: Option<Task<()>>,
@@ -97,6 +105,7 @@ impl Thumbnail {
         let mut t = Self {
             image,
             path,
+            hovered: false,
             remaining: SHOW_FOR,
             started: None,
             timer: None,
@@ -118,6 +127,8 @@ impl Thumbnail {
     }
 
     fn set_hovered(&mut self, hovered: bool, cx: &mut Context<Self>) {
+        self.hovered = hovered;
+        cx.notify();
         if hovered {
             if let Some(since) = self.started.take() {
                 self.remaining = self.remaining.saturating_sub(since.elapsed());
@@ -126,6 +137,41 @@ impl Thumbnail {
         } else if self.started.is_none() {
             self.run(cx);
         }
+    }
+}
+
+impl Thumbnail {
+    /// Not `occlude`d: that would end the thumbnail's hover and hide the button under the pointer.
+    fn copy_button(&self, t: &Theme, cx: &mut Context<Self>) -> impl IntoElement + use<> {
+        div()
+            .absolute()
+            .bottom(px(4.))
+            .left_0()
+            .right_0()
+            .flex()
+            .justify_center()
+            .child(
+                pill(t)
+                    .id("copy-text")
+                    .debug_selector(|| "copy-text".into())
+                    .py(px(2.))
+                    .text_sm()
+                    .text_color(t.palette.foreground)
+                    .cursor_pointer()
+                    .hover(|s| {
+                        s.bg(t.palette.primary)
+                            .text_color(t.palette.primary_foreground)
+                    })
+                    .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                    .on_click(cx.listener(|this, _, _, cx| {
+                        cx.stop_propagation();
+                        ocr::copy_text(cx, this.path.clone());
+                        cx.defer(|cx| {
+                            hide(cx);
+                        });
+                    }))
+                    .child(tr(Msg::CaptureCopyText)),
+            )
     }
 }
 
@@ -159,6 +205,7 @@ impl Render for Thumbnail {
                     .size_full()
                     .object_fit(ObjectFit::Contain),
             )
+            .when(self.hovered, |d| d.child(self.copy_button(&t, cx)))
     }
 }
 
@@ -212,6 +259,55 @@ mod tests {
         let img = image();
         assert_eq!(img.as_bytes(0), Some(&[1, 2, 3, 255, 1, 2, 3, 255][..]));
         assert_eq!(img.size(0).width.0, 2);
+    }
+
+    #[test]
+    fn thin_shots_keep_a_usable_height() {
+        assert_eq!(height(1920., 20.), 40.);
+        assert_eq!(height(1920., 1080.), 112.5);
+        assert_eq!(height(100., 1000.), 300.);
+    }
+
+    fn visual(cx: &mut TestAppContext) -> gpui::VisualTestContext {
+        let handle = cx.update(|cx| thumbnail_slot(cx).handle().unwrap());
+        gpui::VisualTestContext::from_window(handle.into(), cx)
+    }
+
+    fn button(cx: &mut gpui::VisualTestContext) -> Option<Bounds<gpui::Pixels>> {
+        cx.update(|window, cx| {
+            window.refresh();
+            window.draw(cx);
+        });
+        cx.debug_bounds("copy-text")
+    }
+
+    #[gpui::test]
+    fn copy_text_shows_only_while_hovered(cx: &mut TestAppContext) {
+        setup(cx);
+        show_one(cx);
+        let mut vcx = visual(cx);
+        assert_eq!(button(&mut vcx), None);
+        hover(cx, true);
+        assert!(button(&mut vcx).is_some());
+        hover(cx, false);
+        assert_eq!(button(&mut vcx), None);
+    }
+
+    #[gpui::test]
+    fn pressing_copy_text_is_not_a_click_on_the_thumbnail(cx: &mut TestAppContext) {
+        setup(cx);
+        show_one(cx);
+        hover(cx, true);
+        let mut vcx = visual(cx);
+        let at = button(&mut vcx).unwrap();
+        vcx.simulate_mouse_down(at.center(), gpui::MouseButton::Left, Default::default());
+        vcx.simulate_mouse_up(
+            point(at.center().x, at.top() - px(10.)),
+            gpui::MouseButton::Left,
+            Default::default(),
+        );
+        vcx.run_until_parked();
+        assert_eq!(windows(cx), 1);
     }
 
     #[gpui::test]
