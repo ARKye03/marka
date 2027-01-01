@@ -4872,6 +4872,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "marka-sysmonitor"
+version = "0.1.0"
+dependencies = [
+ "tempfile",
+]
+
+[[package]]
 name = "marka-system"
 version = "0.1.0"
 dependencies = [

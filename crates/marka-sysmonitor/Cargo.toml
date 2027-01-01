@@ -1,0 +1,10 @@
+[package]
+name = "marka-sysmonitor"
+version = "0.1.0"
+edition.workspace = true
+
+[dev-dependencies]
+tempfile.workspace = true
+
+[lints]
+workspace = true
