@@ -84,6 +84,7 @@ hl.bind("SUPER + CTRL + Print", hl.dsp.exec_cmd("marka capture stop"))
 
 - `volume up|down` and `brightness up|down` take an optional percent (default 5).
 - `marka capture [screen|window|region|stop] [--record] [--delay N]`; bare `capture` opens the toolbar.
+- Drag the screenshot thumbnail into any app that accepts files. File managers may move the PNG instead of copying it. Alacritty ignores drops on Wayland: paste with Ctrl+V there.
 - `just install` puts `marka`, `marka-clip`, `marka-wall`, `marka-net`, `marka-bt`, `marka-lock`, `marka-idle` and `marka-caffeine` in `$PREFIX/bin` (default `~/.local/bin`) and the `marka-clip`/`marka-wall`/`marka-idle`/`marka-caffeine` units in `~/.config/systemd/user/`.
 - First time: `systemctl --user enable --now marka-clip.service marka-wall.service marka-idle.service`.
 - `just reload` reinstalls, restarts running daemons and restarts the shell.

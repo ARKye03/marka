@@ -3,9 +3,9 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use gpui::{
-    App, AppContext as _, Bounds, Context, IntoElement, ObjectFit, Render, RenderImage,
-    Subscription, Task, Window, WindowBackgroundAppearance, WindowBounds, WindowKind,
-    WindowOptions, div, img,
+    App, AppContext as _, Bounds, Context, Empty, ExternalDragPayload, FileDragPaths,
+    FileDropEvent, IntoElement, MouseUpEvent, ObjectFit, Render, RenderImage, Subscription, Task,
+    Window, WindowBackgroundAppearance, WindowBounds, WindowKind, WindowOptions, canvas, div, img,
     layer_shell::{Anchor, KeyboardInteractivity, Layer, LayerShellOptions},
     point,
     prelude::*,
@@ -89,6 +89,7 @@ pub struct Thumbnail {
     remaining: Duration,
     started: Option<Instant>,
     timer: Option<Task<()>>,
+    dragging: bool,
     _theme: Subscription,
 }
 
@@ -100,6 +101,7 @@ impl Thumbnail {
             remaining: SHOW_FOR,
             started: None,
             timer: None,
+            dragging: false,
             _theme: cx.observe_global::<Theme>(|_, cx| cx.notify()),
         };
         t.run(cx);
@@ -117,21 +119,62 @@ impl Thumbnail {
         }));
     }
 
+    fn pause(&mut self) {
+        if let Some(since) = self.started.take() {
+            self.remaining = self.remaining.saturating_sub(since.elapsed());
+            self.timer = None;
+        }
+    }
+
     fn set_hovered(&mut self, hovered: bool, cx: &mut Context<Self>) {
         if hovered {
-            if let Some(since) = self.started.take() {
-                self.remaining = self.remaining.saturating_sub(since.elapsed());
-                self.timer = None;
-            }
-        } else if self.started.is_none() {
+            self.pause();
+        } else if self.started.is_none() && !self.dragging {
             self.run(cx);
         }
+    }
+
+    /// Closing the window mid-drag would take the drag's source away.
+    fn drag_started(&mut self) {
+        self.dragging = true;
+        self.pause();
+    }
+
+    fn drag_ended(&mut self, cx: &mut Context<Self>) {
+        if std::mem::take(&mut self.dragging) {
+            self.run(cx);
+        }
+    }
+
+    /// GPUI has no element hook for the end of a drag. A native drag ends with `Ended`; one the
+    /// compositor declined, or that never left the window, ends with the button's release.
+    fn drag_end_listener(cx: &mut Context<Self>) -> impl IntoElement + use<> {
+        let this = cx.entity();
+        canvas(
+            |_, _, _| (),
+            move |_, _, window, _| {
+                let ended = this.clone();
+                window.on_mouse_event(move |e: &FileDropEvent, phase, _, cx| {
+                    if phase.capture() && matches!(e, FileDropEvent::Ended) {
+                        ended.update(cx, |t, cx| t.drag_ended(cx));
+                    }
+                });
+                window.on_mouse_event(move |_: &MouseUpEvent, phase, _, cx| {
+                    if phase.capture() {
+                        this.update(cx, |t, cx| t.drag_ended(cx));
+                    }
+                });
+            },
+        )
+        .absolute()
+        .size_full()
     }
 }
 
 impl Render for Thumbnail {
     fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let t = cx.theme().clone();
+        let this = cx.entity();
         div()
             .id("capture-thumbnail")
             .size_full()
@@ -150,6 +193,15 @@ impl Render for Thumbnail {
                     hide(cx);
                 });
             }))
+            .on_drag(self.path.clone(), move |_, _, _, cx| {
+                this.update(cx, |t, _| t.drag_started());
+                cx.new(|_| Empty)
+            })
+            .external_drag_payload(|path: &PathBuf, _, _| {
+                let files = FileDragPaths::new([(path.clone(), false)]);
+                Some(ExternalDragPayload::Files(files))
+            })
+            .child(Self::drag_end_listener(cx))
             .child(
                 img(self.image.clone())
                     .size_full()
@@ -160,7 +212,7 @@ impl Render for Thumbnail {
 
 #[cfg(test)]
 mod tests {
-    use gpui::TestAppContext;
+    use gpui::{Modifiers, MouseButton, Pixels, Point, TestAppContext, VisualTestContext};
     use marka_capture::frame::Format;
 
     use super::*;
@@ -235,6 +287,68 @@ mod tests {
         cx.advance_clock(SHOW_FOR + Duration::from_millis(100));
         cx.run_until_parked();
         assert_eq!(windows(cx), 0);
+    }
+
+    fn visual(cx: &mut TestAppContext) -> VisualTestContext {
+        let handle = cx.update(|cx| thumbnail_slot(cx).handle().unwrap());
+        VisualTestContext::from_window(handle.into(), cx)
+    }
+
+    fn at(x: f32, y: f32) -> Point<Pixels> {
+        point(px(x), px(y))
+    }
+
+    fn press_and_move(vcx: &mut VisualTestContext, to: &[Point<Pixels>]) {
+        vcx.simulate_mouse_down(at(10., 10.), MouseButton::Left, Modifiers::default());
+        for p in to {
+            vcx.simulate_mouse_move(*p, MouseButton::Left, Modifiers::default());
+        }
+    }
+
+    fn open_after(cx: &mut TestAppContext, wait: Duration) -> bool {
+        cx.advance_clock(wait);
+        cx.run_until_parked();
+        windows(cx) == 1
+    }
+
+    const PAST_DEADLINE: Duration = SHOW_FOR.saturating_add(Duration::from_millis(100));
+
+    #[gpui::test]
+    fn dragging_out_pauses_the_deadline(cx: &mut TestAppContext) {
+        setup(cx);
+        show_one(cx);
+        let mut vcx = visual(cx);
+        press_and_move(&mut vcx, &[at(20., 20.), at(-5., -5.)]);
+        assert!(open_after(cx, Duration::from_secs(30)));
+        vcx.simulate_event(FileDropEvent::Ended);
+        assert!(!open_after(cx, PAST_DEADLINE));
+    }
+
+    #[gpui::test]
+    fn declined_drag_still_expires(cx: &mut TestAppContext) {
+        setup(cx);
+        show_one(cx);
+        let mut vcx = visual(cx);
+        press_and_move(&mut vcx, &[at(20., 20.), at(-5., -5.)]);
+        assert!(open_after(cx, Duration::from_secs(30)));
+        vcx.simulate_mouse_up(at(-5., -5.), MouseButton::Left, Modifiers::default());
+        assert!(!open_after(cx, PAST_DEADLINE));
+    }
+
+    #[gpui::test]
+    fn dragging_inside_the_thumbnail_pauses_the_deadline(cx: &mut TestAppContext) {
+        setup(cx);
+        show_one(cx);
+        let mut vcx = visual(cx);
+        // The first move is under the drag threshold but already ends the hover.
+        press_and_move(&mut vcx, &[at(11., 10.), at(20., 20.)]);
+        assert!(open_after(cx, Duration::from_secs(30)));
+        vcx.simulate_mouse_up(at(20., 20.), MouseButton::Left, Modifiers::default());
+        // The release asks for a frame, which brings the hover back.
+        vcx.update(|window, cx| window.draw(cx));
+        assert!(open_after(cx, PAST_DEADLINE), "still hovered");
+        vcx.simulate_mouse_move(at(-5., -5.), None, Modifiers::default());
+        assert!(!open_after(cx, PAST_DEADLINE));
     }
 
     #[gpui::test]
