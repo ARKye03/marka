@@ -139,6 +139,8 @@ fn watch(
         },
     )?;
     let dir = path.parent().unwrap_or(path);
+    // Missing until the first save; without it a later save would go unnoticed.
+    std::fs::create_dir_all(dir)?;
     debouncer
         .watcher()
         .watch(dir, RecursiveMode::NonRecursive)?;
@@ -219,6 +221,19 @@ mod tests {
         .unwrap();
         std::fs::write(dir.path().join("other.toml"), "").unwrap();
         assert!(rx.recv_timeout(Duration::from_millis(600)).is_err());
+        Settings::default().save(&path).unwrap();
+        assert!(rx.recv_timeout(Duration::from_secs(5)).is_ok());
+    }
+
+    #[test]
+    fn watch_works_before_the_first_save() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("marka/settings.toml");
+        let (tx, rx) = mpsc::channel();
+        let _watcher = watch(&path, move || {
+            let _ = tx.send(());
+        })
+        .unwrap();
         Settings::default().save(&path).unwrap();
         assert!(rx.recv_timeout(Duration::from_secs(5)).is_ok());
     }

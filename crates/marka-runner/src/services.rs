@@ -4,7 +4,8 @@ use std::time::Instant;
 
 use gpui::{App, AppContext, AsyncApp, Global};
 use marka_apps::{
-    AppEntry, AppsWatcher, LaunchCounts, Launcher, ScanOptions, UwsmLaunch, app_dirs, scan, watch,
+    AppEntry, AppsWatcher, LaunchCounts, Launcher, ScanOptions, UwsmLaunch, app_dirs, parse_entry,
+    scan, watch,
 };
 use marka_search::{SearchProvider, find_provider};
 use marka_settings::UnitKind;
@@ -18,6 +19,7 @@ use crate::view::{Runner, Start, open_runner};
 
 const PROVIDER_INI: &str = "org.gnome.Nautilus.search-provider.ini";
 const SYSMONITOR: &str = "marka-sysmonitor.desktop";
+const SYSMONITOR_ENTRY: &str = include_str!("../../../contrib/marka-sysmonitor.desktop");
 
 #[derive(Clone, Default)]
 pub(crate) enum ClipClient {
@@ -125,10 +127,15 @@ fn find_app(apps: &[Arc<AppEntry>], id: &str) -> Option<Arc<AppEntry>> {
     apps.iter().find(|a| entry_stem(&a.id) == id).cloned()
 }
 
+/// The index has no entry while it loads, or when the user hid it from the launcher.
+fn sysmonitor_app(apps: &[Arc<AppEntry>]) -> Option<Arc<AppEntry>> {
+    find_app(apps, SYSMONITOR)
+        .or_else(|| parse_entry(SYSMONITOR, SYSMONITOR_ENTRY, "").map(Arc::new))
+}
+
 fn open_sysmonitor(cx: &mut App) {
-    match find_app(&cx.global::<AppIndex>().apps, SYSMONITOR) {
-        Some(app) => launch_app(cx, app),
-        None => log::warn!("{SYSMONITOR} not found; is the system monitor installed?"),
+    if let Some(app) = sysmonitor_app(&cx.global::<AppIndex>().apps) {
+        launch_app(cx, app);
     }
 }
 
@@ -240,7 +247,6 @@ fn data_roots() -> Vec<PathBuf> {
 #[cfg(test)]
 mod tests {
     use gpui::TestAppContext;
-    use marka_apps::parse_entry;
 
     use super::*;
 
@@ -265,6 +271,12 @@ mod tests {
         let apps = [app("foo"), app("marka-sysmonitor-extra")];
         assert!(find_app(&apps, "marka-sysmonitor").is_none());
         assert!(find_app(&[], "marka-sysmonitor").is_none());
+    }
+
+    #[test]
+    fn sysmonitor_opens_without_an_indexed_entry() {
+        let app = sysmonitor_app(&[app("foo")]).unwrap();
+        assert_eq!(app.exec, ["marka-sysmonitor"]);
     }
 
     fn setup(cx: &mut App) {
