@@ -71,4 +71,5 @@ package() {
 	install -Dm644 contrib/marka-sysmonitor.desktop "$pkgdir/usr/share/applications/marka-sysmonitor.desktop"
 	install -Dm644 contrib/pam/marka-lock "$pkgdir/etc/pam.d/marka-lock"
 	install -Dm644 LICENSE "$pkgdir/usr/share/licenses/$pkgname/LICENSE"
+	install -Dm644 crates/marka-emoji/data/LICENSE-UNICODE "$pkgdir/usr/share/licenses/$pkgname/LICENSE-UNICODE"
 }
