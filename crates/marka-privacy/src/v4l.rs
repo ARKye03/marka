@@ -79,6 +79,14 @@ struct Scan {
     held: HashMap<DeviceNumber, u32>,
 }
 
+/// Whether a descriptor only names its file (`O_PATH`) and so does not open the device.
+fn is_path_only(fdinfo: &Path) -> bool {
+    const O_PATH: u32 = 0o10000000;
+    let info = fs::read_to_string(fdinfo).unwrap_or_default();
+    let flags = info.lines().find_map(|l| l.strip_prefix("flags:"));
+    flags.is_some_and(|f| u32::from_str_radix(f.trim(), 8).is_ok_and(|f| f & O_PATH != 0))
+}
+
 /// The processes that have one of `devices` open, without PipeWire's own, which are `servers` and
 /// run binaries that belong to `owner`. Processes of other users can't be read.
 fn scan(
@@ -97,7 +105,13 @@ fn scan(
             let pid = process.file_name().to_str()?.parse().ok()?;
             let fds = fs::read_dir(process.path().join("fd")).ok()?.flatten();
             let mut cameras = HashSet::new();
-            for number in fds.filter_map(|fd| device_number(&fd.path())) {
+            for fd in fds {
+                let Some(number) = device_number(&fd.path()) else {
+                    continue;
+                };
+                if is_path_only(&process.path().join("fdinfo").join(fd.file_name())) {
+                    continue;
+                }
                 *held.entry(number).or_default() += 1;
                 if devices.contains(&number) {
                     cameras.insert(number);
@@ -238,8 +252,14 @@ impl Tracker {
 
 /// How often the devices of this driver are open, as the kernel counts them.
 fn open_count(driver: &Path) -> Option<u32> {
-    let count = fs::read_to_string(driver.join("refcnt")).ok()?;
-    count.trim().parse().ok()
+    let count: u32 = fs::read_to_string(driver.join("refcnt"))
+        .ok()?
+        .trim()
+        .parse()
+        .ok()?;
+    // Each module that builds on this one counts too.
+    let dependents = fs::read_dir(driver.join("holders")).map_or(0, Iterator::count);
+    Some(count.saturating_sub(dependents.try_into().ok()?))
 }
 
 /// What points at a camera user that no readable process explains.
@@ -249,6 +269,8 @@ struct Evidence {
     seen: bool,
     /// Only the kernel's count says so, and it drops a moment after the close event.
     count: bool,
+    /// The kernel's count changed during the scan, so it can't be compared with what was found.
+    unsettled: bool,
 }
 
 struct Camera {
@@ -263,7 +285,7 @@ struct Cameras {
     idle_drivers: HashSet<PathBuf>,
     /// Also of devices that were unplugged, which an app can still hold.
     drivers: HashMap<DeviceNumber, PathBuf>,
-    /// The last close while a driver was still to be seen idle.
+    /// The last close, after which the drivers may be idle.
     closed_at: Option<Instant>,
     inotify: OwnedFd,
     dev_watch: i32,
@@ -370,9 +392,7 @@ impl Cameras {
             tracker.opened(now);
         }
         if closed {
-            if !self.all_drivers_known() {
-                self.closed_at = Some(now);
-            }
+            self.closed_at = Some(now);
             tracker.closed(now);
         }
         Ok(())
@@ -396,20 +416,22 @@ impl Cameras {
             self.drivers.insert(number, driver.clone());
             return Some(driver);
         }
+        // Another device can get the number of an unplugged one.
+        if device.exists() {
+            self.drivers.remove(&number);
+        }
         self.drivers.get(&number).cloned()
     }
 
-    fn all_drivers_known(&mut self) -> bool {
-        self.numbers().into_iter().all(|n| {
-            let driver = self.driver(n).filter(|d| open_count(d).is_some());
-            driver.is_none_or(|d| self.idle_drivers.contains(&d))
-        })
-    }
-
+    /// inotify merges equal events in a row, so closes can be missing from what was seen. Only the
+    /// kernel's word that nothing is open clears it.
     fn note_idle_drivers(&mut self) {
         for number in self.numbers() {
             if let Some(driver) = self.driver(number).filter(|d| open_count(d) == Some(0)) {
                 self.idle_drivers.insert(driver);
+                for camera in self.watches.values_mut().filter(|c| c.number == number) {
+                    camera.opens = 0;
+                }
             }
         }
     }
@@ -431,8 +453,8 @@ impl Cameras {
 
     /// `seen` and `counts` are from before the scan, so that what changed during it does not count.
     ///
-    /// inotify merges equal events in a row, so what was seen can be wrong either way. The kernel's
-    /// count puts it right, but not every driver has one.
+    /// The kernel's count finds opens that inotify merged. It can't dismiss one that was seen,
+    /// because a duplicated descriptor makes more opens known than there are.
     fn unexplained(
         &mut self,
         seen: &HashSet<DeviceNumber>,
@@ -448,22 +470,17 @@ impl Cameras {
         let counts_now = self.open_counts();
         let mut evidence = Evidence::default();
         for number in self.numbers() {
-            let driver = self.driver(number);
-            let count = driver
-                .as_ref()
-                .and_then(|d| Some(*counts.get(d)?.min(counts_now.get(d)?)));
-            let known = driver.and_then(|d| held.get(&d).copied()).unwrap_or(0);
             let explained = scan.explained.contains(&number);
-            if count.is_some_and(|count| count <= known) {
-                if !explained {
-                    for camera in self.watches.values_mut().filter(|c| c.number == number) {
-                        camera.opens = 0;
-                    }
-                }
-            } else if !explained && seen.contains(&number) && self.seen_open().contains(&number) {
+            if !explained && seen.contains(&number) && self.seen_open().contains(&number) {
                 evidence.seen = true;
-            } else if count.is_some() {
-                evidence.count = true;
+            }
+            let Some(driver) = self.driver(number) else {
+                continue;
+            };
+            if let (Some(before), Some(now)) = (counts.get(&driver), counts_now.get(&driver)) {
+                let known = held.get(&driver).copied().unwrap_or(0);
+                evidence.count |= *before.min(now) > known;
+                evidence.unsettled |= before != now;
             }
         }
         evidence
@@ -522,14 +539,22 @@ fn follow(roots: &Roots, hold: Duration, tx: &Sender<Update>) -> io::Result<()> 
             let scan = look(&cameras);
             cameras.read_events(&mut tracker)?;
             let evidence = cameras.unexplained(&seen, &counts, &scan);
-            count_since = evidence.count.then(|| count_since.unwrap_or(now));
+            if evidence.count {
+                count_since.get_or_insert(now);
+            } else if !evidence.unsettled {
+                count_since = None;
+            }
             let known = tracker.users().contains(&unknown_user());
             let mut users = scan.users;
-            if evidence.seen || count_since.is_some_and(|at| known || at + hold <= now) {
+            let waited = count_since.is_some_and(|at| at + hold <= now);
+            if evidence.seen
+                || (evidence.count && (known || waited))
+                || (evidence.unsettled && known)
+            {
                 users.push(unknown_user());
             }
             tracker.scanned(now, users);
-            if evidence.count {
+            if evidence.count || evidence.unsettled {
                 tracker.look_again(now);
             }
         }
@@ -1035,10 +1060,12 @@ mod tests {
     const NOTHING: Evidence = Evidence {
         seen: false,
         count: false,
+        unsettled: false,
     };
     const COUNT: Evidence = Evidence {
         seen: false,
         count: true,
+        unsettled: false,
     };
 
     #[test]
@@ -1071,12 +1098,63 @@ mod tests {
     }
 
     #[test]
-    fn the_kernels_count_corrects_what_was_seen() {
+    fn only_an_idle_driver_clears_what_was_seen() {
         let mut driver = Driver::new(0);
         driver.saw_open(VIDEO0);
         assert!(driver.evidence(1, &[]).seen);
+        // The same open twice, as after `dup` or `fork`.
+        assert!(driver.evidence(2, &[VIDEO1, VIDEO1]).seen);
+        assert_eq!(driver.evidence(0, &[]), NOTHING);
         assert_eq!(driver.evidence(1, &[VIDEO1]), NOTHING);
-        assert!(driver.cameras.seen_open().is_empty());
+    }
+
+    #[test]
+    fn a_count_that_changed_during_the_scan_is_unsettled() {
+        let mut driver = Driver::new(0);
+        let before = HashMap::from([(driver.cameras.open_counts().into_keys().next().unwrap(), 1)]);
+        fs::write(&driver.count, "2").unwrap();
+        let evidence = driver.cameras.unexplained(
+            &HashSet::new(),
+            &before,
+            &Scan {
+                held: HashMap::from([(device_number(VIDEO0.as_ref()).unwrap(), 1)]),
+                ..Scan::default()
+            },
+        );
+        assert!(evidence.unsettled && !evidence.count);
+    }
+
+    #[test]
+    fn modules_that_build_on_the_driver_are_not_opens() {
+        let mut driver = Driver::new(0);
+        fs::create_dir_all(driver.count.with_file_name("holders").join("alsa")).unwrap();
+        assert_eq!(driver.evidence(1, &[]), NOTHING);
+        assert_eq!(driver.evidence(2, &[]), COUNT);
+    }
+
+    #[test]
+    fn a_reused_number_does_not_keep_the_old_driver() {
+        let mut driver = Driver::new(0);
+        let number = device_number(VIDEO1.as_ref()).unwrap();
+        assert!(driver.cameras.driver(number).is_some());
+        let (major, minor) = number;
+        let link = driver.cameras.sys.join(format!("dev/char/{major}:{minor}"));
+        fs::remove_file(&link).unwrap();
+        assert!(driver.cameras.driver(number).is_some(), "unplugged");
+        fs::create_dir(&link).unwrap();
+        assert_eq!(driver.cameras.driver(number), None);
+    }
+
+    #[test]
+    fn a_descriptor_that_only_names_a_camera_does_not_open_it() {
+        let proc = TempDir::new().unwrap();
+        process(proc.path(), 10, "zoom", &[(7, VIDEO0.as_ref())]);
+        let info = proc.path().join("10/fdinfo");
+        fs::create_dir(&info).unwrap();
+        fs::write(info.join("7"), "pos:\t0\nflags:\t012000000\n").unwrap();
+        assert_eq!(holders(&proc), []);
+        fs::write(info.join("7"), "pos:\t0\nflags:\t0100002\n").unwrap();
+        assert_eq!(holders(&proc), [user(10, "zoom")]);
     }
 
     #[test]
