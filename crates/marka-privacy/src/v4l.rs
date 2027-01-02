@@ -133,12 +133,6 @@ fn unknown_user() -> User {
     }
 }
 
-/// Whether the kernel counts no open camera at all for this one's driver.
-fn is_driver_idle((major, minor): DeviceNumber) -> bool {
-    let module = format!("/sys/dev/char/{major}:{minor}/device/driver/module/refcnt");
-    fs::read_to_string(module).is_ok_and(|count| count.trim() == "0")
-}
-
 struct Holder {
     user: User,
     since: Instant,
@@ -173,6 +167,10 @@ impl Tracker {
 
     fn opened(&mut self, now: Instant) {
         self.last_open = Some(now);
+        self.scan_at.get_or_insert(now + self.hold);
+    }
+
+    fn look_again(&mut self, now: Instant) {
         self.scan_at.get_or_insert(now + self.hold);
     }
 
@@ -230,6 +228,12 @@ impl Tracker {
     }
 }
 
+/// How many cameras of this driver are open, as the kernel counts them.
+fn open_count(driver: &Path) -> Option<u32> {
+    let count = fs::read_to_string(driver.join("refcnt")).ok()?;
+    count.trim().parse().ok()
+}
+
 struct Camera {
     number: DeviceNumber,
     opens: u32,
@@ -237,6 +241,9 @@ struct Camera {
 
 struct Cameras {
     dev: PathBuf,
+    sys: PathBuf,
+    /// Drivers seen without any open camera, so that what they count later is open cameras.
+    idle_drivers: HashSet<PathBuf>,
     inotify: OwnedFd,
     dev_watch: i32,
     watches: HashMap<i32, Camera>,
@@ -248,18 +255,21 @@ fn is_camera(name: &str) -> bool {
 }
 
 impl Cameras {
-    fn watch(dev: &Path) -> io::Result<Self> {
+    fn watch(dev: &Path, sys: &Path) -> io::Result<Self> {
         let inotify = inotify::init(CreateFlags::CLOEXEC | CreateFlags::NONBLOCK)?;
         // A new device can't be watched until udev lets the user read it, which is an `ATTRIB`.
         let flags = WatchFlags::CREATE | WatchFlags::DELETE | WatchFlags::ATTRIB;
         let dev_watch = inotify::add_watch(&inotify, dev, flags)?;
         let mut cameras = Cameras {
             dev: dev.to_path_buf(),
+            sys: sys.to_path_buf(),
+            idle_drivers: HashSet::new(),
             inotify,
             dev_watch,
             watches: HashMap::new(),
         };
         cameras.add_new();
+        cameras.note_idle_drivers();
         Ok(cameras)
     }
 
@@ -349,19 +359,42 @@ impl Cameras {
             .collect()
     }
 
-    /// The cameras that were opened and not closed since they are watched.
-    fn open(&mut self) -> HashSet<DeviceNumber> {
-        let present = self.numbers();
-        for camera in self.watches.values_mut().filter(|c| c.opens > 0) {
-            // inotify merges equal events in a row, so closes can be missing from the count.
-            if is_driver_idle(camera.number) {
-                camera.opens = 0;
+    fn driver(&self, (major, minor): DeviceNumber) -> Option<PathBuf> {
+        let module = format!("dev/char/{major}:{minor}/device/driver/module");
+        fs::canonicalize(self.sys.join(module)).ok()
+    }
+
+    /// inotify merges equal events in a row, so its count can be wrong either way. The kernel's own
+    /// count of a driver's open cameras puts it right, but not every driver has one.
+    fn note_idle_drivers(&mut self) {
+        for number in self.numbers() {
+            if let Some(driver) = self.driver(number).filter(|d| open_count(d) == Some(0)) {
+                for camera in self.watches.values_mut().filter(|c| c.number == number) {
+                    camera.opens = 0;
+                }
+                self.idle_drivers.insert(driver);
             }
         }
+    }
+
+    /// The cameras that were opened and not closed since they are watched.
+    fn open(&mut self) -> HashSet<DeviceNumber> {
+        self.note_idle_drivers();
+        let present = self.numbers();
         let open = self.watches.values().filter(|c| c.opens > 0);
         open.map(|c| c.number)
             .filter(|n| present.contains(n))
             .collect()
+    }
+
+    /// Whether a driver has an open camera although none of its cameras is `explained`.
+    fn has_uncounted_open(&self, explained: &HashSet<DeviceNumber>) -> bool {
+        let explained: HashSet<_> = explained.iter().filter_map(|n| self.driver(*n)).collect();
+        self.numbers()
+            .into_iter()
+            .filter_map(|n| self.driver(n))
+            .filter(|d| self.idle_drivers.contains(d) && !explained.contains(d))
+            .any(|d| open_count(&d).is_some_and(|count| count > 0))
     }
 
     fn wait(&self, until: Option<Instant>) -> io::Result<()> {
@@ -378,17 +411,34 @@ impl Cameras {
 }
 
 pub(crate) fn run(tx: Sender<Update>) {
-    if let Err(e) = follow(Path::new("/dev"), Path::new("/proc"), HOLD, &tx) {
+    if let Err(e) = follow(&Roots::default(), HOLD, &tx) {
         log::error!("privacy: cannot watch the cameras: {e}");
         let _ = tx.try_send(Update::Direct(vec![]));
     }
 }
 
-fn follow(dev: &Path, proc: &Path, hold: Duration, tx: &Sender<Update>) -> io::Result<()> {
-    let look = |cameras: &Cameras| scan(proc, &cameras.numbers(), 0, session_servers);
-    let (mut cameras, now) = (Cameras::watch(dev)?, Instant::now());
+struct Roots {
+    dev: PathBuf,
+    proc: PathBuf,
+    sys: PathBuf,
+}
+
+impl Default for Roots {
+    fn default() -> Self {
+        Roots {
+            dev: "/dev".into(),
+            proc: "/proc".into(),
+            sys: "/sys".into(),
+        }
+    }
+}
+
+fn follow(roots: &Roots, hold: Duration, tx: &Sender<Update>) -> io::Result<()> {
+    let look = |cameras: &Cameras| scan(&roots.proc, &cameras.numbers(), 0, session_servers);
+    let (mut cameras, now) = (Cameras::watch(&roots.dev, &roots.sys)?, Instant::now());
     let mut tracker = Tracker::new(hold, now, look(&cameras).users);
     let mut last = None;
+    let mut uncounted_since = None;
     loop {
         cameras.read_events(&mut tracker)?;
         let now = Instant::now();
@@ -401,10 +451,19 @@ fn follow(dev: &Path, proc: &Path, hold: Duration, tx: &Sender<Update>) -> io::R
             cameras.read_events(&mut tracker)?;
             // One closed during the scan is no mystery.
             let after = cameras.open();
-            if before.intersection(&after).any(|n| !explained.contains(n)) {
+            let counted = before.intersection(&after).any(|n| !explained.contains(n));
+            let uncounted = !counted && cameras.has_uncounted_open(&explained);
+            // The kernel lowers its count a moment after the close event, so one look is not enough.
+            let since = uncounted.then(|| *uncounted_since.get_or_insert(now));
+            uncounted_since = since;
+            let known = tracker.users().contains(&unknown_user());
+            if counted || since.is_some_and(|at| known || at + hold <= now) {
                 users.push(unknown_user());
             }
             tracker.scanned(now, users);
+            if uncounted {
+                tracker.look_again(now);
+            }
         }
         let users = tracker.users();
         if last.as_ref() != Some(&users) {
@@ -741,15 +800,27 @@ mod tests {
         }
     }
 
+    fn start(
+        dev: &TempDir,
+        proc: &TempDir,
+        sys: &Path,
+        tx: Sender<Update>,
+    ) -> std::thread::JoinHandle<io::Result<()>> {
+        let roots = Roots {
+            dev: dev.path().to_path_buf(),
+            proc: proc.path().to_path_buf(),
+            sys: sys.to_path_buf(),
+        };
+        std::thread::spawn(move || follow(&roots, Duration::from_millis(50), &tx))
+    }
+
     #[test]
     fn follows_cameras_present_at_start_and_plugged_in_later() {
         let (dev, proc) = (TempDir::new().unwrap(), TempDir::new().unwrap());
         let camera = |n: u32| dev.path().join(format!("video{n}"));
         symlink(VIDEO0, camera(0)).unwrap();
         let (tx, rx) = unbounded();
-        let (dev_path, proc_path) = (dev.path().to_path_buf(), proc.path().to_path_buf());
-        let hold = Duration::from_millis(50);
-        let thread = std::thread::spawn(move || follow(&dev_path, &proc_path, hold, &tx));
+        let thread = start(&dev, &proc, Path::new("/none"), tx);
         assert_eq!(next(&rx), []);
 
         for n in [0, 1] {
@@ -783,9 +854,7 @@ mod tests {
         // Not a device the other tests open.
         symlink("/dev/random", &camera).unwrap();
         let (tx, rx) = unbounded();
-        let (dev_path, proc_path) = (dev.path().to_path_buf(), proc.path().to_path_buf());
-        let hold = Duration::from_millis(50);
-        let thread = std::thread::spawn(move || follow(&dev_path, &proc_path, hold, &tx));
+        let thread = start(&dev, &proc, Path::new("/none"), tx);
         assert_eq!(next(&rx), []);
 
         let hidden = File::open(&camera).unwrap();
@@ -800,5 +869,56 @@ mod tests {
         drop(rx);
         drop(File::open(&camera).unwrap());
         thread.join().unwrap().unwrap();
+    }
+
+    /// The kernel's count of open cameras for the driver of `device`, in a made-up `/sys`.
+    fn count_file(sys: &TempDir, device: &str) -> PathBuf {
+        let (major, minor) = device_number(device.as_ref()).unwrap();
+        let module = format!("dev/char/{major}:{minor}/device/driver/module");
+        let module = sys.path().join(module);
+        fs::create_dir_all(&module).unwrap();
+        module.join("refcnt")
+    }
+
+    #[test]
+    fn a_hidden_open_that_inotify_did_not_count_has_an_unknown_user() {
+        let temp = || TempDir::new().unwrap();
+        let (dev, proc, sys) = (temp(), temp(), temp());
+        let camera = dev.path().join("video0");
+        symlink("/dev/urandom", &camera).unwrap();
+        let count = count_file(&sys, "/dev/urandom");
+        fs::write(&count, "0").unwrap();
+        let (tx, rx) = unbounded();
+        let thread = start(&dev, &proc, sys.path(), tx);
+        assert_eq!(next(&rx), []);
+
+        // As after two opens that came as one event, and one close.
+        fs::write(&count, "1").unwrap();
+        drop(File::open(&camera).unwrap());
+        assert_eq!(next(&rx), [unknown_user()]);
+        fs::write(&count, "0").unwrap();
+        assert_eq!(next(&rx), []);
+
+        drop(rx);
+        drop(File::open(&camera).unwrap());
+        thread.join().unwrap().unwrap();
+    }
+
+    #[test]
+    fn a_driver_count_means_nothing_unless_it_was_idle_and_is_unexplained() {
+        let (dev, sys) = (TempDir::new().unwrap(), TempDir::new().unwrap());
+        symlink(VIDEO0, dev.path().join("video0")).unwrap();
+        let count = count_file(&sys, VIDEO0);
+        fs::write(&count, "1").unwrap();
+        let mut cameras = Cameras::watch(dev.path(), sys.path()).unwrap();
+        assert!(!cameras.has_uncounted_open(&HashSet::new()), "never idle");
+
+        fs::write(&count, "0").unwrap();
+        cameras.note_idle_drivers();
+        assert!(!cameras.has_uncounted_open(&HashSet::new()));
+        fs::write(&count, "1").unwrap();
+        assert!(cameras.has_uncounted_open(&HashSet::new()));
+        let explained = cameras.numbers();
+        assert!(!cameras.has_uncounted_open(&explained));
     }
 }
