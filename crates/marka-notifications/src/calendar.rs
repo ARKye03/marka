@@ -13,7 +13,9 @@ use marka_system::{BUS_TIMEOUT, CalAgenda, CalEvent, Calendar as Client, bounded
 use marka_ui::theme::{ActiveTheme, Theme};
 use marka_ui::widgets::{icon, tabular_figures};
 
-const LIST_HEIGHT: f32 = 200.;
+/// Every month and day takes the same room, so that the arrows stay under the pointer.
+const WEEKS: usize = 6;
+const DETAILS_HEIGHT: f32 = 120.;
 const DAY_MS: i64 = 24 * 60 * 60 * 1000;
 
 fn title(year: i32, m: u32) -> String {
@@ -25,13 +27,13 @@ fn weekday_header(d: u32) -> String {
 }
 
 /// Monday-first weeks of day numbers, `None` padding outside the month.
-pub fn month_grid(year: i32, month: u32) -> Vec<[Option<u32>; 7]> {
+pub fn month_grid(year: i32, month: u32) -> [[Option<u32>; 7]; WEEKS] {
+    let mut weeks = [[None; 7]; WEEKS];
     let Some(first) = NaiveDate::from_ymd_opt(year, month, 1) else {
-        return Vec::new();
+        return weeks;
     };
     let offset = first.weekday().num_days_from_monday() as usize;
     let days = days_in_month(year, month);
-    let mut weeks = vec![[None; 7]; (offset + days as usize).div_ceil(7)];
     for day in 1..=days {
         let i = offset + day as usize - 1;
         weeks[i / 7][i % 7] = Some(day);
@@ -139,6 +141,8 @@ pub struct Calendar {
     month: u32,
     /// Of the shown month. While it is `None` the days can't be clicked.
     agenda: Option<CalAgenda>,
+    /// Stays while another month is being read.
+    has_account: bool,
     selected: Option<u32>,
     /// Until the user picks something or the first events arrive.
     select_today: bool,
@@ -154,6 +158,7 @@ impl Calendar {
             year: today.year(),
             month: today.month(),
             agenda: None,
+            has_account: false,
             selected: None,
             select_today: true,
             read: None,
@@ -208,6 +213,7 @@ impl Calendar {
             Ok(agenda) => self.agenda = agenda.filter(|a| !a.accounts.is_empty()),
             Err(e) => return log::warn!("calendar: cannot read the events: {e}"),
         }
+        self.has_account = self.agenda.is_some();
         match &self.agenda {
             None => self.selected = None,
             Some(agenda) if self.select_today && agenda.loaded.is_some() => {
@@ -360,7 +366,7 @@ impl Calendar {
                 .debug_selector(|| "day-events".into())
                 .flex()
                 .flex_col()
-                .max_h(px(LIST_HEIGHT))
+                .size_full()
                 .overflow_y_scroll()
                 .children(events.map(|(i, event)| self.event_row(i, event, date, t)))
                 .into_any_element(),
@@ -476,7 +482,15 @@ impl Render for Calendar {
             .child(header)
             .child(weekdays)
             .children(weeks)
-            .children(details)
+            .when(self.has_account, |d| {
+                d.child(
+                    div()
+                        .debug_selector(|| "details".into())
+                        .flex_none()
+                        .h(px(DETAILS_HEIGHT))
+                        .children(details),
+                )
+            })
     }
 }
 
@@ -539,11 +553,13 @@ mod tests {
     }
 
     #[test]
-    fn feb_2027_four_rows_or_more() {
+    fn every_month_has_as_many_rows() {
         let g = month_grid(2027, 2);
         assert_eq!(g[0][0], Some(1));
-        assert!(g.len() >= 4);
         assert_eq!(g.iter().flatten().flatten().count(), 28);
+        // Starts on a Sunday and needs all six.
+        let g = month_grid(2026, 11);
+        assert_eq!(g[5][0], Some(30));
     }
 
     #[test]
@@ -767,6 +783,25 @@ mod tests {
     }
 
     #[gpui::test]
+    fn the_height_never_changes(cx: &mut TestAppContext) {
+        let event = timed("a", ms(2026, 11, 5, 9), ms(2026, 11, 5, 10));
+        let (view, asked, mut vcx) = november(cx, vec![event]);
+        let vcx = &mut vcx;
+        // The details come last, so where they end is where the calendar ends.
+        let end = |vcx: &mut VisualTestContext| vcx.debug_bounds("details").unwrap().bottom();
+        let expected = end(vcx);
+        click(vcx, "day-5");
+        assert_eq!(end(vcx), expected, "a day with events");
+        for _ in 0..4 {
+            view.update(vcx, |c, cx| c.shift(1, cx));
+            settle(vcx);
+            assert_eq!(end(vcx), expected, "while reading");
+            answer(&asked, vcx, Ok(Some(agenda(Vec::new()))));
+            assert_eq!(end(vcx), expected);
+        }
+    }
+
+    #[gpui::test]
     fn a_long_list_scrolls(cx: &mut TestAppContext) {
         let many =
             (0..40).map(|i| timed(&format!("{i:02}"), ms(2026, 11, 5, 9), ms(2026, 11, 5, 10)));
@@ -774,7 +809,7 @@ mod tests {
         let vcx = &mut vcx;
         click(vcx, "day-5");
         let list = vcx.debug_bounds("day-events").unwrap();
-        assert_eq!(f32::from(list.size.height), 200.);
+        assert_eq!(f32::from(list.size.height), DETAILS_HEIGHT);
     }
 
     #[gpui::test]
@@ -797,7 +832,10 @@ mod tests {
                 ),
                 event(3, Some("javascript:alert(1)"), None),
                 event(4, Some(JOIN), Some(PAGE)),
-                event(5, None, Some(PAGE)),
+                CalEvent {
+                    page_url: Some(PAGE.into()),
+                    ..timed("b", ms(2026, 11, 6, 1), ms(2026, 11, 6, 2))
+                },
             ],
         );
         let vcx = &mut vcx;
@@ -808,12 +846,14 @@ mod tests {
         }
         click(vcx, "event-3");
         assert_eq!(vcx.platform().opened_url().as_deref(), Some(JOIN));
-        click(vcx, "event-4");
-        assert_eq!(vcx.platform().opened_url().as_deref(), Some(PAGE));
-        for row in 0..5 {
-            let mark: &'static str = ["join-0", "join-1", "join-2", "join-3", "join-4"][row];
+        for row in 0..4 {
+            let mark: &'static str = ["join-0", "join-1", "join-2", "join-3"][row];
             assert_eq!(vcx.debug_bounds(mark).is_some(), row == 3, "{mark}");
         }
+        click(vcx, "day-6");
+        assert!(vcx.debug_bounds("join-0").is_none());
+        click(vcx, "event-0");
+        assert_eq!(vcx.platform().opened_url().as_deref(), Some(PAGE));
     }
 
     #[test]

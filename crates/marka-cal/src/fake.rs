@@ -2,7 +2,7 @@
 
 use crate::model::{Account, Calendar, Event, When};
 use crate::provider::{
-    Cancel, Client, LoginError, Provider, ProviderError, Secret, Service, SignIn,
+    Cancel, Client, LoginError, Provider, ProviderError, Secret, Service, SignIn, Tab,
 };
 use crate::secrets::{MemorySecrets, Result as SecretsResult, Secrets, SecretsError};
 use crate::store::Store;
@@ -104,6 +104,8 @@ pub struct Server {
     pub events: Mutex<HashMap<String, Result<Vec<Event>, ProviderError>>>,
     pub revoke_failure: Mutex<Option<ProviderError>>,
     sign_ins: Mutex<Vec<Sender<Answer>>>,
+    /// For the next sign-in to end.
+    tab: Arc<Mutex<Tab>>,
     /// Tokens whose calendar list doesn't arrive until they are let go.
     held: Mutex<HashSet<String>>,
 }
@@ -143,6 +145,10 @@ impl Server {
     pub fn answer(&self, n: usize, answer: Result<&str, LoginError>) {
         let answer = answer.map(|token| Secret::new(token.into()));
         let _ = self.sign_ins.lock().unwrap()[n].try_send(answer);
+    }
+
+    pub fn open_tab(&self, tab: Tab) {
+        *self.tab.lock().unwrap() = tab;
     }
 
     pub fn sign_ins(&self) -> usize {
@@ -202,6 +208,7 @@ impl Service for FakeService {
         Ok(Box::new(FakeSignIn {
             url: format!("https://accounts.example.com/{}", sign_ins.len()),
             answer: rx,
+            tab: self.0.tab.clone(),
         }))
     }
 }
@@ -209,6 +216,7 @@ impl Service for FakeService {
 struct FakeSignIn {
     url: String,
     answer: Receiver<Answer>,
+    tab: Arc<Mutex<Tab>>,
 }
 
 impl SignIn for FakeSignIn {
@@ -216,12 +224,13 @@ impl SignIn for FakeSignIn {
         &self.url
     }
 
-    fn finish(self: Box<Self>, cancel: Cancel) -> Answer {
+    fn finish(self: Box<Self>, cancel: Cancel) -> (Answer, Tab) {
         let cancelled = async {
             cancel.await;
             Err(LoginError::Cancelled)
         };
-        smol::block_on(or(cancelled, async { self.answer.recv().await.unwrap() }))
+        let answer = smol::block_on(or(cancelled, async { self.answer.recv().await.unwrap() }));
+        (answer, std::mem::take(&mut *self.tab.lock().unwrap()))
     }
 }
 

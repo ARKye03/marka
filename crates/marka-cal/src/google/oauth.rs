@@ -1,15 +1,14 @@
 use super::{accept, parse, safe_code};
 use crate::http::{Http, Request};
-use crate::provider::{Client, LoginError, ProviderError, Secret};
+use crate::provider::{Client, LoginError, ProviderError, Secret, Tab, respond};
 use base64::Engine;
 use base64::prelude::BASE64_URL_SAFE_NO_PAD;
 use chrono::{DateTime, TimeDelta, Utc};
-use marka_i18n::{Msg, tr};
 use serde::Deserialize;
 use sha2::{Digest, Sha256};
 use smol::channel::Sender;
 use smol::future::or;
-use smol::io::{AsyncReadExt, AsyncWriteExt};
+use smol::io::AsyncReadExt;
 use smol::net::{TcpListener, TcpStream};
 use smol::{LocalExecutor, Timer};
 use std::io;
@@ -30,6 +29,7 @@ const MAX_HEAD: usize = 8 * 1024;
 const MARGIN: TimeDelta = TimeDelta::seconds(60);
 
 type Answer = Result<Secret, LoginError>;
+type Answered = (Answer, Tab);
 
 /// A sign-in waiting for the browser to come back to a port on this machine.
 pub struct Login {
@@ -90,8 +90,12 @@ impl Login {
         self,
         http: &dyn Http,
         cancel: impl Future<Output = ()>,
-    ) -> Result<Secret, LoginError> {
-        let code = smol::block_on(self.answer(cancel))?;
+    ) -> (Result<Secret, LoginError>, Tab) {
+        let (code, tab) = match smol::block_on(self.answer(cancel)) {
+            Ok((Ok(code), tab)) => (code, tab),
+            Ok((Err(e), tab)) => return (Err(e), tab),
+            Err(e) => return (Err(e), Tab::default()),
+        };
         let Self {
             client,
             listener,
@@ -100,10 +104,11 @@ impl Login {
             ..
         } = self;
         drop(listener);
-        exchange(&client, http, &code, &verifier, &redirect)
+        let token = exchange(&client, http, &code, &verifier, &redirect);
+        (token, tab)
     }
 
-    async fn answer(&self, cancel: impl Future<Output = ()>) -> Answer {
+    async fn answer(&self, cancel: impl Future<Output = ()>) -> Result<Answered, LoginError> {
         let (tx, rx) = smol::channel::bounded(1);
         // Each client has its own task, since browsers open spare connections and leave them idle.
         let clients = LocalExecutor::new();
@@ -115,12 +120,12 @@ impl Login {
             Timer::after(self.timeout).await;
             Err(LoginError::TimedOut)
         };
-        let answered = async { rx.recv().await.unwrap_or(Err(LoginError::Cancelled)) };
+        let answered = async { rx.recv().await.map_err(|_| LoginError::Cancelled) };
         let serving = clients.run(or(answered, self.accept(&clients, tx)));
         or(or(cancelled, timed_out), serving).await
     }
 
-    async fn accept<'a>(&'a self, clients: &LocalExecutor<'a>, tx: Sender<Answer>) -> Answer {
+    async fn accept<'a, T>(&'a self, clients: &LocalExecutor<'a>, tx: Sender<Answered>) -> T {
         loop {
             match self.listener.accept().await {
                 Ok((stream, _)) => {
@@ -148,30 +153,17 @@ impl Login {
     }
 }
 
-async fn serve(mut stream: TcpStream, state: &str) -> Option<Answer> {
+/// Leaves the tab with the user's answer waiting until it's known how the sign-in ends.
+async fn serve(mut stream: TcpStream, state: &str) -> Option<Answered> {
     let head = read_head(&mut stream).await?;
     let (status, answer) = route(&head, state);
-    let page = match answer {
-        Some(_) => format!(
-            "<!doctype html><meta charset=\"utf-8\"><title>Marka</title><p>{}</p>",
-            tr(Msg::CalendarLoginPage)
-        ),
-        None => String::new(),
-    };
-    let reply = format!(
-        "HTTP/1.1 {status}\r\n\
-         Content-Type: text/html; charset=utf-8\r\n\
-         Content-Length: {}\r\n\
-         Content-Security-Policy: default-src 'none'\r\n\
-         Cache-Control: no-store\r\n\
-         Referrer-Policy: no-referrer\r\n\
-         Connection: close\r\n\r\n{page}",
-        page.len()
-    );
-    // The answer counts even if the tab is already gone.
-    let _ = stream.write_all(reply.as_bytes()).await;
-    let _ = stream.close().await;
-    answer
+    match answer {
+        Some(answer) => Some((answer, Tab::new(stream))),
+        None => {
+            respond(&mut stream, status, "").await;
+            None
+        }
+    }
 }
 
 /// `None` if the client hangs up first or sends too much.
@@ -384,7 +376,9 @@ mod tests {
         let state = login.state.clone();
         let thread = thread::spawn(move || {
             let http = Fake::new([reply(200, TOKENS)]);
-            (login.finish(&http, never()), http)
+            let (result, tab) = login.finish(&http, never());
+            smol::block_on(tab.show("<It> ended"));
+            (result, http)
         });
         (addr, state, thread)
     }
@@ -454,7 +448,7 @@ mod tests {
         let (addr, state, done) = waiting(login);
         let page = visit(&addr, &format!("/?state={state}&code=4%2Fc0de&scope=x"));
         assert!(page.starts_with("HTTP/1.1 200 OK\r\n"), "{page}");
-        assert!(page.contains("close this tab"), "{page}");
+        assert!(page.ends_with("<p>&lt;It&gt; ended</p>"), "{page}");
         assert!(!page.contains("c0de"), "{page}");
 
         let (result, http) = done.join().unwrap();
@@ -511,7 +505,8 @@ mod tests {
             ),
         ] {
             let (addr, state, done) = waiting(login());
-            visit(&addr, &format!("/?error={error}&state={state}"));
+            let page = visit(&addr, &format!("/?error={error}&state={state}"));
+            assert!(page.contains(" ended</p>"), "{page}");
             let (result, http) = done.join().unwrap();
             assert_eq!(result.unwrap_err(), expected);
             assert!(http.urls().is_empty());
@@ -555,7 +550,7 @@ mod tests {
         let addr = login.redirect.strip_prefix("http://").unwrap().to_owned();
         login.timeout = Duration::from_millis(50);
         let _idle = Std::connect(&addr).unwrap();
-        let result = login.finish(&Fake::default(), never());
+        let (result, _) = login.finish(&Fake::default(), never());
         assert_eq!(result.unwrap_err(), LoginError::TimedOut);
         assert!(Std::connect(&addr).is_err());
         assert_eq!(
@@ -576,7 +571,7 @@ mod tests {
         });
         assert!(visit(&addr, "/").contains(" 400 "));
         tx.send_blocking(()).unwrap();
-        assert_eq!(done.join().unwrap().unwrap_err(), LoginError::Cancelled);
+        assert_eq!(done.join().unwrap().0.unwrap_err(), LoginError::Cancelled);
         assert!(Std::connect(&addr).is_err());
     }
 

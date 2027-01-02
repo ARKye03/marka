@@ -218,7 +218,7 @@ fn secrets_text(e: &SecretsError) -> String {
     }
 }
 
-fn failure_text(e: &Failure) -> String {
+pub(crate) fn failure_text(e: &Failure) -> String {
     let fixed = match e {
         Failure::Secrets(e) => return secrets_text(e),
         Failure::Login(LoginError::Provider(e)) => return provider_text(e),

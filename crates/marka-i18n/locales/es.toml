@@ -477,6 +477,7 @@ keyring_missing = "No hay un depósito de claves disponible. Inicia KWallet o GN
 limited = "Demasiadas solicitudes. Se reintentará más tarde."
 loading = "Cargando eventos..."
 login_cancelled = "Se canceló el inicio de sesión"
+login_failed_page = "No se pudo iniciar sesión. {error}"
 login_incomplete = "El inicio de sesión no dio acceso duradero. Intenta de nuevo."
 login_page = "Listo. Ya puedes cerrar esta pestaña y volver a Marka."
 login_refused = "Se rechazó el acceso al calendario"

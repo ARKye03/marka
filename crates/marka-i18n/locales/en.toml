@@ -477,6 +477,7 @@ keyring_missing = "No keyring is available. Start KWallet or GNOME Keyring. With
 limited = "Too many requests. Trying again later."
 loading = "Loading events..."
 login_cancelled = "The sign-in was cancelled"
+login_failed_page = "Sign-in failed. {error}"
 login_incomplete = "The sign-in didn't give lasting access. Try again."
 login_page = "Done. You can close this tab and go back to Marka."
 login_refused = "Access to the calendar was refused"

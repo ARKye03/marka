@@ -6,7 +6,7 @@ pub use oauth::Login;
 use crate::http::{Http, Request, Response};
 use crate::model::{Calendar, Event};
 use crate::provider::{
-    Cancel, Client, LoginError, Provider, ProviderError, Secret, Service, SignIn,
+    Cancel, Client, LoginError, Provider, ProviderError, Secret, Service, SignIn, Tab,
 };
 use chrono::{DateTime, Utc};
 use oauth::AccessTokens;
@@ -53,7 +53,7 @@ impl SignIn for Waiting {
         self.login.url()
     }
 
-    fn finish(self: Box<Self>, cancel: Cancel) -> Result<Secret, LoginError> {
+    fn finish(self: Box<Self>, cancel: Cancel) -> (Result<Secret, LoginError>, Tab) {
         self.login.finish(&*self.http, cancel)
     }
 }

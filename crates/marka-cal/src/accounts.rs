@@ -1,9 +1,11 @@
 //! Adding, removing and changing accounts.
 
+use crate::dbus::failure_text;
 use crate::model::{Account, Calendar};
-use crate::provider::{Client, LoginError, Provider, Secret, SignIn};
+use crate::provider::{Client, LoginError, Provider, Secret, SignIn, Tab};
 use crate::secrets::{Secrets, SecretsError};
 use crate::sync::{Engine, Notice, Trouble, keep_shown};
+use marka_i18n::{Msg, tr, trf};
 use smol::channel::{Receiver, Sender, bounded};
 use std::io;
 use std::sync::Arc;
@@ -159,9 +161,11 @@ impl<S: Secrets + 'static> Engine<S> {
         let engine = self.clone();
         let provider = provider.to_owned();
         smol::spawn(async move {
-            let found = smol::unblock(move || sign_in(waiting, cancelled, connected)).await;
+            let (found, tab) = smol::unblock(move || sign_in(waiting, cancelled, connected)).await;
             // From here on it can't be cancelled.
             if !engine.end(ticket) {
+                tab.show(&page_text(&Err(LoginError::Cancelled.into())))
+                    .await;
                 return;
             }
             let result = match found {
@@ -172,11 +176,13 @@ impl<S: Secrets + 'static> Engine<S> {
                 log::warn!("sign-in: {e}");
             }
             let added = result.is_ok();
+            let text = page_text(&result);
             engine.tell(Notice::LoginFinished(result));
             // After a failure it would only ask for the keyring's password again.
             if added {
                 engine.request();
             }
+            tab.show(&text).await;
         })
         .detach();
         Ok(url)
@@ -250,18 +256,29 @@ fn sign_in(
     waiting: Box<dyn SignIn>,
     cancelled: Receiver<()>,
     provider: Arc<dyn Provider>,
-) -> Result<Found, LoginError> {
+) -> (Result<Found, LoginError>, Tab) {
     let cancel = Box::pin(async move {
         let _ = cancelled.recv().await;
     });
-    let token = waiting.finish(cancel)?;
-    let (account, calendars) = provider.calendars(&token)?;
-    Ok(Found {
-        token,
-        account,
-        calendars,
-        provider,
-    })
+    let (token, tab) = waiting.finish(cancel);
+    let found = token.and_then(|token| {
+        let (account, calendars) = provider.calendars(&token)?;
+        Ok(Found {
+            token,
+            account,
+            calendars,
+            provider,
+        })
+    });
+    (found, tab)
+}
+
+/// What the browser says in the end.
+fn page_text(result: &Result<String, Failure>) -> String {
+    match result {
+        Ok(_) => tr(Msg::CalendarLoginPage).into(),
+        Err(e) => trf(Msg::CalendarLoginFailedPage, &[("error", &failure_text(e))]),
+    }
 }
 
 #[cfg(test)]
@@ -297,6 +314,49 @@ mod tests {
         let notices = w.notices();
         let login = |n: &&Notice| matches!(n, Notice::LoginFinished(_));
         notices.iter().filter(login).count()
+    }
+
+    /// A tab of a browser, and the page it gets in the end.
+    fn browser() -> (Tab, std::thread::JoinHandle<String>) {
+        use std::io::Read;
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let mut stream = std::net::TcpStream::connect(listener.local_addr().unwrap()).unwrap();
+        let (tab, _) = listener.accept().unwrap();
+        let page = std::thread::spawn(move || {
+            let mut page = String::new();
+            stream.read_to_string(&mut page).unwrap();
+            page
+        });
+        (Tab::new(tab.try_into().unwrap()), page)
+    }
+
+    #[test]
+    fn the_browser_hears_how_it_really_ended() {
+        let offline = ProviderError::Offline;
+        for (listing, secrets, expected) in [
+            (Ok(()), None, "You can close this tab"),
+            (
+                Err(offline),
+                None,
+                "Sign-in failed. The server can't be reached",
+            ),
+            (
+                Ok(()),
+                Some(SecretsError::Locked),
+                "Sign-in failed. The keyring is locked",
+            ),
+        ] {
+            let w = World::new(&[]);
+            let listing = listing.map(|()| (ANA.into(), vec![calendar(ANA)]));
+            w.server.list("new", listing);
+            block_on(w.engine.login("google")).unwrap();
+            let (tab, page) = browser();
+            w.server.open_tab(tab);
+            w.secrets.fail(secrets);
+            w.server.answer(0, Ok("new"));
+            let page = page.join().unwrap();
+            assert!(page.contains(expected), "{page}");
+        }
     }
 
     #[test]

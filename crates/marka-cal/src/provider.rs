@@ -1,6 +1,11 @@
 use crate::model::{Calendar, Event};
+use crate::notify::escape;
 use chrono::{DateTime, Utc};
 use serde::Deserialize;
+use smol::Timer;
+use smol::future::or;
+use smol::io::AsyncWriteExt;
+use smol::net::TcpStream;
 use std::fmt;
 use std::io;
 use std::pin::Pin;
@@ -134,5 +139,46 @@ pub trait SignIn: Send {
 
     /// Blocks until the user answers and the token is there. `cancel` only ends the wait for
     /// the user.
-    fn finish(self: Box<Self>, cancel: Cancel) -> Result<Secret, LoginError>;
+    fn finish(self: Box<Self>, cancel: Cancel) -> (Result<Secret, LoginError>, Tab);
+}
+
+/// The browser tab that waits to hear how the sign-in ended, if there is one.
+#[derive(Default)]
+pub struct Tab(Option<TcpStream>);
+
+impl Tab {
+    const TIMEOUT: Duration = Duration::from_secs(5);
+
+    pub fn new(stream: TcpStream) -> Self {
+        Self(Some(stream))
+    }
+
+    /// It may be gone by now, and that's fine.
+    pub async fn show(self, text: &str) {
+        let Some(mut stream) = self.0 else {
+            return;
+        };
+        let text = escape(text);
+        let page =
+            format!("<!doctype html><meta charset=\"utf-8\"><title>Marka</title><p>{text}</p>");
+        let late = async {
+            Timer::after(Self::TIMEOUT).await;
+        };
+        or(respond(&mut stream, "200 OK", &page), late).await;
+    }
+}
+
+pub async fn respond(stream: &mut TcpStream, status: &str, page: &str) {
+    let reply = format!(
+        "HTTP/1.1 {status}\r\n\
+         Content-Type: text/html; charset=utf-8\r\n\
+         Content-Length: {}\r\n\
+         Content-Security-Policy: default-src 'none'\r\n\
+         Cache-Control: no-store\r\n\
+         Referrer-Policy: no-referrer\r\n\
+         Connection: close\r\n\r\n{page}",
+        page.len()
+    );
+    let _ = stream.write_all(reply.as_bytes()).await;
+    let _ = stream.close().await;
 }
