@@ -56,12 +56,10 @@ impl Row {
     }
 }
 
-/// Each app once per kind, sorted by kind and then name. `recorder` is Marka's own screen recorder.
-pub fn rows(mics: &[Recording], users: &[User], recorder: Option<u32>) -> Vec<Row> {
-    let mics = mics
-        .iter()
-        .filter(|m| recorder.is_none() || m.pid != recorder)
-        .map(|m| Row::new(Kind::Mic, &m.app_name));
+/// Each app once per kind, sorted by kind and then name. Marka's own recorder is listed too, because
+/// PulseAudio passes on whatever pid an app claims, so any app could pose as it.
+pub fn rows(mics: &[Recording], users: &[User]) -> Vec<Row> {
+    let mics = mics.iter().map(|m| Row::new(Kind::Mic, &m.app_name));
     let users = users.iter().map(|u| {
         let kind = match u.device {
             Device::Mic => Kind::Mic,
@@ -80,7 +78,6 @@ pub fn rows(mics: &[Recording], users: &[User], recorder: Option<u32>) -> Vec<Ro
 pub struct Privacy {
     mics: Vec<Recording>,
     users: Vec<User>,
-    recorder: Option<u32>,
     rows: Vec<Row>,
     /// Rows whose use ended, each with the timer that removes it.
     leaving: Vec<(Row, Task<()>)>,
@@ -96,23 +93,13 @@ impl Privacy {
         self.refresh(cx);
     }
 
-    pub(crate) fn set_mics(
-        &mut self,
-        mics: Vec<Recording>,
-        recorder: Option<u32>,
-        cx: &mut Context<Self>,
-    ) {
-        // The recorder can exit before its stream is gone, so it stays known until then.
-        let known = self
-            .recorder
-            .filter(|_| mics.iter().any(|m| m.pid == self.recorder));
-        self.recorder = recorder.or(known);
+    pub(crate) fn set_mics(&mut self, mics: Vec<Recording>, cx: &mut Context<Self>) {
         self.mics = mics;
         self.refresh(cx);
     }
 
     fn refresh(&mut self, cx: &mut Context<Self>) {
-        let mut rows = rows(&self.mics, &self.users, self.recorder);
+        let mut rows = rows(&self.mics, &self.users);
         self.leaving.retain(|(row, _)| !rows.contains(row));
         for row in &self.rows {
             if !rows.contains(row) && !self.leaving.iter().any(|(r, _)| r == row) {
@@ -150,8 +137,6 @@ mod tests {
 
     use super::*;
 
-    const RECORDER: u32 = 77;
-
     fn mic(index: u32, name: &str, pid: u32) -> Recording {
         Recording {
             index,
@@ -180,7 +165,7 @@ mod tests {
             user(Device::Screen, "OBS", Some(3)),
             user(Device::Camera, "Brave", None),
         ];
-        let rows = rows(&[mic(1, "Zoom", 1)], &users, None);
+        let rows = rows(&[mic(1, "Zoom", 1)], &users);
         assert_eq!(
             shown(&rows),
             [
@@ -199,7 +184,7 @@ mod tests {
             user(Device::Camera, "Brave", Some(9)),
         ];
         assert_eq!(
-            shown(&rows(&mics, &users, None)),
+            shown(&rows(&mics, &users)),
             [
                 (Kind::Mic, "Brave"),
                 (Kind::Mic, "Zoom"),
@@ -215,24 +200,14 @@ mod tests {
             user(Device::Mic, "Zoom", Some(1)),
         ];
         assert_eq!(
-            shown(&rows(&[mic(1, "Zoom", 1)], &users, None)),
+            shown(&rows(&[mic(1, "Zoom", 1)], &users)),
             [(Kind::Mic, "Ardour"), (Kind::Mic, "Zoom")]
         );
     }
 
     #[test]
-    fn the_recorder_is_left_out_by_pid() {
-        let mics = [
-            mic(1, "wl-screenrec", RECORDER),
-            mic(2, "wl-screenrec", RECORDER + 1),
-        ];
-        assert_eq!(rows(&mics[..1], &[], Some(RECORDER)), []);
-        assert_eq!(rows(&mics, &[], Some(RECORDER)).len(), 1);
-    }
-
-    #[test]
     fn an_empty_name_is_an_unknown_app() {
-        let name = || rows(&[mic(1, " ", 1)], &[], None).remove(0).name;
+        let name = || rows(&[mic(1, " ", 1)], &[]).remove(0).name;
         assert_eq!(with_lang(Lang::En, name), "Unknown app");
         assert_eq!(with_lang(Lang::Es, name), "Aplicación desconocida");
     }
@@ -301,24 +276,5 @@ mod tests {
         assert_eq!(names(cx, &state), ["Zoom"]);
         wait(cx, LINGER / 2);
         assert!(names(cx, &state).is_empty());
-    }
-
-    /// The recorder's exit and the end of its stream come from two sources, in any order.
-    #[gpui::test]
-    fn the_recorder_stays_hidden_while_its_stream_ends(cx: &mut TestAppContext) {
-        let (state, notified) = setup(cx);
-        let stream = vec![mic(1, "wl-screenrec", RECORDER)];
-        let mut set = |mics: &[Recording], recorder| {
-            state.update(cx, |s, cx| s.set_mics(mics.to_vec(), recorder, cx));
-            cx.run_until_parked();
-        };
-        set(&stream, Some(RECORDER));
-        set(&stream, None);
-        set(&stream, None);
-        set(&[], None);
-        assert_eq!(notified.get(), 0);
-        // By now the pid can belong to another app.
-        set(&stream, None);
-        assert_eq!(notified.get(), 1);
     }
 }

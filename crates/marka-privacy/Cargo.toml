@@ -9,7 +9,6 @@ test-util = []
 [dependencies]
 gpui.workspace = true
 log.workspace = true
-marka-capture-ui = { path = "../marka-capture-ui" }
 marka-i18n = { path = "../marka-i18n" }
 marka-ui = { path = "../marka-ui" }
 marka-volume = { path = "../marka-volume" }

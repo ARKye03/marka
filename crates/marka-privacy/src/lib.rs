@@ -32,15 +32,13 @@ pub(crate) struct Services {
 
 impl Global for Services {}
 
-/// Call after `marka_volume::init` and `marka_capture_ui::init`.
+/// Call after `marka_volume::init`.
 pub fn init(cx: &mut App) {
     install(cx);
     button::bind_keys(cx);
     exclusive::register_panel(cx, "privacy", close_popover);
     read_mics(cx);
     marka_volume::observe_recordings(cx, read_mics).detach();
-    cx.observe(&marka_capture_ui::state(cx), |_, cx| read_mics(cx))
-        .detach();
     let users = watch();
     cx.spawn(async move |cx| {
         while let Ok(users) = users.recv().await {
@@ -69,8 +67,7 @@ fn install(cx: &mut App) {
 
 fn read_mics(cx: &mut App) {
     let mics = marka_volume::recordings(cx);
-    let recorder = marka_capture_ui::recorder_pid(cx);
-    state(cx).update(cx, |s, cx| s.set_mics(mics, recorder, cx));
+    state(cx).update(cx, |s, cx| s.set_mics(mics, cx));
 }
 
 /// Notifies when what [`button`] shows changes.

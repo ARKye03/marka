@@ -1,12 +1,14 @@
 //! Apps that open a camera themselves instead of asking PipeWire for it.
 
-use std::collections::HashSet;
+use std::collections::hash_map::Entry;
+use std::collections::{HashMap, HashSet};
 use std::ffi::OsStr;
 use std::fs;
 use std::io;
 use std::mem::MaybeUninit;
 use std::os::fd::OwnedFd;
 use std::path::{Path, PathBuf};
+use std::process::Command;
 use std::time::{Duration, Instant};
 
 use rustix::event::{PollFd, PollFlags, Timespec, poll};
@@ -26,7 +28,9 @@ fn stat(path: &Path) -> Option<Statx> {
     statx(CWD, path, AtFlags::STATX_DONT_SYNC, wanted).ok()
 }
 
-fn device_number(path: &Path) -> Option<(u32, u32)> {
+type DeviceNumber = (u32, u32);
+
+fn device_number(path: &Path) -> Option<DeviceNumber> {
     let stat = stat(path)?;
     let kind = FileType::from_raw_mode(stat.stx_mode.into());
     (kind == FileType::CharacterDevice).then_some((stat.stx_rdev_major, stat.stx_rdev_minor))
@@ -45,32 +49,67 @@ fn is_server_binary(exe: &Path, owner: u32) -> bool {
     }) && stat(exe).is_some_and(|s| s.stx_uid == owner)
 }
 
-/// The processes that have one of `devices` open. Those of other users can't be read.
-pub(crate) fn holders(proc: &Path, devices: &[PathBuf]) -> Vec<User> {
-    holders_except(proc, devices, 0)
+/// The session's own PipeWire processes. Anyone can run another copy of the same binaries.
+fn session_servers() -> Vec<u32> {
+    let output = Command::new("systemctl")
+        .args(["--user", "show", "--property=MainPID", "--value"])
+        .args(["pipewire.service", "wireplumber.service"])
+        .output();
+    match output {
+        Ok(output) => main_pids(&String::from_utf8_lossy(&output.stdout)),
+        Err(e) => {
+            log::debug!("privacy: cannot ask systemd for PipeWire's processes: {e}");
+            vec![]
+        }
+    }
 }
 
-/// Leaves out PipeWire's own processes, whose binaries belong to `owner`.
-fn holders_except(proc: &Path, devices: &[PathBuf], owner: u32) -> Vec<User> {
-    let devices: HashSet<_> = devices.iter().filter_map(|d| device_number(d)).collect();
+/// systemd prints 0 for a service that is not running.
+fn main_pids(output: &str) -> Vec<u32> {
+    let pids = output.lines().filter_map(|l| l.trim().parse().ok());
+    pids.filter(|pid| *pid != 0).collect()
+}
+
+#[derive(Default)]
+struct Scan {
+    users: Vec<User>,
+    /// The devices that some process, PipeWire's included, was seen to have open.
+    explained: HashSet<DeviceNumber>,
+}
+
+/// The processes that have one of `devices` open, without PipeWire's own, which are `servers` and
+/// run binaries that belong to `owner`. Processes of other users can't be read.
+fn scan(
+    proc: &Path,
+    devices: &HashSet<DeviceNumber>,
+    owner: u32,
+    servers: impl Fn() -> Vec<u32>,
+) -> Scan {
+    let mut explained = HashSet::new();
     let Ok(processes) = fs::read_dir(proc) else {
-        return vec![];
+        return Scan::default();
     };
-    processes
+    let users = processes
         .flatten()
         .filter_map(|process| {
             let pid = process.file_name().to_str()?.parse().ok()?;
-            let holds = fs::read_dir(process.path().join("fd"))
+            let held: HashSet<_> = fs::read_dir(process.path().join("fd"))
                 .ok()?
                 .flatten()
-                .any(|fd| device_number(&fd.path()).is_some_and(|n| devices.contains(&n)));
-            if !holds {
+                .filter_map(|fd| device_number(&fd.path()))
+                .filter(|n| devices.contains(n))
+                .collect();
+            if held.is_empty() {
                 return None;
             }
             let comm = fs::read(process.path().join("comm")).ok()?;
             let name = String::from_utf8_lossy(&comm).trim_end().to_string();
+            explained.extend(held);
             // These open the camera for an app, which PipeWire then reports.
-            if is_server_name(&name) && is_server_binary(&process.path().join("exe"), owner) {
+            if is_server_name(&name)
+                && is_server_binary(&process.path().join("exe"), owner)
+                && servers().contains(&pid)
+            {
                 return None;
             }
             Some(User {
@@ -80,7 +119,24 @@ fn holders_except(proc: &Path, devices: &[PathBuf], owner: u32) -> Vec<User> {
                 pid: Some(pid),
             })
         })
-        .collect()
+        .collect();
+    Scan { users, explained }
+}
+
+/// Stands for whoever has a camera open without a readable process that explains it.
+fn unknown_user() -> User {
+    User {
+        device: Device::Camera,
+        app_name: String::new(),
+        icon: None,
+        pid: None,
+    }
+}
+
+/// Whether the kernel counts no open camera at all for this one's driver.
+fn is_driver_idle((major, minor): DeviceNumber) -> bool {
+    let module = format!("/sys/dev/char/{major}:{minor}/device/driver/module/refcnt");
+    fs::read_to_string(module).is_ok_and(|count| count.trim() == "0")
 }
 
 struct Holder {
@@ -174,11 +230,16 @@ impl Tracker {
     }
 }
 
+struct Camera {
+    number: DeviceNumber,
+    opens: u32,
+}
+
 struct Cameras {
     dev: PathBuf,
     inotify: OwnedFd,
     dev_watch: i32,
-    watches: HashSet<i32>,
+    watches: HashMap<i32, Camera>,
 }
 
 fn is_camera(name: &str) -> bool {
@@ -196,7 +257,7 @@ impl Cameras {
             dev: dev.to_path_buf(),
             inotify,
             dev_watch,
-            watches: HashSet::new(),
+            watches: HashMap::new(),
         };
         cameras.add_new();
         Ok(cameras)
@@ -219,7 +280,14 @@ impl Cameras {
         for path in self.list() {
             let flags = WatchFlags::OPEN | WatchFlags::CLOSE;
             match inotify::add_watch(&self.inotify, &path, flags) {
-                Ok(watch) => added |= self.watches.insert(watch),
+                Ok(watch) => {
+                    if let (Entry::Vacant(entry), Some(number)) =
+                        (self.watches.entry(watch), device_number(&path))
+                    {
+                        entry.insert(Camera { number, opens: 0 });
+                        added = true;
+                    }
+                }
                 Err(e @ (Errno::ACCESS | Errno::NOENT)) => {
                     log::debug!("privacy: cannot watch {} yet: {e}", path.display());
                 }
@@ -253,8 +321,14 @@ impl Cameras {
             } else if flags.contains(ReadFlags::IGNORED) {
                 self.watches.remove(&event.wd());
             } else {
-                opened |= flags.contains(ReadFlags::OPEN);
-                closed |= flags.intersects(ReadFlags::CLOSE_WRITE | ReadFlags::CLOSE_NOWRITE);
+                let opens = flags.contains(ReadFlags::OPEN);
+                let closes = flags.intersects(ReadFlags::CLOSE_WRITE | ReadFlags::CLOSE_NOWRITE);
+                if let Some(camera) = self.watches.get_mut(&event.wd()) {
+                    camera.opens += u32::from(opens);
+                    camera.opens = camera.opens.saturating_sub(closes.into());
+                }
+                opened |= opens;
+                closed |= closes;
             }
         }
         let now = Instant::now();
@@ -266,6 +340,28 @@ impl Cameras {
             tracker.closed(now);
         }
         Ok(())
+    }
+
+    fn numbers(&self) -> HashSet<DeviceNumber> {
+        self.list()
+            .iter()
+            .filter_map(|d| device_number(d))
+            .collect()
+    }
+
+    /// The cameras that were opened and not closed since they are watched.
+    fn open(&mut self) -> HashSet<DeviceNumber> {
+        let present = self.numbers();
+        for camera in self.watches.values_mut().filter(|c| c.opens > 0) {
+            // inotify merges equal events in a row, so closes can be missing from the count.
+            if is_driver_idle(camera.number) {
+                camera.opens = 0;
+            }
+        }
+        let open = self.watches.values().filter(|c| c.opens > 0);
+        open.map(|c| c.number)
+            .filter(|n| present.contains(n))
+            .collect()
     }
 
     fn wait(&self, until: Option<Instant>) -> io::Result<()> {
@@ -289,16 +385,26 @@ pub(crate) fn run(tx: Sender<Update>) {
 }
 
 fn follow(dev: &Path, proc: &Path, hold: Duration, tx: &Sender<Update>) -> io::Result<()> {
+    let look = |cameras: &Cameras| scan(proc, &cameras.numbers(), 0, session_servers);
     let (mut cameras, now) = (Cameras::watch(dev)?, Instant::now());
-    let mut tracker = Tracker::new(hold, now, holders(proc, &cameras.list()));
+    let mut tracker = Tracker::new(hold, now, look(&cameras).users);
     let mut last = None;
     loop {
         cameras.read_events(&mut tracker)?;
         let now = Instant::now();
         if tracker.take_due(now) {
-            let found = holders(proc, &cameras.list());
+            let before = cameras.open();
+            let Scan {
+                mut users,
+                explained,
+            } = look(&cameras);
             cameras.read_events(&mut tracker)?;
-            tracker.scanned(now, found);
+            // One closed during the scan is no mystery.
+            let after = cameras.open();
+            if before.intersection(&after).any(|n| !explained.contains(n)) {
+                users.push(unknown_user());
+            }
+            tracker.scanned(now, users);
         }
         let users = tracker.users();
         if last.as_ref() != Some(&users) {
@@ -346,12 +452,14 @@ mod tests {
     const VIDEO0: &str = "/dev/full";
     const VIDEO1: &str = "/dev/zero";
 
-    fn scan(proc: &TempDir) -> Vec<User> {
-        scan_trusting(proc, 0)
+    fn holders(proc: &TempDir) -> Vec<User> {
+        holders_except(proc, 0, &[])
     }
 
-    fn scan_trusting(proc: &TempDir, owner: u32) -> Vec<User> {
-        let mut users = holders_except(proc.path(), &[VIDEO0.into(), VIDEO1.into()], owner);
+    fn holders_except(proc: &TempDir, owner: u32, servers: &[u32]) -> Vec<User> {
+        let devices = [VIDEO0, VIDEO1].map(|d| device_number(d.as_ref()).unwrap());
+        let scan = scan(proc.path(), &devices.into(), owner, || servers.to_vec());
+        let mut users = scan.users;
         users.sort_by_key(|u| u.pid);
         users
     }
@@ -368,7 +476,7 @@ mod tests {
             &[(3, VIDEO0.as_ref()), (4, VIDEO1.as_ref())],
         );
         process(proc.path(), 12, "vim", &[(0, null)]);
-        assert_eq!(scan(&proc), [user(10, "zoom"), user(11, "ffmpeg")]);
+        assert_eq!(holders(&proc), [user(10, "zoom"), user(11, "ffmpeg")]);
     }
 
     #[test]
@@ -380,10 +488,9 @@ mod tests {
         let file = proc.path().join("video0");
         File::create(&file).unwrap();
         process(proc.path(), 11, "vim", &[(7, &file)]);
-        assert_eq!(scan(&proc), [user(10, "zoom")]);
-
-        let devices = [file, proc.path().join("missing")];
-        assert_eq!(holders(proc.path(), &devices), [], "not a device");
+        assert_eq!(holders(&proc), [user(10, "zoom")]);
+        assert_eq!(device_number(&file), None, "not a device");
+        assert_eq!(device_number(&proc.path().join("missing")), None);
     }
 
     /// Adds a process that runs `exe` and has a camera open. Returns who owns `exe`.
@@ -396,13 +503,32 @@ mod tests {
     }
 
     #[test]
-    fn pipewire_is_never_a_holder() {
+    fn the_sessions_pipewire_is_never_a_holder() {
         let proc = TempDir::new().unwrap();
         server(&proc, 10, "pipewire", "pipewire");
         // How the link reads after an update replaced the running binary.
         server(&proc, 11, "pipewire", "pipewire (deleted)");
         let owner = server(&proc, 12, "wireplumber", "wireplumber");
-        assert_eq!(scan_trusting(&proc, owner), []);
+        assert_eq!(holders_except(&proc, owner, &[10, 11, 12]), []);
+    }
+
+    #[test]
+    fn another_copy_of_pipewire_is_reported() {
+        let proc = TempDir::new().unwrap();
+        server(&proc, 10, "pipewire", "pipewire");
+        server(&proc, 11, "pipewire", "pipewire (deleted)");
+        let owner = server(&proc, 12, "wireplumber", "wireplumber");
+        assert_eq!(
+            holders_except(&proc, owner, &[10]),
+            [user(11, "pipewire"), user(12, "wireplumber")]
+        );
+    }
+
+    #[test]
+    fn a_service_that_is_not_running_has_no_pid() {
+        assert_eq!(main_pids("834\n\n835\n"), [834, 835]);
+        assert_eq!(main_pids("0\n\n835\n"), [835]);
+        assert!(main_pids("").is_empty());
     }
 
     #[test]
@@ -412,12 +538,12 @@ mod tests {
         server(&proc, 11, "spy", "pipewire");
         process(proc.path(), 12, "pipewire", &[(7, VIDEO0.as_ref())]);
         let all = [user(10, "pipewire"), user(11, "spy"), user(12, "pipewire")];
-        assert_eq!(scan_trusting(&proc, owner), all);
+        assert_eq!(holders_except(&proc, owner, &[10, 11, 12]), all);
 
         let proc = TempDir::new().unwrap();
         let owner = server(&proc, 10, "pipewire", "pipewire");
         assert_eq!(
-            scan_trusting(&proc, owner + 1),
+            holders_except(&proc, owner + 1, &[10]),
             [user(10, "pipewire")],
             "someone else's file"
         );
@@ -433,7 +559,7 @@ mod tests {
         fs::remove_file(proc.path().join("12/comm")).unwrap();
         process(proc.path(), 13, "zoom", &[(7, VIDEO0.as_ref())]);
         fs::write(proc.path().join("uptime"), "1").unwrap();
-        assert_eq!(scan(&proc), [user(13, "zoom")]);
+        assert_eq!(holders(&proc), [user(13, "zoom")]);
     }
 
     /// A tracker on a clock that the test moves, with the apps that hold a camera right now.
@@ -647,6 +773,32 @@ mod tests {
 
         drop(rx);
         drop(File::open(camera(0)).unwrap());
+        thread.join().unwrap().unwrap();
+    }
+
+    #[test]
+    fn a_camera_held_by_a_process_that_cannot_be_read_has_an_unknown_user() {
+        let (dev, proc) = (TempDir::new().unwrap(), TempDir::new().unwrap());
+        let camera = dev.path().join("video0");
+        // Not a device the other tests open.
+        symlink("/dev/random", &camera).unwrap();
+        let (tx, rx) = unbounded();
+        let (dev_path, proc_path) = (dev.path().to_path_buf(), proc.path().to_path_buf());
+        let hold = Duration::from_millis(50);
+        let thread = std::thread::spawn(move || follow(&dev_path, &proc_path, hold, &tx));
+        assert_eq!(next(&rx), []);
+
+        let hidden = File::open(&camera).unwrap();
+        assert_eq!(next(&rx), [unknown_user()]);
+        drop(hidden);
+        assert_eq!(next(&rx), []);
+
+        process(proc.path(), 10, "zoom", &[(7, &camera)]);
+        let _held = File::open(&camera).unwrap();
+        assert_eq!(next(&rx), [user(10, "zoom")], "explained");
+
+        drop(rx);
+        drop(File::open(&camera).unwrap());
         thread.join().unwrap().unwrap();
     }
 }
