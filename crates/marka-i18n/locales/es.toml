@@ -123,6 +123,12 @@ off_in_h = "Se apaga en {h} h"
 off_in_h_min = "Se apaga en {h} h {m} min"
 turn_off = "Desactivar"
 
+[privacy]
+mic = "Micrófono"
+camera = "Cámara"
+screen = "Pantalla"
+unknown_app = "Aplicación desconocida"
+
 [tray]
 loading = "Cargando..."
 menu_unavailable = "Menú no disponible"
@@ -143,6 +149,23 @@ clip_placeholder = "Busca en el portapapeles"
 section_math = "CÁLCULO"
 section_apps = "APLICACIONES"
 section_files = "ARCHIVOS"
+section_modes = "MODOS"
+section_windows = "VENTANAS"
+section_emoji = "EMOJIS"
+mode_clipboard = "Historial del portapapeles"
+mode_windows = "Ventanas abiertas"
+mode_emoji = "Emojis"
+windows_placeholder = "Busca en las ventanas abiertas"
+windows_unavailable = "Ventanas no disponibles"
+emoji_placeholder = "Busca emojis"
+unit_week = "sem"
+unit_year = "a"
+unit_cup = "tza"
+unit_teaspoon = "cdta"
+unit_tablespoon = "cda"
+rates_fetching = "Descargando tipos de cambio"
+rates_unavailable = "Tipos de cambio no disponibles"
+workspace = "Espacio de trabajo {n}"
 group_pinned = "FIJADOS"
 group_recent = "RECIENTES"
 clip_all = "Todo"
@@ -435,6 +458,15 @@ recorder_killed = "wl-screenrec no se detuvo; se forzó el cierre"
 
 [lock]
 default_message = "Escribe tu contraseña para desbloquear"
+
+[sysmonitor]
+title = "Monitor del sistema"
+cpu = "CPU"
+memory = "Memoria"
+swap = "Intercambio"
+network = "Red"
+download = "Descarga"
+upload = "Subida"
 
 [calendar]
 all_day = "Todo el día"

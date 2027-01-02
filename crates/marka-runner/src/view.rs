@@ -1,3 +1,4 @@
+use std::io;
 use std::ops::Range;
 use std::path::PathBuf;
 use std::sync::Arc;
@@ -14,8 +15,10 @@ use gpui::{
     px, size, svg,
 };
 use image::{Frame, RgbaImage};
-use marka_apps::{Ranker, icons};
-use marka_i18n::{Msg, tr};
+use marka_apps::{Matcher, Ranker, icons};
+use marka_compositor::{Action, Window as CompWindow};
+use marka_emoji::Emoji;
+use marka_i18n::{Lang, Msg, tr, trf};
 use marka_search::{ResultIcon, SearchResult};
 use marka_system::{
     ClipState, Clipboard, bounded,
@@ -28,15 +31,19 @@ use marka_ui::{
 };
 use smol::stream::StreamExt;
 
-use crate::clip::mode::{ClipOrigin, EscAction, on_escape, strip_prefix};
 use crate::clip::model::{CLIP_WIDTH, Filter, clip_height};
 use crate::clip::page::{
     BUS_TIMEOUT, ClipPage, PANE_W, PageState, Source, fetch, pane_height, start_and_wait,
 };
 use crate::clip::preview::{self, Body};
 use crate::clip::view as clip_view;
-use crate::model::{ENTRY_H, HEADER_H, LIST_PAD, MAX_FILES, ROW_H, Row, RunnerModel, Section};
-use crate::services::{AppIndex, ClipClient, Services, launch_app};
+use crate::mode::{EscAction, ModeId, Origin, on_escape, split_prefix};
+use crate::model::{
+    ENTRY_H, HEADER_H, LIST_PAD, MAX_FILES, ROW_H, Row, RunnerModel, Section, currency_query,
+};
+use crate::rates::{self, RateStore};
+use crate::services::{AppIndex, ClipClient, OpenWindows, Services, launch_app};
+use crate::windows::{self, WindowEntry};
 use marka_ui::input::{Backspace, Changed, Delete, Left, Right, TextInput};
 
 actions!(
@@ -51,6 +58,8 @@ const CLIP_CONTEXT: &str = "RunnerClip";
 const CLIP_KEY_CONTEXT: &str = "Runner RunnerClip";
 const WIDTH: f32 = 600.;
 const ICON_SIZE: f32 = 32.;
+const EMOJI_SIZE: f32 = 24.;
+const MAX_EMOJI: usize = 50;
 const DEBOUNCE: Duration = Duration::from_millis(150);
 const FALLBACK_DISPLAY_H: f32 = 1080.;
 const APP_ICON: &str = "icons/apps.svg";
@@ -74,18 +83,34 @@ pub(crate) fn bind_keys(cx: &mut App) {
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Start {
     Search,
-    Clipboard,
+    Mode(ModeId),
 }
 
 enum Mode {
     Search,
     Clipboard(Box<ClipPage>),
+    Windows(WindowsPage),
+    Emoji(Origin),
+}
+
+struct WindowsPage {
+    origin: Origin,
+    list: WindowList,
+    latest_in_use: bool,
+    _fetch: Option<Task<()>>,
+}
+
+enum WindowList {
+    Loading,
+    /// Every open window, most recent first; the model's rows are the ones that match.
+    Ready(Vec<Arc<WindowEntry>>),
+    Unavailable,
 }
 
 fn initial_dims(start: Start, cx: &App) -> (f32, f32) {
     match start {
-        Start::Search => (WIDTH, ENTRY_H),
-        Start::Clipboard => (
+        Start::Search | Start::Mode(ModeId::Windows | ModeId::Emoji) => (WIDTH, ENTRY_H),
+        Start::Mode(ModeId::Clipboard) => (
             CLIP_WIDTH,
             clip_height() + 2. * cx.theme().shape.border_width,
         ),
@@ -155,7 +180,7 @@ pub struct Runner {
     dims: (f32, f32),
     opened_at: Option<Instant>,
     edited_at: Option<Instant>,
-    _subscriptions: [Subscription; 2],
+    _subscriptions: [Subscription; 3],
 }
 
 impl Runner {
@@ -175,6 +200,11 @@ impl Runner {
         let theme_sub = cx.observe_global_in::<Theme>(window, |this, window, cx| {
             this.after_change(window, cx);
         });
+        let rates_sub = cx.observe_global_in::<RateStore>(window, |this, window, cx| {
+            if this.model.set_rates(rates::state(cx)) {
+                this.after_change(window, cx);
+            }
+        });
         window.focus(&input.focus_handle(cx), cx);
         let mut this = Self {
             input,
@@ -187,18 +217,18 @@ impl Runner {
             dims,
             opened_at: Some(received),
             edited_at: None,
-            _subscriptions: [sub, theme_sub],
+            _subscriptions: [sub, theme_sub, rates_sub],
         };
         match start {
             Start::Search => this.requery(window, cx),
-            Start::Clipboard => this.enter_clipboard(ClipOrigin::Keybind, window, cx),
+            Start::Mode(mode) => this.enter_mode(mode, Origin::Keybind, window, cx),
         }
         this
     }
 
     fn on_input_changed(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if self.is_clipboard() {
-            let content = self.input.read(cx).content().to_owned();
+        let content = self.input.read(cx).content().to_owned();
+        if let Some(mode) = self.mode_id() {
             if let Some(rest) = content.strip_prefix(' ') {
                 self.input.update(cx, |input, cx| {
                     input.reset(window, cx);
@@ -206,13 +236,16 @@ impl Runner {
                 });
                 return;
             }
-            self.refresh_clip(window, cx);
+            match mode {
+                ModeId::Clipboard => self.refresh_clip(window, cx),
+                ModeId::Windows => self.filter_windows(window, cx),
+                ModeId::Emoji => self.find_emoji(window, cx),
+            }
             return;
         }
-        let content = self.input.read(cx).content().to_owned();
-        match strip_prefix(&content) {
-            Some(rest) => {
-                self.enter_clipboard(ClipOrigin::Prefix, window, cx);
+        match split_prefix(&content) {
+            Some((mode, rest)) => {
+                self.enter_mode(mode, Origin::Prefix, window, cx);
                 self.input.update(cx, |input, cx| {
                     input.reset(window, cx);
                     if !rest.is_empty() {
@@ -224,41 +257,84 @@ impl Runner {
         }
     }
 
+    /// `None` while search is showing.
+    pub(crate) fn mode_id(&self) -> Option<ModeId> {
+        match self.mode {
+            Mode::Search => None,
+            Mode::Clipboard(_) => Some(ModeId::Clipboard),
+            Mode::Windows(_) => Some(ModeId::Windows),
+            Mode::Emoji(_) => Some(ModeId::Emoji),
+        }
+    }
+
     pub(crate) fn is_clipboard(&self) -> bool {
-        matches!(self.mode, Mode::Clipboard(_))
+        self.mode_id() == Some(ModeId::Clipboard)
+    }
+
+    /// The origin of the mode showing; `None` while search is showing.
+    fn origin(&self) -> Option<Origin> {
+        match &self.mode {
+            Mode::Search => None,
+            Mode::Clipboard(page) => Some(page.origin),
+            Mode::Windows(page) => Some(page.origin),
+            Mode::Emoji(origin) => Some(*origin),
+        }
     }
 
     fn clip(&self) -> Option<&ClipPage> {
         match &self.mode {
             Mode::Clipboard(page) => Some(page),
-            Mode::Search => None,
+            Mode::Search | Mode::Windows(_) | Mode::Emoji(_) => None,
         }
     }
 
     fn clip_mut(&mut self) -> Option<&mut ClipPage> {
         match &mut self.mode {
             Mode::Clipboard(page) => Some(page),
-            Mode::Search => None,
+            Mode::Search | Mode::Windows(_) | Mode::Emoji(_) => None,
         }
     }
 
-    pub(crate) fn enter_clipboard(
+    pub(crate) fn enter_mode(
         &mut self,
-        origin: ClipOrigin,
+        mode: ModeId,
+        origin: Origin,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
         self.file_search = None;
-        self.input.update(cx, |input, cx| {
-            input.set_placeholder(tr(Msg::RunnerClipPlaceholder), cx)
-        });
-        let mut page = ClipPage::new(origin);
-        page.changes = Some(self.watch_clip(window, cx));
-        self.mode = Mode::Clipboard(Box::new(page));
+        self.release_clip(window);
+        // A half-typed mode prefix is not something to search for in the mode.
+        if origin == Origin::Keybind
+            && self.mode_id().is_none()
+            && self.input.read(cx).content().trim_start().starts_with(':')
+        {
+            self.input.update(cx, |input, cx| input.reset(window, cx));
+        }
+        let placeholder = match mode {
+            ModeId::Clipboard => {
+                let mut page = ClipPage::new(origin);
+                page.changes = Some(self.watch_clip(window, cx));
+                self.mode = Mode::Clipboard(Box::new(page));
+                tr(Msg::RunnerClipPlaceholder)
+            }
+            ModeId::Windows => {
+                self.mode = Mode::Windows(self.fetch_windows(origin, window, cx));
+                self.model.set_rows("", Section::Windows, Vec::new());
+                tr(Msg::RunnerWindowsPlaceholder)
+            }
+            ModeId::Emoji => {
+                self.mode = Mode::Emoji(origin);
+                self.find_emoji(window, cx);
+                tr(Msg::RunnerEmojiPlaceholder)
+            }
+        };
+        self.input
+            .update(cx, |input, cx| input.set_placeholder(placeholder, cx));
         self.after_change(window, cx);
     }
 
-    fn leave_clipboard(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    fn leave_mode(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.release_clip(window);
         self.mode = Mode::Search;
         self.input.update(cx, |input, cx| {
@@ -266,6 +342,106 @@ impl Runner {
         });
         self.input.update(cx, |input, cx| input.reset(window, cx));
         self.requery(window, cx);
+    }
+
+    fn fetch_windows(
+        &self,
+        origin: Origin,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> WindowsPage {
+        let Some(access) = cx.global::<Services>().windows.clone() else {
+            return WindowsPage {
+                origin,
+                list: WindowList::Unavailable,
+                latest_in_use: true,
+                _fetch: None,
+            };
+        };
+        let found = (access.list)(cx);
+        WindowsPage {
+            origin,
+            list: WindowList::Loading,
+            latest_in_use: true,
+            _fetch: Some(cx.spawn_in(window, async move |this, cx| {
+                let found = found.await;
+                let _ = this.update_in(cx, |this, window, cx| this.set_windows(found, window, cx));
+            })),
+        }
+    }
+
+    fn set_windows(
+        &mut self,
+        found: io::Result<OpenWindows>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Mode::Windows(page) = &mut self.mode else {
+            return;
+        };
+        page.list = match found {
+            Ok((found, active_workspace)) => {
+                let matcher = Matcher::new(&cx.global::<AppIndex>().apps);
+                let found = windows::order(found);
+                page.latest_in_use = windows::in_use(found.first(), active_workspace);
+                let entries = found.into_iter().map(|window| {
+                    let app = matcher.lookup(&window.class, &window.initial_class);
+                    Arc::new(WindowEntry { window, app })
+                });
+                WindowList::Ready(entries.collect())
+            }
+            Err(e) => {
+                log::warn!("runner: list windows: {e}");
+                WindowList::Unavailable
+            }
+        };
+        self.filter_windows(window, cx);
+    }
+
+    fn filter_windows(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if let Mode::Windows(WindowsPage {
+            list: WindowList::Ready(entries),
+            latest_in_use,
+            ..
+        }) = &self.mode
+        {
+            let query = self.input.read(cx).content();
+            let rows: Vec<_> = entries
+                .iter()
+                .filter(|e| {
+                    let app_name = e.app.as_ref().map(|app| app.name.as_str());
+                    windows::matches(&e.window, app_name, query)
+                })
+                .cloned()
+                .map(Row::Window)
+                .collect();
+            let selected = windows::initial(rows.len(), query, *latest_in_use);
+            self.model.set_rows(query, Section::Windows, rows);
+            self.model.select(selected);
+        }
+        self.after_change(window, cx);
+    }
+
+    fn find_emoji(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let query = self.input.read(cx).content();
+        let found = marka_emoji::search(query, MAX_EMOJI);
+        let rows = found.into_iter().map(Row::Emoji).collect();
+        self.model.set_rows(query, Section::Emoji, rows);
+        self.after_change(window, cx);
+    }
+
+    /// Shown in place of the rows.
+    fn message(&self) -> Option<&'static str> {
+        let answered = match &self.mode {
+            Mode::Search | Mode::Clipboard(_) => false,
+            Mode::Windows(page) => match page.list {
+                WindowList::Unavailable => return Some(tr(Msg::RunnerWindowsUnavailable)),
+                WindowList::Loading => false,
+                WindowList::Ready(_) => true,
+            },
+            Mode::Emoji(_) => true,
+        };
+        (answered && self.model.rows().is_empty()).then(|| tr(Msg::RunnerNoMatches))
     }
 
     /// Connects once, then refreshes on every daemon change until the page is dropped.
@@ -601,14 +777,29 @@ impl Runner {
 
     fn requery(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let text = self.input.read(cx).content().to_owned();
+        // Replacing the task drops (cancels) any pending search.
+        self.file_search = None;
+        let query = text.trim();
+        if query.starts_with(':') {
+            let modes = ModeId::ALL
+                .iter()
+                .filter(|mode| mode.prefix().starts_with(query))
+                .map(|&mode| Row::Mode(mode))
+                .collect();
+            self.model.set_rows(query, Section::Modes, modes);
+            self.after_change(window, cx);
+            return;
+        }
+        if currency_query(query).is_some() {
+            rates::request(cx);
+            self.model.set_rates(rates::state(cx));
+        }
         let services = cx.global::<Services>();
         let index = cx.global::<AppIndex>();
         self.model
             .set_query(&text, &index.apps, &mut self.ranker, &services.counts);
         let provider = services.provider.clone();
 
-        // Replacing the task drops (cancels) any pending search.
-        self.file_search = None;
         if self.model.wants_file_search()
             && let Some(provider) = provider
         {
@@ -667,6 +858,10 @@ impl Runner {
         let border = 2. * cx.theme().shape.border_width;
         let dims = match self.mode {
             Mode::Search => (WIDTH, self.model.panel_height() + border),
+            Mode::Windows(_) | Mode::Emoji(_) if self.message().is_some() => {
+                (WIDTH, ENTRY_H + 2. * LIST_PAD + ROW_H + border)
+            }
+            Mode::Windows(_) | Mode::Emoji(_) => (WIDTH, self.model.panel_height() + border),
             Mode::Clipboard(_) => (CLIP_WIDTH, clip_height() + border),
         };
         if dims != self.dims {
@@ -726,15 +921,15 @@ impl Runner {
     }
 
     fn close(&mut self, _: &Close, window: &mut Window, cx: &mut Context<Self>) {
-        match self.clip().map(|p| on_escape(p.origin)) {
-            Some(EscAction::BackToSearch) => self.leave_clipboard(window, cx),
+        match self.origin().map(on_escape) {
+            Some(EscAction::BackToSearch) => self.leave_mode(window, cx),
             _ => self.close_runner(window, cx),
         }
     }
 
     fn backspace_on_empty(&mut self, _: &Backspace, window: &mut Window, cx: &mut Context<Self>) {
         if self.input.read(cx).content().is_empty() {
-            self.leave_clipboard(window, cx);
+            self.leave_mode(window, cx);
             cx.stop_propagation();
         }
     }
@@ -758,6 +953,20 @@ impl Runner {
             return;
         };
         match row {
+            Row::Mode(mode) => {
+                self.enter_mode(mode, Origin::Prefix, window, cx);
+                self.input.update(cx, |input, cx| input.reset(window, cx));
+                return;
+            }
+            Row::Window(entry) => {
+                let access = cx.global::<Services>().windows.clone();
+                self.close_runner(window, cx);
+                if let Some(access) = access {
+                    (access.sink)(Action::FocusWindow(entry.window.id.clone()), cx);
+                }
+                return;
+            }
+            Row::NoRates(_) => return,
             Row::App(app) => launch_app(cx, app),
             Row::File(file) => {
                 if let Some(provider) = cx.global::<Services>().provider.clone() {
@@ -770,9 +979,13 @@ impl Runner {
                     .detach();
                 }
             }
-            Row::Math { value } => {
+            Row::Math { value, .. } => {
                 cx.write_clipboard(ClipboardKind::Standard, ClipboardItem::new_string(value))
             }
+            Row::Emoji(emoji) => cx.write_clipboard(
+                ClipboardKind::Standard,
+                ClipboardItem::new_string(emoji.text.to_owned()),
+            ),
         }
         self.close_runner(window, cx);
     }
@@ -793,9 +1006,14 @@ impl Runner {
             (p.foreground, p.muted_foreground)
         };
         let (icon, name, secondary): (AnyElement, SharedString, Option<SharedString>) = match row {
-            Row::Math { value } => (
+            Row::Math { label, note, .. } => (
                 div().size(px(ICON_SIZE)).flex_none().into_any_element(),
-                format!("= {value}").into(),
+                format!("= {label}").into(),
+                note.clone().map(Into::into),
+            ),
+            Row::NoRates(reason) => (
+                div().size(px(ICON_SIZE)).flex_none().into_any_element(),
+                (*reason).into(),
                 None,
             ),
             Row::App(app) => (
@@ -821,6 +1039,37 @@ impl Runner {
                 ),
                 file.name.clone().into(),
                 Some(file.description.clone().into()).filter(|s: &SharedString| !s.is_empty()),
+            ),
+            Row::Mode(mode) => (
+                row_icon(RowIcon::Fallback, mode.icon(), text),
+                mode.prefix().into(),
+                Some(mode.description().into()),
+            ),
+            Row::Window(entry) => (
+                row_icon(
+                    entry
+                        .app
+                        .as_ref()
+                        .and_then(|app| app.icon.clone())
+                        .map_or(RowIcon::Fallback, RowIcon::Path),
+                    APP_ICON,
+                    text,
+                ),
+                window_title(&entry.window),
+                Some(window_detail(entry)).filter(|s| !s.is_empty()),
+            ),
+            Row::Emoji(emoji) => (
+                div()
+                    .size(px(ICON_SIZE))
+                    .flex_none()
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .text_size(px(EMOJI_SIZE))
+                    .child(emoji.text)
+                    .into_any_element(),
+                emoji_name(emoji).into(),
+                None,
             ),
         };
         div()
@@ -881,7 +1130,9 @@ impl Render for Runner {
         }
 
         let t = cx.theme().clone();
+        let mode = self.mode_id();
         let clip = self.is_clipboard();
+        let message = self.message();
         let mut list: Vec<AnyElement> = Vec::new();
         if !clip {
             let sections = self.model.sections();
@@ -907,9 +1158,11 @@ impl Render for Runner {
             .on_action(cx.listener(Self::activate))
             .on_action(cx.listener(Self::close))
             .on_action(cx.listener(Self::clear))
+            .when(mode.is_some(), |d| {
+                d.capture_action(cx.listener(Self::backspace_on_empty))
+            })
             .when(clip, |d| {
                 d.on_action(cx.listener(Self::delete_selected))
-                    .capture_action(cx.listener(Self::backspace_on_empty))
                     .capture_action(cx.listener(Self::filter_left))
                     .capture_action(cx.listener(Self::filter_right))
                     .on_action(cx.listener(Self::toggle_pin))
@@ -931,10 +1184,27 @@ impl Render for Runner {
                     .items_center()
                     .px(px(t.shape.gap * 1.5))
                     .text_lg()
-                    .when(clip, |d| d.child(clip_view::chip(&t)))
+                    .when_some(mode, |d, mode| {
+                        let label = match mode {
+                            ModeId::Clipboard => tr(Msg::QuickmenuClipboard),
+                            ModeId::Windows | ModeId::Emoji => mode.description(),
+                        };
+                        d.child(clip_view::chip(&t, label))
+                    })
                     .child(self.input.clone()),
             )
             .children(page)
+            .when_some(message, |d, text| {
+                d.child(
+                    div()
+                        .flex_1()
+                        .flex()
+                        .items_center()
+                        .justify_center()
+                        .text_color(t.palette.muted_foreground)
+                        .child(text),
+                )
+            })
             .when(!list.is_empty(), |d| {
                 d.child(
                     div()
@@ -962,6 +1232,9 @@ fn section_header(section: Section, t: &Theme) -> AnyElement {
         Section::Math => tr(Msg::RunnerSectionMath),
         Section::Apps => tr(Msg::RunnerSectionApps),
         Section::Files => tr(Msg::RunnerSectionFiles),
+        Section::Modes => tr(Msg::RunnerSectionModes),
+        Section::Windows => tr(Msg::RunnerSectionWindows),
+        Section::Emoji => tr(Msg::RunnerSectionEmoji),
     };
     div()
         .h(px(HEADER_H))
@@ -973,6 +1246,38 @@ fn section_header(section: Section, t: &Theme) -> AnyElement {
         .text_color(t.palette.muted_foreground)
         .child(label)
         .into_any_element()
+}
+
+fn emoji_name(emoji: &Emoji) -> &'static str {
+    match marka_i18n::current() {
+        Lang::En => emoji.name_en,
+        Lang::Es => emoji.name_es,
+    }
+}
+
+fn window_title(window: &CompWindow) -> SharedString {
+    if window.title.is_empty() {
+        tr(Msg::OverviewUntitled).into()
+    } else {
+        window.title.clone().into()
+    }
+}
+
+/// App name and workspace.
+fn window_detail(entry: &WindowEntry) -> SharedString {
+    let app = entry
+        .app
+        .as_ref()
+        .map_or(&entry.window.class, |app| &app.name);
+    // Special workspaces and ones on another fht monitor have no number the user knows.
+    let workspace = (entry.window.workspace > 0)
+        .then(|| trf(Msg::RunnerWorkspace, &[("n", &entry.window.workspace)]));
+    let parts: Vec<&str> = [Some(app.as_str()), workspace.as_deref()]
+        .into_iter()
+        .flatten()
+        .filter(|s| !s.is_empty())
+        .collect();
+    parts.join(" · ").into()
 }
 
 fn row_icon(icon: RowIcon, fallback: &'static str, color: Hsla) -> AnyElement {
@@ -1052,7 +1357,15 @@ pub(crate) fn file_icon(icon: &ResultIcon) -> RowIcon {
 mod tests {
     use super::*;
 
+    use std::cell::RefCell;
+    use std::rc::Rc;
+
     use gpui::{TestAppContext, VisualTestContext};
+    use marka_apps::AppEntry;
+    use marka_i18n::with_lang;
+
+    use crate::services::WindowAccess;
+    use crate::windows::window;
 
     fn runner(cx: &mut TestAppContext, start: Start) -> (Entity<Runner>, VisualTestContext) {
         cx.update(|cx| {
@@ -1081,7 +1394,7 @@ mod tests {
             services.clip = ClipClient::Failed;
             cx.set_global(services);
             cx.set_global(AppIndex::default());
-            let opening = open_runner(Instant::now(), Start::Clipboard, cx);
+            let opening = open_runner(Instant::now(), Start::Mode(ModeId::Clipboard), cx);
             // `open_runner` resets `Failed`, and the window would then connect to the real bus.
             cx.global_mut::<Services>().clip = ClipClient::Failed;
             theme.shape.border_width += 4.;
@@ -1093,11 +1406,11 @@ mod tests {
         let height = cx
             .update_window(handle.into(), |_, window, _| window.bounds().size.height)
             .unwrap();
-        let expected = cx.update(|cx| initial_dims(Start::Clipboard, cx).1);
+        let expected = cx.update(|cx| initial_dims(Start::Mode(ModeId::Clipboard), cx).1);
         assert_eq!(height, px(expected));
     }
 
-    fn origin(runner: &Entity<Runner>, cx: &mut VisualTestContext) -> Option<ClipOrigin> {
+    fn origin(runner: &Entity<Runner>, cx: &mut VisualTestContext) -> Option<Origin> {
         runner.read_with(cx, |r, _| r.clip().map(|p| p.origin))
     }
 
@@ -1110,7 +1423,7 @@ mod tests {
         let (runner, mut cx) = runner(cx, Start::Search);
         let cx = &mut cx;
         cx.simulate_input(":c foo");
-        assert_eq!(origin(&runner, cx), Some(ClipOrigin::Prefix));
+        assert_eq!(origin(&runner, cx), Some(Origin::Prefix));
         assert_eq!(content(&runner, cx), "foo");
     }
 
@@ -1130,26 +1443,527 @@ mod tests {
         let (runner, mut cx) = runner(cx, Start::Search);
         let cx = &mut cx;
         runner.update_in(cx, |r, window, cx| {
-            r.enter_clipboard(ClipOrigin::Keybind, window, cx)
+            r.enter_mode(ModeId::Clipboard, Origin::Keybind, window, cx)
         });
         cx.simulate_input("a");
         cx.dispatch_action(Backspace);
-        assert_eq!(origin(&runner, cx), Some(ClipOrigin::Keybind));
+        assert_eq!(origin(&runner, cx), Some(Origin::Keybind));
         assert_eq!(content(&runner, cx), "");
         cx.dispatch_action(Backspace);
         assert_eq!(origin(&runner, cx), None);
     }
 
+    fn set_apps(cx: &mut VisualTestContext) {
+        let app = AppEntry {
+            id: "calc".into(),
+            name: "Calc".into(),
+            generic_name: None,
+            comment: None,
+            keywords: Vec::new(),
+            exec: vec!["calc".into()],
+            icon_name: None,
+            icon: None,
+            terminal: false,
+            path: None,
+            startup_wm_class: None,
+            actions: Vec::new(),
+            action: None,
+        };
+        cx.update(|_, cx| {
+            cx.set_global(AppIndex {
+                apps: vec![Arc::new(app)],
+            })
+        });
+    }
+
+    fn rows(runner: &Entity<Runner>, cx: &mut VisualTestContext) -> Vec<Row> {
+        runner.read_with(cx, |r, _| r.model.rows().to_vec())
+    }
+
+    #[gpui::test]
+    fn colon_lists_the_modes(cx: &mut TestAppContext) {
+        let (runner, mut cx) = runner(cx, Start::Search);
+        let cx = &mut cx;
+        set_apps(cx);
+        cx.simulate_input(":");
+        let modes: Vec<_> = ModeId::ALL.iter().copied().map(Row::Mode).collect();
+        assert_eq!(rows(&runner, cx), modes);
+        assert_eq!(runner.read_with(cx, |r, _| r.mode_id()), None);
+    }
+
+    #[gpui::test]
+    fn colon_list_filters(cx: &mut TestAppContext) {
+        let (runner, mut cx) = runner(cx, Start::Search);
+        let cx = &mut cx;
+        set_apps(cx);
+        cx.simulate_input(":z");
+        assert_eq!(rows(&runner, cx), []);
+        cx.dispatch_action(Backspace);
+        assert_eq!(rows(&runner, cx).len(), ModeId::ALL.len());
+        cx.dispatch_action(Backspace);
+        assert!(matches!(rows(&runner, cx)[..], [Row::App(_)]));
+    }
+
+    #[gpui::test]
+    fn choosing_a_mode_enters_it(cx: &mut TestAppContext) {
+        let (runner, mut cx) = runner(cx, Start::Search);
+        let cx = &mut cx;
+        cx.simulate_input(":");
+        cx.dispatch_action(Activate);
+        assert_eq!(origin(&runner, cx), Some(Origin::Prefix));
+        assert_eq!(content(&runner, cx), "");
+        cx.dispatch_action(Close);
+        assert_eq!(origin(&runner, cx), None);
+        assert_eq!(cx.update(|_, cx| cx.windows().len()), 1);
+    }
+
+    type Sent = Rc<RefCell<Vec<Action>>>;
+    type Reply = io::Result<Vec<CompWindow>>;
+
+    /// A runner whose window list arrives when the test sends it.
+    fn windows_runner(
+        cx: &mut TestAppContext,
+    ) -> (
+        Entity<Runner>,
+        VisualTestContext,
+        smol::channel::Sender<Reply>,
+        Sent,
+    ) {
+        let (runner, mut cx) = runner(cx, Start::Search);
+        let (tx, rx) = smol::channel::unbounded::<Reply>();
+        let sent = Sent::default();
+        let sink = sent.clone();
+        set_apps(&mut cx);
+        cx.update(|_, cx| {
+            cx.global_mut::<Services>().windows = Some(WindowAccess {
+                list: Rc::new(move |cx| {
+                    let rx = rx.clone();
+                    cx.background_spawn(async move {
+                        rx.recv().await.unwrap().map(|windows| (windows, Some(1)))
+                    })
+                }),
+                sink: Rc::new(move |action, _| sink.borrow_mut().push(action)),
+            })
+        });
+        (runner, cx, tx, sent)
+    }
+
+    fn enter_windows(runner: &Entity<Runner>, cx: &mut VisualTestContext) {
+        runner.update_in(cx, |r, window, cx| {
+            r.enter_mode(ModeId::Windows, Origin::Keybind, window, cx)
+        });
+    }
+
+    fn open_windows() -> Vec<CompWindow> {
+        vec![
+            window("old", "calc", "Sums", 2),
+            window("current", "foot", "Shell", 0),
+            window("previous", "brave-browser", "Mail", 1),
+        ]
+    }
+
+    fn window_ids(runner: &Entity<Runner>, cx: &mut VisualTestContext) -> Vec<String> {
+        rows(runner, cx)
+            .iter()
+            .map(|row| match row {
+                Row::Window(entry) => entry.window.id.clone(),
+                row => panic!("{row:?}"),
+            })
+            .collect()
+    }
+
+    fn message(runner: &Entity<Runner>, cx: &mut VisualTestContext) -> Option<&'static str> {
+        runner.read_with(cx, |r, _| r.message())
+    }
+
+    #[gpui::test]
+    fn enter_focuses_the_previous_window_and_closes(cx: &mut TestAppContext) {
+        let (runner, mut cx, tx, sent) = windows_runner(cx);
+        let cx = &mut cx;
+        enter_windows(&runner, cx);
+        tx.try_send(Ok(open_windows())).unwrap();
+        cx.run_until_parked();
+        assert_eq!(window_ids(&runner, cx), ["current", "previous", "old"]);
+        cx.dispatch_action(Activate);
+        assert_eq!(
+            *sent.borrow(),
+            [Action::FocusWindow("previous".to_string())]
+        );
+        assert!(cx.windows().is_empty());
+    }
+
+    #[gpui::test]
+    fn enter_focuses_the_latest_window_from_an_empty_workspace(cx: &mut TestAppContext) {
+        let (runner, mut cx, tx, sent) = windows_runner(cx);
+        let cx = &mut cx;
+        enter_windows(&runner, cx);
+        let mut open = open_windows();
+        open.iter_mut().for_each(|w| w.workspace = 2);
+        tx.try_send(Ok(open)).unwrap();
+        cx.run_until_parked();
+        cx.dispatch_action(Activate);
+        assert_eq!(*sent.borrow(), [Action::FocusWindow("current".to_string())]);
+    }
+
+    #[gpui::test]
+    fn typing_filters_the_fetched_windows(cx: &mut TestAppContext) {
+        let (runner, mut cx, tx, sent) = windows_runner(cx);
+        let cx = &mut cx;
+        cx.simulate_input(":win ca");
+        tx.try_send(Ok(open_windows())).unwrap();
+        cx.run_until_parked();
+        assert_eq!(content(&runner, cx), "ca");
+        assert_eq!(window_ids(&runner, cx), ["old"]);
+        cx.dispatch_action(Clear);
+        assert_eq!(window_ids(&runner, cx).len(), 3);
+        assert_eq!(runner.read_with(cx, |r, _| r.model.selected_index()), 1);
+        cx.simulate_input("zzz");
+        assert_eq!(rows(&runner, cx), []);
+        assert_eq!(message(&runner, cx), Some(tr(Msg::RunnerNoMatches)));
+        cx.dispatch_action(Activate);
+        assert!(sent.borrow().is_empty());
+        assert_eq!(cx.windows().len(), 1);
+    }
+
+    #[gpui::test]
+    fn late_windows_are_dropped(cx: &mut TestAppContext) {
+        let (runner, mut cx, tx, _) = windows_runner(cx);
+        let cx = &mut cx;
+        cx.simulate_input(":win");
+        assert_eq!(rows(&runner, cx), []);
+        assert_eq!(message(&runner, cx), None);
+        cx.dispatch_action(Backspace);
+        assert_eq!(runner.read_with(cx, |r, _| r.mode_id()), None);
+        tx.try_send(Ok(open_windows())).unwrap();
+        cx.run_until_parked();
+        assert!(matches!(rows(&runner, cx)[..], [Row::App(_)]));
+        runner.update_in(cx, |r, window, cx| {
+            r.set_windows(Ok((open_windows(), Some(1))), window, cx)
+        });
+        assert!(matches!(rows(&runner, cx)[..], [Row::App(_)]));
+    }
+
+    #[gpui::test]
+    fn windows_unavailable_without_an_answer(cx: &mut TestAppContext) {
+        let (runner, mut cx, tx, sent) = windows_runner(cx);
+        let cx = &mut cx;
+        let unavailable = Some(tr(Msg::RunnerWindowsUnavailable));
+        enter_windows(&runner, cx);
+        tx.try_send(Err(io::ErrorKind::NotConnected.into()))
+            .unwrap();
+        cx.run_until_parked();
+        assert_eq!(message(&runner, cx), unavailable);
+        cx.simulate_input("x");
+        assert_eq!(message(&runner, cx), unavailable);
+        cx.dispatch_action(Activate);
+        assert!(sent.borrow().is_empty());
+
+        cx.update(|_, cx| cx.global_mut::<Services>().windows = None);
+        enter_windows(&runner, cx);
+        assert_eq!(message(&runner, cx), unavailable);
+        assert_eq!(cx.windows().len(), 1);
+    }
+
+    fn emoji(runner: &Entity<Runner>, cx: &mut VisualTestContext) -> Vec<&'static str> {
+        rows(runner, cx)
+            .iter()
+            .map(|row| match row {
+                Row::Emoji(emoji) => emoji.text,
+                row => panic!("{row:?}"),
+            })
+            .collect()
+    }
+
+    #[gpui::test]
+    fn emoji_prefix_finds_and_copies(cx: &mut TestAppContext) {
+        let (runner, mut cx) = runner(cx, Start::Search);
+        let cx = &mut cx;
+        cx.simulate_input(":emo fire");
+        assert_eq!(content(&runner, cx), "fire");
+        assert_eq!(emoji(&runner, cx)[0], "🔥");
+        cx.dispatch_action(Activate);
+        let copied = cx
+            .read(|cx| cx.read_clipboard(ClipboardKind::Standard))
+            .and_then(|item| item.text());
+        assert_eq!(copied.as_deref(), Some("🔥"));
+        assert!(cx.windows().is_empty());
+    }
+
+    #[gpui::test]
+    fn enter_copies_a_conversion_without_its_unit(cx: &mut TestAppContext) {
+        let (_runner, mut cx) = runner(cx, Start::Search);
+        let cx = &mut cx;
+        cx.simulate_input("10 km to mi");
+        cx.dispatch_action(Activate);
+        let copied = cx
+            .read(|cx| cx.read_clipboard(ClipboardKind::Standard))
+            .and_then(|item| item.text());
+        assert_eq!(copied.as_deref(), Some("6.21371"));
+        assert!(cx.windows().is_empty());
+    }
+
+    const SAMPLE: &str = include_str!("../../marka-rates/testdata/latest.json");
+
+    struct FakeRates {
+        dir: tempfile::TempDir,
+        calls: Rc<std::cell::Cell<usize>>,
+        reply: smol::channel::Sender<Result<String, String>>,
+        replies: smol::channel::Receiver<Result<String, String>>,
+    }
+
+    impl FakeRates {
+        fn cache(&self) -> PathBuf {
+            self.dir.path().join("rates.json")
+        }
+
+        /// What a marka started now would use.
+        fn store(&self) -> RateStore {
+            let (calls, replies) = (self.calls.clone(), self.replies.clone());
+            RateStore::new(
+                self.cache(),
+                Rc::new(move |cx| {
+                    calls.set(calls.get() + 1);
+                    let replies = replies.clone();
+                    cx.background_spawn(async move { replies.recv().await.unwrap() })
+                }),
+            )
+        }
+
+        fn answer(&self, reply: Result<&str, &str>, cx: &mut VisualTestContext) {
+            let reply = reply.map(Into::into).map_err(Into::into);
+            self.reply.try_send(reply).unwrap();
+            cx.run_until_parked();
+        }
+    }
+
+    /// A runner whose downloads arrive when the test sends them.
+    fn rates_runner(
+        cx: &mut TestAppContext,
+        cached: Option<&str>,
+    ) -> (Entity<Runner>, VisualTestContext, FakeRates) {
+        let (reply, replies) = smol::channel::unbounded();
+        let fake = FakeRates {
+            dir: tempfile::tempdir().unwrap(),
+            calls: Rc::default(),
+            reply,
+            replies,
+        };
+        if let Some(json) = cached {
+            std::fs::write(fake.cache(), json).unwrap();
+        }
+        cx.update(|cx| cx.set_global(fake.store()));
+        let (runner, cx) = runner(cx, Start::Search);
+        (runner, cx, fake)
+    }
+
+    fn type_query(text: &str, cx: &mut VisualTestContext) {
+        cx.dispatch_action(Clear);
+        cx.simulate_input(text);
+        cx.run_until_parked();
+    }
+
+    fn math_label(runner: &Entity<Runner>, cx: &mut VisualTestContext) -> String {
+        match &rows(runner, cx)[..] {
+            [Row::Math { label, .. }] => label.clone(),
+            rows => panic!("{rows:?}"),
+        }
+    }
+
+    #[gpui::test]
+    fn only_a_currency_query_fetches_and_only_once(cx: &mut TestAppContext) {
+        let (runner, mut cx, fake) = rates_runner(cx, None);
+        let cx = &mut cx;
+        for query in ["firefox", "10 km to mi", "50 usd to"] {
+            type_query(query, cx);
+            assert_eq!(fake.calls.get(), 0, "{query}");
+        }
+        type_query("50 usd to uyu", cx);
+        assert_eq!(fake.calls.get(), 1);
+        let fetching = [Row::NoRates(tr(Msg::RunnerRatesFetching))];
+        assert_eq!(rows(&runner, cx), fetching);
+        cx.dispatch_action(Activate);
+        assert_eq!(cx.windows().len(), 1);
+        type_query("60 usd to uyu", cx);
+        assert_eq!(rows(&runner, cx), fetching);
+
+        fake.answer(Ok(SAMPLE), cx);
+        assert_eq!(math_label(&runner, cx), "2400 UYU");
+        assert!(fake.cache().exists());
+        type_query("50 usd to uyu", cx);
+        assert_eq!(math_label(&runner, cx), "2000 UYU");
+        assert_eq!(fake.calls.get(), 1);
+
+        cx.dispatch_action(Activate);
+        let copied = cx
+            .read(|cx| cx.read_clipboard(ClipboardKind::Standard))
+            .and_then(|item| item.text());
+        assert_eq!(copied.as_deref(), Some("2000"));
+        assert!(cx.windows().is_empty());
+    }
+
+    #[gpui::test]
+    fn late_rates_keep_the_visible_rows(cx: &mut TestAppContext) {
+        let (runner, mut cx, fake) = rates_runner(cx, None);
+        let cx = &mut cx;
+        set_apps(cx);
+        type_query("50 usd to uyu", cx);
+        type_query("calc", cx);
+        let before = rows(&runner, cx);
+        assert!(matches!(before[..], [Row::App(_)]));
+        fake.answer(Ok(SAMPLE), cx);
+        assert_eq!(rows(&runner, cx), before);
+        type_query("50 usd to uyu", cx);
+        assert_eq!(math_label(&runner, cx), "2000 UYU");
+        assert_eq!(fake.calls.get(), 1);
+    }
+
+    #[gpui::test]
+    fn failed_download_says_so_and_does_not_retry(cx: &mut TestAppContext) {
+        let (runner, mut cx, fake) = rates_runner(cx, None);
+        let cx = &mut cx;
+        type_query("50 usd to uyu", cx);
+        fake.answer(Err("offline"), cx);
+        let unavailable = [Row::NoRates(tr(Msg::RunnerRatesUnavailable))];
+        assert_eq!(rows(&runner, cx), unavailable);
+        type_query("60 usd to uyu", cx);
+        assert_eq!(rows(&runner, cx), unavailable);
+        assert_eq!(fake.calls.get(), 1);
+        cx.dispatch_action(Activate);
+        assert_eq!(cx.windows().len(), 1);
+    }
+
+    #[gpui::test]
+    fn restart_after_a_failed_download_does_not_retry(cx: &mut TestAppContext) {
+        let (runner, mut cx, fake) = rates_runner(cx, None);
+        let cx = &mut cx;
+        type_query("50 usd to uyu", cx);
+        fake.answer(Err("429"), cx);
+        cx.update(|_, cx| cx.set_global(fake.store()));
+        type_query("60 usd to uyu", cx);
+        assert_eq!(
+            rows(&runner, cx),
+            [Row::NoRates(tr(Msg::RunnerRatesUnavailable))]
+        );
+        assert_eq!(fake.calls.get(), 1);
+    }
+
+    #[gpui::test]
+    fn unwritable_try_time_does_not_block_the_download(cx: &mut TestAppContext) {
+        let (runner, mut cx, fake) = rates_runner(cx, None);
+        let cx = &mut cx;
+        std::fs::create_dir(fake.dir.path().join("rates.try")).unwrap();
+        type_query("50 usd to uyu", cx);
+        fake.answer(Ok(SAMPLE), cx);
+        assert_eq!(math_label(&runner, cx), "2000 UYU");
+    }
+
+    #[gpui::test]
+    fn old_cache_shows_at_once_and_survives_a_bad_download(cx: &mut TestAppContext) {
+        let old = SAMPLE.replace("1798849821", "1");
+        let (runner, mut cx, fake) = rates_runner(cx, Some(&old));
+        let cx = &mut cx;
+        type_query("50 usd to uyu", cx);
+        assert_eq!(math_label(&runner, cx), "2000 UYU");
+        assert_eq!(fake.calls.get(), 1);
+        fake.answer(Ok("<html>"), cx);
+        type_query("60 usd to uyu", cx);
+        assert_eq!(math_label(&runner, cx), "2400 UYU");
+        assert_eq!(fake.calls.get(), 1);
+        assert_eq!(std::fs::read_to_string(fake.cache()).unwrap(), old);
+    }
+
+    #[gpui::test]
+    fn old_cache_is_replaced_by_the_download(cx: &mut TestAppContext) {
+        let old = SAMPLE.replace("1798849821", "1");
+        let (runner, mut cx, fake) = rates_runner(cx, Some(&old));
+        let cx = &mut cx;
+        type_query("50 usd to uyu", cx);
+        fake.answer(Ok(&SAMPLE.replace("\"UYU\": 40", "\"UYU\": 41")), cx);
+        assert_eq!(math_label(&runner, cx), "2050 UYU");
+    }
+
+    #[gpui::test]
+    fn current_cache_is_not_refreshed(cx: &mut TestAppContext) {
+        let current = SAMPLE.replace("1798849821", "99999999999");
+        let (runner, mut cx, fake) = rates_runner(cx, Some(&current));
+        let cx = &mut cx;
+        type_query("50 usd to uyu", cx);
+        assert_eq!(math_label(&runner, cx), "2000 UYU");
+        assert_eq!(fake.calls.get(), 0);
+    }
+
+    #[gpui::test]
+    fn emoji_mode_lists_filters_and_goes_back(cx: &mut TestAppContext) {
+        let (runner, mut cx) = runner(cx, Start::Mode(ModeId::Emoji));
+        let cx = &mut cx;
+        let first = emoji(&runner, cx);
+        assert_eq!(first.len(), MAX_EMOJI);
+        cx.simulate_input("corazon rojo");
+        assert_eq!(emoji(&runner, cx)[0], "❤️");
+        cx.dispatch_action(Clear);
+        assert_eq!(emoji(&runner, cx), first);
+        cx.simulate_input("xqx");
+        assert_eq!(rows(&runner, cx), []);
+        assert_eq!(message(&runner, cx), Some(tr(Msg::RunnerNoMatches)));
+        cx.dispatch_action(Activate);
+        assert_eq!(cx.windows().len(), 1);
+        cx.dispatch_action(Clear);
+        cx.dispatch_action(Backspace);
+        assert_eq!(runner.read_with(cx, |r, _| r.mode_id()), None);
+        assert_eq!(message(&runner, cx), None);
+    }
+
+    #[gpui::test]
+    fn keybind_drops_a_half_typed_prefix(cx: &mut TestAppContext) {
+        let (runner, mut cx) = runner(cx, Start::Search);
+        let cx = &mut cx;
+        let enter = |cx: &mut VisualTestContext| {
+            runner.update_in(cx, |r, window, cx| {
+                r.enter_mode(ModeId::Emoji, Origin::Keybind, window, cx)
+            });
+            cx.run_until_parked();
+        };
+        cx.simulate_input(":");
+        enter(cx);
+        assert_eq!(content(&runner, cx), "");
+        assert_eq!(emoji(&runner, cx).len(), MAX_EMOJI);
+
+        cx.dispatch_action(Backspace);
+        cx.simulate_input("fire");
+        enter(cx);
+        assert_eq!(content(&runner, cx), "fire");
+        assert_eq!(emoji(&runner, cx)[0], "🔥");
+    }
+
+    #[test]
+    fn emoji_name_follows_the_language() {
+        let fire = marka_emoji::search("fire", 1)[0];
+        assert_eq!(with_lang(Lang::En, || emoji_name(fire)), "fire");
+        assert_eq!(with_lang(Lang::Es, || emoji_name(fire)), "fuego");
+    }
+
+    #[test]
+    fn window_row_text() {
+        let mut entry = WindowEntry {
+            window: window("a", "foot", "", 0),
+            app: None,
+        };
+        assert_eq!(window_title(&entry.window), tr(Msg::OverviewUntitled));
+        assert_eq!(window_detail(&entry), "foot · Workspace 1");
+        entry.window.workspace = -99;
+        assert_eq!(window_detail(&entry), "foot");
+    }
+
     #[gpui::test]
     fn no_bus_shows_unavailable(cx: &mut TestAppContext) {
-        let (runner, mut cx) = runner(cx, Start::Clipboard);
+        let (runner, mut cx) = runner(cx, Start::Mode(ModeId::Clipboard));
         let cx = &mut cx;
         let state = runner.read_with(cx, |r, _| r.clip().map(|p| p.state));
         assert_eq!(state, Some(PageState::Unavailable));
         cx.dispatch_action(Activate);
         cx.dispatch_action(TogglePin);
         cx.dispatch_action(Delete);
-        assert_eq!(origin(&runner, cx), Some(ClipOrigin::Keybind));
+        assert_eq!(origin(&runner, cx), Some(Origin::Keybind));
         assert_eq!(cx.update(|_, cx| cx.windows().len()), 1);
     }
 
@@ -1237,7 +2051,7 @@ mod tests {
         kind: EntryKind,
         ids: &[i64],
     ) -> (Entity<Runner>, VisualTestContext, Arc<AtomicUsize>) {
-        let (runner, mut cx) = runner(cx, Start::Clipboard);
+        let (runner, mut cx) = runner(cx, Start::Mode(ModeId::Clipboard));
         let calls = Arc::new(AtomicUsize::new(0));
         let counter = calls.clone();
         let image = kind == EntryKind::Image;
@@ -1326,7 +2140,7 @@ mod tests {
         settle(cx);
         assert_eq!(shown(&runner, cx).map(|s| s.0), Some(3));
         let before = DROPPED_IMAGES.with(|n| n.get());
-        runner.update_in(cx, |r, window, cx| r.leave_clipboard(window, cx));
+        runner.update_in(cx, |r, window, cx| r.leave_mode(window, cx));
         assert_eq!(DROPPED_IMAGES.with(|n| n.get()) - before, 3);
         assert_eq!(origin(&runner, cx), None);
     }

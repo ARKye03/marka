@@ -8,6 +8,7 @@ quickmenu.audio
 quickmenu.bluetooth
 quickmenu.error
 quickmenu.wifi
+sysmonitor.cpu
 system.duration_h
 system.duration_h_min
 system.duration_min

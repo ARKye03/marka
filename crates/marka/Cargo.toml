@@ -31,6 +31,7 @@ marka-bluetooth = { path = "../marka-bluetooth" }
 marka-tray = { path = "../marka-tray" }
 marka-caffeine = { path = "../marka-caffeine" }
 marka-media = { path = "../marka-media" }
+marka-privacy = { path = "../marka-privacy" }
 marka-prefs = { path = "../marka-prefs" }
 marka-capture-ui = { path = "../marka-capture-ui" }
 marka-colourpicker = { path = "../marka-colourpicker" }

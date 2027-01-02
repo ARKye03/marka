@@ -6,10 +6,10 @@ mod tile;
 
 use std::num::NonZeroUsize;
 
-use gpui::App;
+use gpui::{App, Subscription};
 use marka_ipc::Topic;
 
-pub use marka_audio::{Change, Levels, Origin, Target};
+pub use marka_audio::{Change, Levels, Origin, Recording, Target};
 pub use page::page;
 pub use store::AudioStore;
 pub use tile::tile;
@@ -44,4 +44,21 @@ pub fn changes(cx: &mut App) -> smol::channel::Receiver<Change> {
 /// See [`Audio::levels`].
 pub fn levels(cx: &App, bars: NonZeroUsize) -> Levels {
     store::store(cx).read(cx).audio.levels(bars)
+}
+
+/// The streams recording from a microphone right now, one entry per stream.
+pub fn recordings(cx: &App) -> Vec<Recording> {
+    store::store(cx).read(cx).snapshot.recordings.clone()
+}
+
+/// Calls `f` only when [`recordings`] changes.
+pub fn observe_recordings(cx: &mut App, f: impl Fn(&mut App) + 'static) -> Subscription {
+    let mut last = recordings(cx);
+    cx.observe(&store::store(cx), move |store, cx| {
+        let now = &store.read(cx).snapshot.recordings;
+        if *now != last {
+            last.clone_from(now);
+            f(cx);
+        }
+    })
 }

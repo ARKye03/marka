@@ -29,7 +29,7 @@ pub(crate) fn child_index(groups: &[(Group, Range<usize>)], row: usize) -> usize
     row + groups.iter().filter(|(_, r)| r.start <= row).count()
 }
 
-pub(crate) fn chip(t: &Theme) -> AnyElement {
+pub(crate) fn chip(t: &Theme, label: &'static str) -> AnyElement {
     div()
         .flex_none()
         .mr(px(t.shape.gap))
@@ -39,7 +39,7 @@ pub(crate) fn chip(t: &Theme) -> AnyElement {
         .bg(t.palette.primary)
         .text_color(t.palette.primary_foreground)
         .text_sm()
-        .child(tr(Msg::QuickmenuClipboard))
+        .child(label)
         .into_any_element()
 }
 

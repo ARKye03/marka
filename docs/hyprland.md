@@ -76,12 +76,15 @@ hl.bind("XF86AudioMicMute", hl.dsp.exec_cmd("marka mic mute"), { locked = true }
 hl.bind("XF86MonBrightnessUp", hl.dsp.exec_cmd("marka brightness up"), { locked = true, repeating = true })
 hl.bind("XF86MonBrightnessDown", hl.dsp.exec_cmd("marka brightness down"), { locked = true, repeating = true })
 hl.bind("SUPER + V", hl.dsp.exec_cmd("marka toggle clipboard"), { release = true })
+hl.bind("SUPER + period", hl.dsp.exec_cmd("marka -t emoji"), { release = true })
+hl.bind("XF86Fn", hl.dsp.exec_cmd("marka tap emoji"), { release = true }) -- not tried on Hyprland yet
 hl.bind("Print", hl.dsp.exec_cmd("marka capture"))
 hl.bind("SUPER + Print", hl.dsp.exec_cmd("marka capture screen"))
 hl.bind("SUPER + SHIFT + Print", hl.dsp.exec_cmd("marka capture region --record"))
 hl.bind("SUPER + CTRL + Print", hl.dsp.exec_cmd("marka capture stop"))
 ```
 
+- `XF86Fn`: pressing Fn twice within 400 ms opens the emoji picker; one press does nothing. `SUPER + period` is for keyboards that don't report Fn.
 - `volume up|down` and `brightness up|down` take an optional percent (default 5).
 - `marka capture [screen|window|region|stop] [--record] [--delay N]`; bare `capture` opens the toolbar.
 - Clicking the screenshot thumbnail opens it in [Satty](https://github.com/gabm/Satty) if installed, otherwise in the image viewer. Enter copies and saves `…_annotated.png` beside the original; Esc discards. To float it:
@@ -123,4 +126,4 @@ systemctl --user enable --now marka-idle.service
 - `loginctl lock-session` starts `marka-lock`. With `lock_before_sleep`, the screen locks before suspend.
 - Saving `settings.toml` applies the new `[idle]` values live.
 
-Layer namespaces: `marka.osd`, `marka.capture`, `marka.capture.thumbnail`, `marka.colourpicker`, `marka.tray`, `marka.bar`, `marka.bar.corners`, `marka.bar.menu`, `marka.dock`, `marka.dock.menu`, `marka.media`, `marka.overview`, `marka.notifications`, `marka.notification-center`.
+Layer namespaces: `marka.osd`, `marka.capture`, `marka.capture.thumbnail`, `marka.colourpicker`, `marka.tray`, `marka.bar`, `marka.bar.corners`, `marka.bar.menu`, `marka.dock`, `marka.dock.menu`, `marka.media`, `marka.overview`, `marka.privacy`, `marka.notifications`, `marka.notification-center`.

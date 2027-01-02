@@ -1,0 +1,11 @@
+[Desktop Entry]
+Type=Application
+Name=Marka System Monitor
+Name[es]=Monitor del sistema de Marka
+Comment=See CPU, memory and network use
+Comment[es]=Mira el uso de CPU, memoria y red
+Exec=marka-sysmonitor
+Icon=utilities-system-monitor
+Categories=System;Monitor;
+StartupWMClass=marka-sysmonitor
+Terminal=false

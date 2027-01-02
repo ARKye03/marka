@@ -123,6 +123,12 @@ off_in_h = "Off in {h} h"
 off_in_h_min = "Off in {h} h {m} min"
 turn_off = "Turn off"
 
+[privacy]
+mic = "Microphone"
+camera = "Camera"
+screen = "Screen"
+unknown_app = "Unknown app"
+
 [tray]
 loading = "Loading..."
 menu_unavailable = "Menu unavailable"
@@ -143,6 +149,23 @@ clip_placeholder = "Search clipboard"
 section_math = "MATH"
 section_apps = "APPLICATIONS"
 section_files = "FILES"
+section_modes = "MODES"
+section_windows = "WINDOWS"
+section_emoji = "EMOJI"
+mode_clipboard = "Clipboard history"
+mode_windows = "Open windows"
+mode_emoji = "Emoji"
+windows_placeholder = "Search open windows"
+windows_unavailable = "Windows unavailable"
+emoji_placeholder = "Search emoji"
+unit_week = "wk"
+unit_year = "yr"
+unit_cup = "cup"
+unit_teaspoon = "tsp"
+unit_tablespoon = "tbsp"
+rates_fetching = "Fetching exchange rates"
+rates_unavailable = "Exchange rates unavailable"
+workspace = "Workspace {n}"
 group_pinned = "PINNED"
 group_recent = "RECENT"
 clip_all = "All"
@@ -435,6 +458,15 @@ recorder_killed = "wl-screenrec did not stop; killed"
 
 [lock]
 default_message = "Type password to unlock"
+
+[sysmonitor]
+title = "System Monitor"
+cpu = "CPU"
+memory = "Memory"
+swap = "Swap"
+network = "Network"
+download = "Download"
+upload = "Upload"
 
 [calendar]
 all_day = "All day"

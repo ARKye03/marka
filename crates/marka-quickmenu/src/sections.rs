@@ -67,6 +67,17 @@ fn header(cx: &mut Context<QuickMenu>) -> impl IntoElement {
         .gap(px(t.shape.gap))
         .child(icon_button(
             &t,
+            "sysmonitor",
+            "icons/activity.svg",
+            cx.listener(|_, _, window, cx| {
+                close_window(window, cx);
+                cx.defer(|cx| {
+                    commands::open_window(cx, "sysmonitor");
+                });
+            }),
+        ))
+        .child(icon_button(
+            &t,
             "settings",
             "icons/settings.svg",
             cx.listener(|_, _, window, cx| {

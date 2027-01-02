@@ -1,11 +1,15 @@
+use std::io;
 use std::path::PathBuf;
+use std::rc::Rc;
 use std::sync::Arc;
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
-use gpui::{App, AppContext, AsyncApp, Global};
+use gpui::{App, AppContext, AsyncApp, Global, Task};
 use marka_apps::{
-    AppEntry, AppsWatcher, LaunchCounts, Launcher, ScanOptions, UwsmLaunch, app_dirs, scan, watch,
+    AppEntry, AppsWatcher, LaunchCounts, Launcher, ScanOptions, UwsmLaunch, app_dirs, parse_entry,
+    scan, watch,
 };
+use marka_compositor::{Action, Compositor, Kind, Window};
 use marka_search::{SearchProvider, find_provider};
 use marka_settings::UnitKind;
 use marka_system::Clipboard;
@@ -13,10 +17,13 @@ use marka_ui::commands;
 use marka_ui::settings_store::{self, SettingsStore};
 use marka_ui::window_slot::{self, WindowSlot};
 
-use crate::clip::mode::{ClipOrigin, ClipToggle, clip_toggle};
+use crate::mode::{ModeId, Origin, ToggleAction, toggle_action};
+use crate::rates::RateStore;
 use crate::view::{Runner, Start, open_runner};
 
 const PROVIDER_INI: &str = "org.gnome.Nautilus.search-provider.ini";
+const SYSMONITOR: &str = "marka-sysmonitor.desktop";
+const SYSMONITOR_ENTRY: &str = include_str!("../../../contrib/marka-sysmonitor.desktop");
 
 #[derive(Clone, Default)]
 pub(crate) enum ClipClient {
@@ -24,6 +31,66 @@ pub(crate) enum ClipClient {
     Unknown,
     Ready(Arc<Clipboard>),
     Failed,
+}
+
+/// Time for the compositor to unmap the closed runner: Hyprland refuses to focus a window
+/// while a layer holds the keyboard.
+const UNMAP_DELAY: Duration = Duration::from_millis(50);
+
+/// Every open window, and the active workspace when known.
+pub(crate) type OpenWindows = (Vec<Window>, Option<i32>);
+type ListWindows = Rc<dyn Fn(&App) -> Task<io::Result<OpenWindows>>>;
+type Sink = Rc<dyn Fn(Action, &App)>;
+
+/// What the windows mode needs from the compositor.
+#[derive(Clone)]
+pub(crate) struct WindowAccess {
+    pub list: ListWindows,
+    pub sink: Sink,
+}
+
+impl WindowAccess {
+    fn detect(cx: &App) -> Option<Self> {
+        let Some(comp) = Compositor::detect() else {
+            log::error!("runner: no compositor detected");
+            return None;
+        };
+        if comp.kind() == Kind::Fht {
+            // fht does not report the focus order; `windows()` only knows it while a watch runs.
+            let comp = comp.clone();
+            cx.background_spawn(async move { comp.watch(|_| {}).await })
+                .detach();
+        }
+        let lister = comp.clone();
+        Some(Self {
+            list: Rc::new(move |cx| {
+                let comp = lister.clone();
+                cx.background_spawn(async move {
+                    let windows = comp.windows().await?;
+                    let active = comp.outputs().await.map(|outputs| {
+                        let focused = outputs.into_iter().find(|o| o.focused)?;
+                        Some(focused.active_workspace)
+                    });
+                    let active = active.unwrap_or_else(|e| {
+                        log::warn!("runner: active workspace: {e}");
+                        None
+                    });
+                    Ok((windows, active))
+                })
+            }),
+            sink: Rc::new(move |action, cx| {
+                let comp = comp.clone();
+                let unmapped = cx.background_executor().timer(UNMAP_DELAY);
+                cx.background_spawn(async move {
+                    unmapped.await;
+                    if let Err(e) = comp.dispatch(&action).await {
+                        log::error!("dispatch {action:?}: {e}");
+                    }
+                })
+                .detach();
+            }),
+        })
+    }
 }
 
 #[derive(Default)]
@@ -35,6 +102,8 @@ pub(crate) struct Services {
     /// Mode the window will be in once a pending open completes.
     pending_start: Option<Start>,
     pub clip: ClipClient,
+    /// `None` without a compositor.
+    pub windows: Option<WindowAccess>,
     _watcher: Option<AppsWatcher>,
 }
 
@@ -52,6 +121,9 @@ pub fn init(cx: &mut App) {
     crate::view::bind_keys(cx);
     commands::register_window(cx, "runner", toggle);
     commands::register_window(cx, "clipboard", toggle_clipboard);
+    commands::register_window(cx, "windows", toggle_windows);
+    commands::register_window(cx, "emoji", toggle_emoji);
+    commands::register_opener(cx, "sysmonitor", open_sysmonitor);
 
     let dirs = app_dirs();
     let (tx, rx) = smol::channel::unbounded::<()>();
@@ -64,11 +136,14 @@ pub fn init(cx: &mut App) {
             None
         }
     };
+    let windows = WindowAccess::detect(cx);
     cx.set_global(Services {
+        windows,
         _watcher: watcher,
         ..Default::default()
     });
     cx.set_global(AppIndex::default());
+    cx.set_global(RateStore::detect());
 
     // Waits on the watcher channel only; idle costs no wakeups.
     cx.spawn(async move |cx| {
@@ -112,6 +187,27 @@ pub fn init(cx: &mut App) {
         cx.update(|cx| cx.global_mut::<Services>().launcher = Some(Arc::new(launcher)));
     })
     .detach();
+}
+
+fn entry_stem(id: &str) -> &str {
+    id.strip_suffix(".desktop").unwrap_or(id)
+}
+
+fn find_app(apps: &[Arc<AppEntry>], id: &str) -> Option<Arc<AppEntry>> {
+    let id = entry_stem(id);
+    apps.iter().find(|a| entry_stem(&a.id) == id).cloned()
+}
+
+/// The index has no entry while it loads, or when the user hid it from the launcher.
+fn sysmonitor_app(apps: &[Arc<AppEntry>]) -> Option<Arc<AppEntry>> {
+    find_app(apps, SYSMONITOR)
+        .or_else(|| parse_entry(SYSMONITOR, SYSMONITOR_ENTRY, "").map(Arc::new))
+}
+
+fn open_sysmonitor(cx: &mut App) {
+    if let Some(app) = sysmonitor_app(&cx.global::<AppIndex>().apps) {
+        launch_app(cx, app);
+    }
 }
 
 pub fn launch_app(cx: &mut App, app: Arc<AppEntry>) {
@@ -160,22 +256,37 @@ pub fn toggle(cx: &mut App) {
 }
 
 pub fn toggle_clipboard(cx: &mut App) {
+    toggle_mode(cx, ModeId::Clipboard);
+}
+
+pub fn toggle_windows(cx: &mut App) {
+    toggle_mode(cx, ModeId::Windows);
+}
+
+pub fn toggle_emoji(cx: &mut App) {
+    toggle_mode(cx, ModeId::Emoji);
+}
+
+pub(crate) fn toggle_mode(cx: &mut App, mode: ModeId) {
     let received = Instant::now();
     let handle = slot(cx).handle();
-    let clipboard = if slot(cx).is_pending() {
-        Some(cx.global::<Services>().pending_start == Some(Start::Clipboard))
+    let showing = if slot(cx).is_pending() {
+        Some(match cx.global::<Services>().pending_start {
+            Some(Start::Mode(pending)) => Some(pending),
+            Some(Start::Search) | None => None,
+        })
     } else {
-        handle.and_then(|h| h.update(cx, |runner, _, _| runner.is_clipboard()).ok())
+        handle.and_then(|h| h.update(cx, |runner, _, _| runner.mode_id()).ok())
     };
-    match clip_toggle(clipboard) {
-        ClipToggle::Open => open(received, Start::Clipboard, cx),
-        ClipToggle::Switch => {
-            cx.global_mut::<Services>().pending_start = Some(Start::Clipboard);
-            window_slot::when_open(cx, slot, |runner, window, cx| {
-                runner.enter_clipboard(ClipOrigin::Keybind, window, cx)
+    match toggle_action(showing, mode) {
+        ToggleAction::Open => open(received, Start::Mode(mode), cx),
+        ToggleAction::Switch => {
+            cx.global_mut::<Services>().pending_start = Some(Start::Mode(mode));
+            window_slot::when_open(cx, slot, move |runner, window, cx| {
+                runner.enter_mode(mode, Origin::Keybind, window, cx)
             });
         }
-        ClipToggle::Close => {
+        ToggleAction::Close => {
             if let Some(handle) = handle {
                 let _ = handle.update(cx, |runner, window, cx| {
                     runner.close_from_toggle(window, cx)
@@ -225,6 +336,35 @@ mod tests {
 
     use super::*;
 
+    fn app(id: &str) -> Arc<AppEntry> {
+        let src = "[Desktop Entry]\nType=Application\nName=Foo\nExec=foo\n";
+        Arc::new(parse_entry(id, src, "Hyprland").unwrap())
+    }
+
+    #[test]
+    fn find_app_ignores_the_desktop_suffix_on_either_side() {
+        for installed in ["marka-sysmonitor", "marka-sysmonitor.desktop"] {
+            let apps = [app("foo"), app(installed)];
+            for id in ["marka-sysmonitor", "marka-sysmonitor.desktop"] {
+                let found = find_app(&apps, id).map(|a| a.id.clone());
+                assert_eq!(found.as_deref(), Some(installed), "looking for {id}");
+            }
+        }
+    }
+
+    #[test]
+    fn find_app_is_none_when_not_installed() {
+        let apps = [app("foo"), app("marka-sysmonitor-extra")];
+        assert!(find_app(&apps, "marka-sysmonitor").is_none());
+        assert!(find_app(&[], "marka-sysmonitor").is_none());
+    }
+
+    #[test]
+    fn sysmonitor_opens_without_an_indexed_entry() {
+        let app = sysmonitor_app(&[app("foo")]).unwrap();
+        assert_eq!(app.exec, ["marka-sysmonitor"]);
+    }
+
     fn setup(cx: &mut App) {
         marka_ui::theme::apply(cx, marka_ui::theme::builtin(), Default::default());
         cx.set_global(Services::default());
@@ -246,6 +386,44 @@ mod tests {
             let handle = slot(cx).handle().unwrap();
             assert!(handle.read(cx).unwrap().is_clipboard());
         });
+    }
+
+    #[gpui::test]
+    fn windows_toggle_switches_mode_then_closes(cx: &mut TestAppContext) {
+        cx.update(|cx| {
+            setup(cx);
+            toggle_clipboard(cx);
+            // Keeps the clipboard page off the real session bus.
+            cx.global_mut::<Services>().clip = ClipClient::Failed;
+        });
+        cx.run_until_parked();
+        cx.update(toggle_windows);
+        cx.run_until_parked();
+        cx.update(|cx| {
+            let handle = slot(cx).handle().unwrap();
+            assert_eq!(handle.read(cx).unwrap().mode_id(), Some(ModeId::Windows));
+            toggle_windows(cx);
+        });
+        cx.run_until_parked();
+        assert!(cx.update(|cx| cx.windows()).is_empty());
+    }
+
+    #[gpui::test]
+    fn emoji_toggle_switches_mode_then_closes(cx: &mut TestAppContext) {
+        cx.update(|cx| {
+            setup(cx);
+            toggle_windows(cx);
+        });
+        cx.run_until_parked();
+        cx.update(toggle_emoji);
+        cx.run_until_parked();
+        cx.update(|cx| {
+            let handle = slot(cx).handle().unwrap();
+            assert_eq!(handle.read(cx).unwrap().mode_id(), Some(ModeId::Emoji));
+            toggle_emoji(cx);
+        });
+        cx.run_until_parked();
+        assert!(cx.update(|cx| cx.windows()).is_empty());
     }
 
     #[gpui::test]

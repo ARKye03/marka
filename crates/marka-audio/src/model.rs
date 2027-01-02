@@ -42,12 +42,22 @@ pub struct Stream {
     pub corked: bool,
 }
 
+/// A stream that is recording from a microphone right now.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Recording {
+    pub index: u32,
+    pub app_name: String,
+    pub icon: Option<String>,
+    pub pid: Option<u32>,
+}
+
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Snapshot {
     pub status: Status,
     pub sinks: Vec<Device>,
     pub sources: Vec<Device>,
     pub streams: Vec<Stream>,
+    pub recordings: Vec<Recording>,
     pub default_sink: Option<String>,
     pub default_source: Option<String>,
 }

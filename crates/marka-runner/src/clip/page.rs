@@ -8,9 +8,9 @@ use marka_system::{
     clipboard::{EntryKind, best_mime},
 };
 
-use super::mode::ClipOrigin;
 use super::model::{CLIP_WIDTH, ClipModel, FILTER_H, LIST_W};
 use super::preview::{Body, PreviewCache, body};
+use crate::mode::Origin;
 use crate::model::ENTRY_H;
 
 pub(crate) const BUS_TIMEOUT: Duration = Duration::from_secs(5);
@@ -27,7 +27,7 @@ pub(crate) enum PageState {
 }
 
 pub(crate) struct ClipPage {
-    pub origin: ClipOrigin,
+    pub origin: Origin,
     pub model: ClipModel,
     pub state: PageState,
     pub list: Option<Task<()>>,
@@ -41,7 +41,7 @@ pub(crate) struct ClipPage {
 }
 
 impl ClipPage {
-    pub(crate) fn new(origin: ClipOrigin) -> Self {
+    pub(crate) fn new(origin: Origin) -> Self {
         Self {
             origin,
             model: ClipModel::default(),

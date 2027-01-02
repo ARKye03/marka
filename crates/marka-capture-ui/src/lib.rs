@@ -67,6 +67,11 @@ pub fn init(cx: &mut App) {
     .detach();
 }
 
+/// The process that is recording the screen for Marka right now.
+pub fn recorder_pid(cx: &App) -> Option<u32> {
+    state(cx).read(cx).recording.as_ref().map(|r| r.pid())
+}
+
 fn handle(req: &Request, cx: &mut App) -> Result<(), String> {
     let Request::Capture(op) = req else {
         return Err("not a capture request".into());
@@ -283,6 +288,25 @@ mod tests {
                 rec.kill();
             }
         });
+    }
+
+    #[gpui::test]
+    fn recorder_pid_is_the_running_recorder(cx: &mut TestAppContext) {
+        let capture = setup(cx);
+        assert_eq!(cx.update(|cx| recorder_pid(cx)), None);
+        let path = std::env::temp_dir().join("marka-capture-test.mp4");
+        let (rec, _exit) =
+            record::Recording::start(std::path::Path::new("/bin/sleep"), vec!["30".into()], path)
+                .unwrap();
+        let pid = rec.pid();
+        capture.update(cx, |c, _| c.recording = Some(rec));
+        assert_eq!(cx.update(|cx| recorder_pid(cx)), Some(pid));
+        capture.update(cx, |c, _| {
+            if let Some(rec) = c.recording.take() {
+                rec.kill();
+            }
+        });
+        assert_eq!(cx.update(|cx| recorder_pid(cx)), None);
     }
 
     #[gpui::test]
