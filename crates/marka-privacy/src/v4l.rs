@@ -387,14 +387,16 @@ impl Cameras {
 
     fn driver(&mut self, number: DeviceNumber) -> Option<PathBuf> {
         let (major, minor) = number;
-        let module = format!("dev/char/{major}:{minor}/device/driver/module");
-        match fs::canonicalize(self.sys.join(module)) {
-            Ok(driver) => {
-                self.drivers.insert(number, driver.clone());
-                Some(driver)
-            }
-            Err(_) => self.drivers.get(&number).cloned(),
+        let device = self.sys.join(format!("dev/char/{major}:{minor}"));
+        // A media controller has no `device` link and sits right below the hardware.
+        let found = ["device/driver/module", "../driver/module"]
+            .iter()
+            .find_map(|module| fs::canonicalize(device.join(module)).ok());
+        if let Some(driver) = found {
+            self.drivers.insert(number, driver.clone());
+            return Some(driver);
         }
+        self.drivers.get(&number).cloned()
     }
 
     fn all_drivers_known(&mut self) -> bool {
@@ -938,19 +940,26 @@ mod tests {
         thread.join().unwrap().unwrap();
     }
 
-    /// Makes up a `/sys` where one driver has `devices`. Returns its count of open ones.
-    fn driver(sys: &TempDir, name: &str, devices: &[&str]) -> PathBuf {
-        let module = sys.path().join("module").join(name);
+    /// Makes up a `/sys` where one driver has `cameras`. Returns its count of open devices.
+    fn driver(sys: &TempDir, cameras: &[&str]) -> PathBuf {
+        let (module, hardware) = (sys.path().join("module/uvc"), sys.path().join("usb"));
         fs::create_dir_all(&module).unwrap();
-        for device in devices {
-            let (major, minor) = device_number(device.as_ref()).unwrap();
-            let dir = sys
-                .path()
-                .join(format!("dev/char/{major}:{minor}/device/driver"));
-            fs::create_dir_all(&dir).unwrap();
-            symlink(&module, dir.join("module")).unwrap();
+        fs::create_dir_all(hardware.join("driver")).unwrap();
+        symlink(&module, hardware.join("driver/module")).unwrap();
+        for camera in cameras {
+            let dir = add_device(sys, camera, "usb/video4linux");
+            symlink(&hardware, dir.join("device")).unwrap();
         }
         module.join("refcnt")
+    }
+
+    fn add_device(sys: &TempDir, device: &str, parent: &str) -> PathBuf {
+        let (major, minor) = device_number(device.as_ref()).unwrap();
+        let dir = sys.path().join(parent).join(format!("{major}-{minor}"));
+        fs::create_dir_all(&dir).unwrap();
+        fs::create_dir_all(sys.path().join("dev/char")).unwrap();
+        symlink(&dir, sys.path().join(format!("dev/char/{major}:{minor}"))).unwrap();
+        dir
     }
 
     #[test]
@@ -959,7 +968,7 @@ mod tests {
         let (dev, proc, sys) = (temp(), temp(), temp());
         let camera = dev.path().join("video0");
         symlink("/dev/urandom", &camera).unwrap();
-        let count = driver(&sys, "uvc", &["/dev/urandom"]);
+        let count = driver(&sys, &["/dev/urandom"]);
         fs::write(&count, "0").unwrap();
         let (tx, rx) = unbounded();
         let thread = start(&dev, &proc, sys.path(), tx);
@@ -992,7 +1001,8 @@ mod tests {
             let (dev, sys) = (TempDir::new().unwrap(), TempDir::new().unwrap());
             symlink(VIDEO0, dev.path().join("video0")).unwrap();
             symlink(VIDEO1, dev.path().join("video1")).unwrap();
-            let file = driver(&sys, "uvc", &[VIDEO0, VIDEO1, MEDIA]);
+            let file = driver(&sys, &[VIDEO0, VIDEO1]);
+            add_device(&sys, MEDIA, "usb");
             fs::write(&file, count.to_string()).unwrap();
             let cameras = Cameras::watch(dev.path(), sys.path()).unwrap();
             Driver {
@@ -1056,7 +1066,7 @@ mod tests {
         fs::remove_file(driver.dev.path().join("video1")).unwrap();
         let (major, minor) = device_number(VIDEO1.as_ref()).unwrap();
         let gone = driver.cameras.sys.join(format!("dev/char/{major}:{minor}"));
-        fs::remove_dir_all(gone).unwrap();
+        fs::remove_file(gone).unwrap();
         assert_eq!(driver.evidence(1, &[VIDEO1]), NOTHING);
     }
 
@@ -1085,7 +1095,7 @@ mod tests {
         let (dev, proc, sys) = (temp(), temp(), temp());
         let camera = dev.path().join("video0");
         symlink("/dev/urandom", &camera).unwrap();
-        let count = driver(&sys, "uvc", &["/dev/urandom"]);
+        let count = driver(&sys, &["/dev/urandom"]);
         fs::write(&count, "1").unwrap();
         let (tx, rx) = unbounded();
         let thread = start(&dev, &proc, sys.path(), tx);
